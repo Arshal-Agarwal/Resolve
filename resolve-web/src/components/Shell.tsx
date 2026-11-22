@@ -5,8 +5,10 @@ import {
   Activity,
   ScrollText,
   Building2,
+  Database,
   ChevronDown,
   LayoutDashboard,
+  LogOut,
   Menu,
   RotateCcw,
   Search,
@@ -16,12 +18,13 @@ import {
   X,
 } from "lucide-react";
 import { timeAgo, useResolve } from "@/lib/resolve-store";
+import { useDemoAuth } from "@/lib/demo-auth-context";
 
 function NavItem({ to, label, icon }: { to: string; label: string; icon: ReactNode }) {
   return (
     <Link
       to={to}
-      activeOptions={{ exact: to === "/" }}
+      activeOptions={{ exact: to === "/app" }}
       className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-foreground/70 hover:bg-foreground/5 transition-colors"
       activeProps={{
         className:
@@ -187,6 +190,7 @@ export function Shell({
     resetDemo,
     notify,
   } = useResolve();
+  const { logout } = useDemoAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -285,7 +289,7 @@ export function Shell({
 
       <nav className="mt-1 flex-1 overflow-y-auto px-3 pb-4">
         <NavGroup label="Overview">
-          <NavItem to="/" label="Dashboard" icon={<LayoutDashboard />} />
+          <NavItem to="/app" label="Dashboard" icon={<LayoutDashboard />} />
         </NavGroup>
         <NavGroup label="Operations">
           <NavItem to="/cases" label="Cases" icon={<Activity />} />
@@ -302,6 +306,9 @@ export function Shell({
         <NavGroup label="Security & Compliance">
           <NavItem to="/rbac/roles" label="Roles & Permissions" icon={<ShieldCheck />} />
           <NavItem to="/audit" label="Audit Log" icon={<ScrollText />} />
+        </NavGroup>
+        <NavGroup label="Demonstration">
+          <NavItem to="/demo/crud" label="SQLite CRUD Demo" icon={<Database />} />
         </NavGroup>
       </nav>
 
@@ -423,6 +430,17 @@ export function Shell({
                     >
                       <RotateCcw className="size-4" />
                       Reset demo state
+                    </button>
+                    <button
+                      onClick={() => {
+                        logout();
+                        setProfileOpen(false);
+                        window.location.assign("/login");
+                      }}
+                      className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-danger hover:bg-danger/10"
+                    >
+                      <LogOut className="size-4" />
+                      Log out
                     </button>
                   </div>
                 )}

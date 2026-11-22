@@ -10,11 +10,14 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AppRouteImport } from './routes/app'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as OrganizationRouteImport } from './routes/organization'
 import { Route as ApprovalsIndexRouteImport } from './routes/approvals.index'
 import { Route as AuditIndexRouteImport } from './routes/audit.index'
 import { Route as CasesIndexRouteImport } from './routes/cases.index'
 import { Route as CasesIdRouteImport } from './routes/cases.$id'
+import { Route as DemoCrudRouteImport } from './routes/demo.crud'
 import { Route as DocumentsIndexRouteImport } from './routes/documents.index'
 import { Route as TasksIndexRouteImport } from './routes/tasks.index'
 import { Route as TeamsIndexRouteImport } from './routes/teams.index'
@@ -26,6 +29,16 @@ import { Route as RbacRolesIndexRouteImport } from './routes/rbac.roles.index'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppRoute = AppRouteImport.update({
+  id: '/app',
+  path: '/app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OrganizationRoute = OrganizationRouteImport.update({
@@ -51,6 +64,11 @@ const CasesIndexRoute = CasesIndexRouteImport.update({
 const CasesIdRoute = CasesIdRouteImport.update({
   id: '/cases/$id',
   path: '/cases/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DemoCrudRoute = DemoCrudRouteImport.update({
+  id: '/demo/crud',
+  path: '/demo/crud',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DocumentsIndexRoute = DocumentsIndexRouteImport.update({
@@ -91,8 +109,11 @@ const RbacRolesIndexRoute = RbacRolesIndexRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/app': typeof AppRoute
+  '/login': typeof LoginRoute
   '/organization': typeof OrganizationRoute
   '/cases/$id': typeof CasesIdRoute
+  '/demo/crud': typeof DemoCrudRoute
   '/workflows/$id': typeof WorkflowsIdRoute
   '/approvals/': typeof ApprovalsIndexRoute
   '/audit/': typeof AuditIndexRoute
@@ -106,8 +127,11 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/app': typeof AppRoute
+  '/login': typeof LoginRoute
   '/organization': typeof OrganizationRoute
   '/cases/$id': typeof CasesIdRoute
+  '/demo/crud': typeof DemoCrudRoute
   '/workflows/$id': typeof WorkflowsIdRoute
   '/approvals': typeof ApprovalsIndexRoute
   '/audit': typeof AuditIndexRoute
@@ -122,8 +146,11 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/app': typeof AppRoute
+  '/login': typeof LoginRoute
   '/organization': typeof OrganizationRoute
   '/cases/$id': typeof CasesIdRoute
+  '/demo/crud': typeof DemoCrudRoute
   '/workflows/$id': typeof WorkflowsIdRoute
   '/approvals/': typeof ApprovalsIndexRoute
   '/audit/': typeof AuditIndexRoute
@@ -139,8 +166,11 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/app'
+    | '/login'
     | '/organization'
     | '/cases/$id'
+    | '/demo/crud'
     | '/workflows/$id'
     | '/approvals/'
     | '/audit/'
@@ -154,8 +184,11 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/app'
+    | '/login'
     | '/organization'
     | '/cases/$id'
+    | '/demo/crud'
     | '/workflows/$id'
     | '/approvals'
     | '/audit'
@@ -169,8 +202,11 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/app'
+    | '/login'
     | '/organization'
     | '/cases/$id'
+    | '/demo/crud'
     | '/workflows/$id'
     | '/approvals/'
     | '/audit/'
@@ -185,8 +221,11 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AppRoute: typeof AppRoute
+  LoginRoute: typeof LoginRoute
   OrganizationRoute: typeof OrganizationRoute
   CasesIdRoute: typeof CasesIdRoute
+  DemoCrudRoute: typeof DemoCrudRoute
   WorkflowsIdRoute: typeof WorkflowsIdRoute
   ApprovalsIndexRoute: typeof ApprovalsIndexRoute
   AuditIndexRoute: typeof AuditIndexRoute
@@ -206,6 +245,20 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app': {
+      id: '/app'
+      path: '/app'
+      fullPath: '/app'
+      preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/organization': {
@@ -241,6 +294,13 @@ declare module '@tanstack/react-router' {
       path: '/cases/$id'
       fullPath: '/cases/$id'
       preLoaderRoute: typeof CasesIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/demo/crud': {
+      id: '/demo/crud'
+      path: '/demo/crud'
+      fullPath: '/demo/crud'
+      preLoaderRoute: typeof DemoCrudRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/documents/': {
@@ -297,8 +357,11 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AppRoute: AppRoute,
+  LoginRoute: LoginRoute,
   OrganizationRoute: OrganizationRoute,
   CasesIdRoute: CasesIdRoute,
+  DemoCrudRoute: DemoCrudRoute,
   WorkflowsIdRoute: WorkflowsIdRoute,
   ApprovalsIndexRoute: ApprovalsIndexRoute,
   AuditIndexRoute: AuditIndexRoute,

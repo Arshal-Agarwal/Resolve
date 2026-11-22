@@ -142,7 +142,7 @@ function WorkflowBuilder() {
       <Shell breadcrumb={<Crumb parts={["Workflows", "Unknown"]} />}>
         <div className="px-6 py-10">
           <p className="text-sm font-medium">This workflow no longer exists.</p>
-          <Link to="/" className="text-sm text-primary mt-2 inline-block">
+          <Link to="/app" className="text-sm text-primary mt-2 inline-block">
             Back to workflows
           </Link>
         </div>
@@ -471,7 +471,7 @@ function WorkflowBuilder() {
           <button
             onClick={() => {
               deleteWorkflow(wf.id);
-              navigate({ to: "/" });
+              navigate({ to: "/app" });
             }}
             className="px-3.5 py-2 rounded-lg text-sm font-semibold bg-danger text-primary-foreground hover:bg-danger/90"
           >

@@ -6,12 +6,15 @@ import {
   useRouter,
   HeadContent,
   Scripts,
+  useRouterState,
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { ResolveProvider } from "../lib/resolve-store";
+import { DemoAuthProvider } from "../lib/demo-auth";
+import { safeInternalRedirect, useDemoAuth } from "../lib/demo-auth-context";
 
 function NotFoundComponent() {
   return (
@@ -138,10 +141,37 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <ResolveProvider>
-        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-        <Outlet />
-      </ResolveProvider>
+      <DemoAuthProvider>
+        <ResolveProvider>
+          <DemoAuthGate />
+        </ResolveProvider>
+      </DemoAuthProvider>
     </QueryClientProvider>
   );
+}
+
+function DemoAuthGate() {
+  const { status } = useDemoAuth();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const search = useRouterState({ select: (state) => state.location.searchStr });
+  const isPublicRoute = pathname === "/" || pathname === "/login";
+  const redirect = safeInternalRedirect(`${pathname}${search}`);
+  const loginRedirect = new URLSearchParams(search).get("redirect") ?? undefined;
+
+  useEffect(() => {
+    if (status === "unauthenticated" && !isPublicRoute) {
+      window.location.replace(`/login?redirect=${encodeURIComponent(redirect)}`);
+      return;
+    }
+    if (status === "authenticated" && pathname === "/login") {
+      window.location.replace(safeInternalRedirect(loginRedirect));
+    }
+  }, [status, isPublicRoute, pathname, redirect, loginRedirect]);
+
+  if (!isPublicRoute && status !== "authenticated") return null;
+  if (pathname === "/login" && status === "checking") return null;
+  if (pathname === "/login" && status === "authenticated") return null;
+
+  // Required: nested routes render here. Removing <Outlet /> breaks all child routes.
+  return <Outlet />;
 }

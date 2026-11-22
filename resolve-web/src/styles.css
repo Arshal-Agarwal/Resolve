@@ -111,3 +111,14 @@
   stroke-dasharray: 4 4;
   animation: dash 1.2s linear infinite;
 }
+
+@layer components {
+  .resolve-grid {
+    background-image:
+      linear-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+    background-position: center center;
+    background-size: 64px 64px;
+    mask-image: linear-gradient(to bottom, black, transparent 90%);
+  }
+}
