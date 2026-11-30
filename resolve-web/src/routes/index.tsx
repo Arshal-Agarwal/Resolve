@@ -133,9 +133,9 @@ function LandingPage() {
             Governance for work that matters
           </div>
           <h1 className="text-4xl font-semibold leading-[1.08] tracking-[-0.045em] text-white sm:text-6xl lg:text-[4.25rem]">
-            Unified security.
+            Plug and Play.
             <br />
-            <span className="text-slate-400">Intelligent control.</span>
+            <span className="text-slate-400">Audit and control.</span>
           </h1>
           <p className="mt-7 max-w-xl text-base leading-7 text-slate-400 sm:text-lg sm:leading-8">
             Resolve connects identity, governance and operational work in one clear command surface.
