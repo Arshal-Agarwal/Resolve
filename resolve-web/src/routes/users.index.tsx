@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import { Field, Modal, PrimaryButton, Select, Tag, TextInput } from "@/components/bits";
 import { useResolve, type User } from "@/lib/resolve-store";
+import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/users/")({ component: UsersPage });
 
@@ -18,6 +19,7 @@ export default function UsersPage() {
     simulateAction,
     ready,
   } = useResolve();
+  const { currentUser, hasPermission, hasRole } = useAuthorization();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [team, setTeam] = useState("all");
@@ -26,19 +28,26 @@ export default function UsersPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
-  const [newRole, setNewRole] = useState("role-investigator");
+  const [newRole, setNewRole] = useState("role-standard-user");
   const [newTeam, setNewTeam] = useState("");
 
   const teamById = new Map(teams.map((item) => [item.id, item]));
   const filtered = useMemo(
     () =>
       users.filter((user) => {
+        if (
+          !hasRole("role-platform-admin") &&
+          currentUser?.organizationId &&
+          user.organizationId !== currentUser.organizationId
+        ) {
+          return false;
+        }
         if (status !== "all" && user.status !== status) return false;
         if (team !== "all" && user.teamId !== team) return false;
         const text = `${user.name} ${user.email} ${user.role}`.toLowerCase();
         return text.includes(query.toLowerCase());
       }),
-    [users, status, team, query],
+    [users, status, team, query, currentUser, hasRole],
   );
 
   const roleName = (userId: string) => {
@@ -51,7 +60,11 @@ export default function UsersPage() {
   return (
     <Shell
       breadcrumb={<Crumb parts={["Access & Identity", "Users"]} />}
-      actions={<PrimaryButton onClick={() => setCreateOpen(true)}>+ New user</PrimaryButton>}
+      actions={
+        hasPermission("users.create") ? (
+          <PrimaryButton onClick={() => setCreateOpen(true)}>+ New user</PrimaryButton>
+        ) : null
+      }
     >
       <div className="mx-auto max-w-[1100px] px-6 py-6">
         <div className="rise">
@@ -117,15 +130,17 @@ export default function UsersPage() {
                       </Tag>
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() => {
-                          setSelected(user);
-                          setFormStatus(user.status);
-                        }}
-                        className="rounded-lg px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/10"
-                      >
-                        Manage
-                      </button>
+                      {hasPermission("users.edit") && (
+                        <button
+                          onClick={() => {
+                            setSelected(user);
+                            setFormStatus(user.status);
+                          }}
+                          className="rounded-lg px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/10"
+                        >
+                          Manage
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -193,7 +208,7 @@ export default function UsersPage() {
                         ? "Manager"
                         : role?.name === "ORG_ADMIN"
                           ? "Administrator"
-                          : role?.name === "INVESTIGATOR"
+                          : role?.name === "SECURITY_OPERATIONS_ANALYST"
                             ? "Investigator"
                             : "Reviewer",
                     status: "active",

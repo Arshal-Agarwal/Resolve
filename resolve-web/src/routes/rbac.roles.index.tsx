@@ -11,6 +11,7 @@ import {
   TextInput,
 } from "@/components/bits";
 import { useResolve, type RoleRecord } from "@/lib/resolve-store";
+import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/rbac/roles/")({ component: RolesPage });
 
@@ -28,6 +29,7 @@ export default function RolesPage() {
     simulateAction,
     ready,
   } = useResolve();
+  const { hasPermission } = useAuthorization();
   const [selectedId, setSelectedId] = useState(roles[0]?.id ?? "");
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<RoleRecord | null>(null);
@@ -77,7 +79,11 @@ export default function RolesPage() {
   return (
     <Shell
       breadcrumb={<Crumb parts={["Security & Compliance", "Roles"]} />}
-      actions={<PrimaryButton onClick={openCreate}>+ New role</PrimaryButton>}
+      actions={
+        hasPermission("roles.manage") ? (
+          <PrimaryButton onClick={openCreate}>+ New role</PrimaryButton>
+        ) : null
+      }
     >
       <div className="mx-auto max-w-[1100px] px-6 py-6">
         <div className="rise">

@@ -7,6 +7,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { AttachmentRelationship } from "@/types/file.types";
+import { fileStorageService } from "@/services/fileStorageService";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -32,6 +34,12 @@ export interface Workflow {
   id: string;
   name: string;
   description: string;
+  organizationId?: string;
+  createdBy?: string;
+  assignedUserId?: string;
+  assignedRoleIds?: string[];
+  relatedUserIds?: string[];
+  relatedRoleIds?: string[];
   status: "active" | "draft" | "archived";
   stages: WorkflowStage[];
   createdAt: string;
@@ -44,6 +52,14 @@ export interface CaseRecord {
   ref: string;
   title: string;
   summary: string;
+  organizationId?: string;
+  assignedRoleId?: string;
+  assignedRoleIds?: string[];
+  relatedUserIds?: string[];
+  relatedRoleIds?: string[];
+  assignedUserId?: string;
+  assignedTeamId?: string;
+  createdBy?: string;
   workflowId: string;
   stageIndex: number;
   status: CaseStatus;
@@ -88,6 +104,9 @@ export interface AuditEvent {
 export interface DocumentRecord {
   id: string;
   caseId: string;
+  organizationId?: string;
+  createdBy?: string;
+  fileId?: string;
   filename: string;
   mimeType: string;
   sizeBytes: number;
@@ -110,6 +129,8 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  organizationId?: string;
+  department?: string;
   role: "Administrator" | "Manager" | "Investigator" | "Reviewer";
   status: "active" | "disabled";
   teamId: string | null;
@@ -145,6 +166,15 @@ export interface PrototypeToast {
 export interface ApprovalRequest {
   id: string;
   caseId: string;
+  organizationId?: string;
+  requestedByUserId?: string;
+  approverUserId?: string;
+  approvalRoleId?: string;
+  createdBy?: string;
+  assignedUserId?: string;
+  assignedRoleIds?: string[];
+  relatedUserIds?: string[];
+  relatedRoleIds?: string[];
   requestedBy: string;
   approver: string;
   status: "pending" | "approved" | "rejected" | "expired";
@@ -160,6 +190,13 @@ export type TaskStatus = "pending" | "in_progress" | "completed" | "cancelled";
 export interface TaskRecord {
   id: string;
   caseId: string;
+  organizationId?: string;
+  assigneeUserId?: string;
+  assignedRoleId?: string;
+  createdBy?: string;
+  assignedRoleIds?: string[];
+  relatedUserIds?: string[];
+  relatedRoleIds?: string[];
   title: string;
   description: string;
   status: TaskStatus;
@@ -205,6 +242,7 @@ interface StoreShape {
   comments: Comment[];
   auditEvents: AuditEvent[];
   documents: DocumentRecord[];
+  attachmentRelationships: AttachmentRelationship[];
   notifications: Notification[];
   users: User[];
   teams: Team[];
@@ -218,7 +256,7 @@ interface StoreShape {
   busyAction: string | null;
 }
 
-const KEY = "resolve.store.v3";
+const KEY = "resolve.store.v7";
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
@@ -232,16 +270,16 @@ function seed(): StoreShape {
 
   const organizations: Organization[] = [
     {
-      id: "org-acme",
-      name: "Acme Bank",
-      slug: "acme-bank",
+      id: "org-apex",
+      name: "Apex Financial Services",
+      slug: "apex-financial",
       status: "ACTIVE",
       createdAt: iso(525600),
     },
     {
-      id: "org-northstar",
-      name: "Northstar Legal",
-      slug: "northstar-legal",
+      id: "org-meridian",
+      name: "Meridian Healthcare Group",
+      slug: "meridian-health",
       status: "ACTIVE",
       createdAt: iso(438000),
     },
@@ -249,73 +287,104 @@ function seed(): StoreShape {
 
   const users: User[] = [
     {
-      id: "u-1",
-      name: "R. Okafor",
-      email: "okafor@resolve.io",
+      id: "u-ananya",
+      name: "Ananya Sharma",
+      email: "ananya.sharma@resolve.demo",
       role: "Administrator",
       status: "active",
       teamId: "t-1",
+      organizationId: "org-apex",
+      department: "Information Security",
     },
     {
-      id: "u-2",
-      name: "M. Silva",
-      email: "silva@resolve.io",
+      id: "u-rohan",
+      name: "Rohan Mehta",
+      email: "rohan.mehta@resolve.demo",
+      role: "Manager",
+      status: "active",
+      teamId: "t-1",
+      organizationId: "org-apex",
+      department: "Governance, Risk & Compliance",
+    },
+    {
+      id: "u-priya",
+      name: "Priya Nair",
+      email: "priya.nair@resolve.demo",
       role: "Investigator",
       status: "active",
       teamId: "t-2",
+      organizationId: "org-apex",
+      department: "Security Operations",
     },
     {
-      id: "u-3",
-      name: "A. Kul",
-      email: "kul@resolve.io",
-      role: "Reviewer",
-      status: "active",
-      teamId: "t-1",
-    },
-    {
-      id: "u-4",
-      name: "J. Reyes",
-      email: "reyes@resolve.io",
+      id: "u-arjun",
+      name: "Arjun Deshmukh",
+      email: "arjun.deshmukh@resolve.demo",
       role: "Manager",
       status: "active",
       teamId: "t-3",
+      organizationId: "org-apex",
+      department: "Identity & Access Management",
     },
     {
-      id: "u-5",
-      name: "D. Patel",
-      email: "patel@resolve.io",
-      role: "Investigator",
-      status: "active",
-      teamId: "t-2",
-    },
-    {
-      id: "u-6",
-      name: "L. Chen",
-      email: "chen@resolve.io",
+      id: "u-neha",
+      name: "Neha Kulkarni",
+      email: "neha.kulkarni@resolve.demo",
       role: "Reviewer",
       status: "active",
       teamId: "t-3",
+      organizationId: "org-apex",
+      department: "Governance, Risk & Compliance",
     },
     {
-      id: "u-7",
-      name: "S. Muller",
-      email: "mueller@resolve.io",
-      role: "Investigator",
-      status: "disabled",
+      id: "u-karan",
+      name: "Karan Malhotra",
+      email: "karan.malhotra@resolve.demo",
+      role: "Reviewer",
+      status: "active",
       teamId: null,
+      organizationId: "org-meridian",
+      department: "Internal Audit",
+    },
+    {
+      id: "u-ishita",
+      name: "Ishita Rao",
+      email: "ishita.rao@resolve.demo",
+      role: "Reviewer",
+      status: "active",
+      teamId: null,
+      organizationId: "org-apex",
+      department: "Human Resources",
     },
   ];
 
   const teams: Team[] = [
-    { id: "t-1", name: "Fraud & Compliance", description: "Handles regulatory and fraud cases." },
-    { id: "t-2", name: "Field Investigations", description: "Front-line investigation team." },
-    { id: "t-3", name: "Management Review", description: "Final approval and sign-off authority." },
+    {
+      id: "t-1",
+      name: "Governance, Risk & Compliance",
+      description: "Handles access governance and compliance cases.",
+    },
+    {
+      id: "t-2",
+      name: "Security Operations",
+      description: "Investigates security alerts and suspicious access.",
+    },
+    {
+      id: "t-3",
+      name: "Identity & Access Management",
+      description: "Owns privileged access review and remediation.",
+    },
   ];
 
   const wf1: Workflow = {
     id: "wf-investigation",
-    name: "Investigation",
-    description: "Standard investigation flow with lead sign-off before review.",
+    name: "Privileged Access Review",
+    description: "Validate privileged access, collect evidence, and obtain required approvals.",
+    organizationId: "org-apex",
+    createdBy: "u-rohan",
+    assignedUserId: "u-arjun",
+    assignedRoleIds: ["role-workflow-manager", "role-case-manager"],
+    relatedRoleIds: ["role-security-analyst"],
     status: "active",
     createdAt: iso(60000),
     stages: [
@@ -324,8 +393,8 @@ function seed(): StoreShape {
         name: "Created",
         description: "Case opened and triaged",
         nodes: [
-          { id: "n-1", kind: "task", title: "Log incident details", parentId: null },
-          { id: "n-2", kind: "task", title: "Tag severity level", parentId: "n-1" },
+          { id: "n-1", kind: "task", title: "Validate requester identity", parentId: null },
+          { id: "n-2", kind: "task", title: "Review assigned privileges", parentId: "n-1" },
         ],
       },
       {
@@ -342,8 +411,8 @@ function seed(): StoreShape {
         name: "Investigation",
         description: "Evidence gathering and findings",
         nodes: [
-          { id: "n-5", kind: "task", title: "Collect evidence logs", parentId: null },
-          { id: "n-6", kind: "task", title: "Interview subject", parentId: "n-5" },
+          { id: "n-5", kind: "task", title: "Collect supporting evidence", parentId: null },
+          { id: "n-6", kind: "task", title: "Verify access justification", parentId: "n-5" },
           { id: "n-7", kind: "approval", title: "Lead sign-off", parentId: null },
         ],
       },
@@ -364,8 +433,12 @@ function seed(): StoreShape {
 
   const wf2: Workflow = {
     id: "wf-dispute",
-    name: "Payment Dispute",
-    description: "Chargeback handling with finance approval.",
+    name: "Access Revocation Process",
+    description: "Confirm and execute timely removal of elevated access.",
+    organizationId: "org-apex",
+    createdBy: "u-arjun",
+    assignedUserId: "u-arjun",
+    assignedRoleIds: ["role-workflow-manager", "role-case-manager"],
     status: "draft",
     createdAt: iso(50000),
     stages: [
@@ -397,8 +470,13 @@ function seed(): StoreShape {
 
   const wf3: Workflow = {
     id: "wf-audit",
-    name: "Compliance Audit",
-    description: "Quarterly compliance audit with multi-stage sign-off.",
+    name: "Quarterly Access Certification",
+    description: "Certify user access and exceptions with evidence-based sign-off.",
+    organizationId: "org-meridian",
+    createdBy: "u-rohan",
+    assignedUserId: "u-neha",
+    assignedRoleIds: ["role-workflow-manager", "role-compliance-analyst"],
+    relatedRoleIds: ["role-auditor"],
     status: "active",
     createdAt: iso(40000),
     stages: [
@@ -443,78 +521,126 @@ function seed(): StoreShape {
     {
       id: "c-1",
       ref: "CASE-2041",
-      title: "Vendor dispute — Acme Corp invoice #4421",
-      summary: "Supplier invoice mismatch flagged by finance ops. Amount: $48,200.",
+      title: "Suspicious Privileged Access Activity",
+      summary: "An unapproved privileged role was assigned to a production support account.",
       workflowId: wf1.id,
       stageIndex: 2,
       status: "in_review",
       priority: "high",
-      owner: "R. Okafor",
+      owner: "Ananya Sharma",
+      organizationId: "org-apex",
+      assignedUserId: "u-ananya",
+      assignedRoleId: "role-security-analyst",
+      assignedRoleIds: ["role-security-analyst"],
+      relatedUserIds: ["u-ananya", "u-priya"],
+      relatedRoleIds: ["role-security-analyst"],
+      assignedTeamId: "t-2",
+      createdBy: "u-ananya",
       completed: ["n-1", "n-2", "n-3", "n-4", "n-5"],
       createdAt: iso(4320),
     },
     {
       id: "c-2",
       ref: "CASE-2042",
-      title: "Server breach — region eu-west",
-      summary: "Unusual access pattern detected on production cluster at 03:14 UTC.",
+      title: "Unusual Authentication Pattern",
+      summary: "Repeated privileged sign-ins were detected outside the approved access window.",
       workflowId: wf1.id,
       stageIndex: 1,
       status: "open",
       priority: "high",
-      owner: "M. Silva",
+      owner: "Priya Nair",
+      organizationId: "org-apex",
+      assignedUserId: "u-priya",
+      assignedRoleId: "role-security-analyst",
+      assignedRoleIds: ["role-security-analyst"],
+      relatedUserIds: ["u-priya"],
+      relatedRoleIds: ["role-security-analyst"],
+      assignedTeamId: "t-2",
+      createdBy: "u-arjun",
       completed: ["n-1", "n-2"],
       createdAt: iso(2880),
     },
     {
       id: "c-3",
       ref: "CASE-2043",
-      title: "Duplicate card charge — order #88231",
-      summary: "Customer charged twice for a single order. Refund pending finance approval.",
+      title: "Inactive Account with Elevated Privileges",
+      summary: "An inactive user account retained database administration privileges.",
       workflowId: wf2.id,
       stageIndex: 1,
       status: "blocked",
       priority: "medium",
-      owner: "A. Kul",
+      owner: "Arjun Deshmukh",
+      organizationId: "org-apex",
+      assignedUserId: "u-arjun",
+      assignedRoleId: "role-case-manager",
+      assignedRoleIds: ["role-case-manager"],
+      relatedUserIds: ["u-arjun"],
+      relatedRoleIds: ["role-case-manager"],
+      assignedTeamId: "t-3",
+      createdBy: "u-arjun",
       completed: ["n-d1"],
       createdAt: iso(1440),
     },
     {
       id: "c-4",
       ref: "CASE-2044",
-      title: "Q3 compliance audit — vendor onboarding",
-      summary: "Quarterly compliance audit of new vendor onboarding procedures.",
+      title: "Access Review Exception",
+      summary: "Quarterly certification identified an unresolved entitlement exception.",
       workflowId: wf3.id,
       stageIndex: 1,
       status: "open",
       priority: "medium",
-      owner: "D. Patel",
+      owner: "Neha Kulkarni",
+      organizationId: "org-meridian",
+      assignedUserId: "u-neha",
+      assignedRoleId: "role-compliance-analyst",
+      assignedRoleIds: ["role-compliance-analyst"],
+      relatedUserIds: ["u-neha"],
+      relatedRoleIds: ["role-compliance-analyst"],
+      assignedTeamId: "t-1",
+      createdBy: "u-rohan",
       completed: ["n-a1"],
       createdAt: iso(720),
     },
     {
       id: "c-5",
       ref: "CASE-2045",
-      title: "Phishing report — finance department",
-      summary: "Three employees reported receiving phishing emails impersonating the CFO.",
+      title: "Policy Violation Investigation",
+      summary: "An identity administrator bypassed the standard access approval process.",
       workflowId: wf1.id,
       stageIndex: 0,
       status: "open",
       priority: "high",
-      owner: "M. Silva",
+      owner: "Priya Nair",
+      organizationId: "org-apex",
+      assignedUserId: "u-priya",
+      assignedRoleId: "role-security-analyst",
+      assignedRoleIds: ["role-security-analyst"],
+      relatedUserIds: ["u-priya"],
+      relatedRoleIds: ["role-security-analyst"],
+      assignedTeamId: "t-2",
+      createdBy: "u-rohan",
       completed: [],
       createdAt: iso(180),
     },
     {
       id: "c-6",
       ref: "CASE-2040",
-      title: "Insider trading allegation — Q2",
-      summary: "Flagged by surveillance system. Investigation completed, case archived.",
+      title: "Privileged Account Misconfiguration",
+      summary: "A service account was granted broader permissions than documented.",
       workflowId: wf1.id,
       stageIndex: 4,
       status: "resolved",
       priority: "high",
-      owner: "R. Okafor",
+      owner: "Ananya Sharma",
+      organizationId: "org-apex",
+      assignedUserId: "u-ananya",
+      assignedRoleId: "role-case-manager",
+      assignedRoleIds: ["role-case-manager"],
+      relatedUserIds: ["u-ananya"],
+      relatedRoleIds: ["role-case-manager"],
+      assignedTeamId: "t-1",
+      createdBy: "u-ananya",
       completed: ["n-1", "n-2", "n-3", "n-4", "n-5", "n-6", "n-7", "n-8", "n-9"],
       createdAt: iso(10000),
     },
@@ -524,7 +650,7 @@ function seed(): StoreShape {
     {
       id: "cm-1",
       caseId: "c-1",
-      author: "R. Okafor",
+      author: "Ananya Sharma",
       body: "Finance confirmed the invoice discrepancy. Vendor was overcharging for Q3 services.",
       parentId: null,
       createdAt: iso(3000),
@@ -533,7 +659,7 @@ function seed(): StoreShape {
     {
       id: "cm-2",
       caseId: "c-1",
-      author: "J. Reyes",
+      author: "Neha Kulkarni",
       body: "Good catch. Let's escalate this to the vendor relationship team after sign-off.",
       parentId: "cm-1",
       createdAt: iso(2880),
@@ -542,7 +668,7 @@ function seed(): StoreShape {
     {
       id: "cm-3",
       caseId: "c-1",
-      author: "R. Okafor",
+      author: "Ananya Sharma",
       body: "Evidence package is ready for review. Includes email trail and ledger screenshots.",
       parentId: null,
       createdAt: iso(1200),
@@ -551,7 +677,7 @@ function seed(): StoreShape {
     {
       id: "cm-4",
       caseId: "c-2",
-      author: "M. Silva",
+      author: "Priya Nair",
       body: "IP addresses trace to a known botnet range. Isolating the affected nodes now.",
       parentId: null,
       createdAt: iso(2400),
@@ -560,7 +686,7 @@ function seed(): StoreShape {
     {
       id: "cm-5",
       caseId: "c-2",
-      author: "D. Patel",
+      author: "Rohan Mehta",
       body: "I can help with the forensic analysis. Sending you the log extraction tool.",
       parentId: "cm-4",
       createdAt: iso(2100),
@@ -569,7 +695,7 @@ function seed(): StoreShape {
     {
       id: "cm-6",
       caseId: "c-3",
-      author: "A. Kul",
+      author: "Arjun Deshmukh",
       body: "Blocked on finance sign-off. The ledger entry has a discrepancy of $89.50 that needs clarification first.",
       parentId: null,
       createdAt: iso(600),
@@ -578,7 +704,7 @@ function seed(): StoreShape {
     {
       id: "cm-7",
       caseId: "c-5",
-      author: "M. Silva",
+      author: "Priya Nair",
       body: "Initial triage: all three emails share the same sender domain. Likely a coordinated campaign.",
       parentId: null,
       createdAt: iso(90),
@@ -590,7 +716,7 @@ function seed(): StoreShape {
     {
       id: "ae-1",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Case created",
       resourceType: "case",
       resourceId: "c-1",
@@ -600,7 +726,7 @@ function seed(): StoreShape {
     {
       id: "ae-2",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Task completed",
       resourceType: "task",
       resourceId: "n-1",
@@ -610,7 +736,7 @@ function seed(): StoreShape {
     {
       id: "ae-3",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Task completed",
       resourceType: "task",
       resourceId: "n-2",
@@ -620,7 +746,7 @@ function seed(): StoreShape {
     {
       id: "ae-4",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Stage advanced",
       resourceType: "stage",
       resourceId: "st-2",
@@ -630,7 +756,7 @@ function seed(): StoreShape {
     {
       id: "ae-5",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Task completed",
       resourceType: "task",
       resourceId: "n-3",
@@ -640,7 +766,7 @@ function seed(): StoreShape {
     {
       id: "ae-6",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Stage advanced",
       resourceType: "stage",
       resourceId: "st-3",
@@ -650,7 +776,7 @@ function seed(): StoreShape {
     {
       id: "ae-7",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Task completed",
       resourceType: "task",
       resourceId: "n-5",
@@ -660,7 +786,7 @@ function seed(): StoreShape {
     {
       id: "ae-8",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Comment added",
       resourceType: "comment",
       resourceId: "cm-1",
@@ -670,7 +796,7 @@ function seed(): StoreShape {
     {
       id: "ae-9",
       caseId: "c-1",
-      actor: "J. Reyes",
+      actor: "Neha Kulkarni",
       action: "Comment added",
       resourceType: "comment",
       resourceId: "cm-2",
@@ -680,17 +806,17 @@ function seed(): StoreShape {
     {
       id: "ae-10",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Approval requested",
       resourceType: "approval",
       resourceId: "ap-1",
-      details: "Lead sign-off requested from J. Reyes",
+      details: "Lead sign-off requested from Neha Kulkarni",
       timestamp: iso(2400),
     },
     {
       id: "ae-11",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Status changed",
       resourceType: "case",
       resourceId: "c-1",
@@ -700,7 +826,7 @@ function seed(): StoreShape {
     {
       id: "ae-12",
       caseId: "c-1",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Document uploaded",
       resourceType: "document",
       resourceId: "d-1",
@@ -710,7 +836,7 @@ function seed(): StoreShape {
     {
       id: "ae-13",
       caseId: "c-2",
-      actor: "M. Silva",
+      actor: "Priya Nair",
       action: "Case created",
       resourceType: "case",
       resourceId: "c-2",
@@ -720,7 +846,7 @@ function seed(): StoreShape {
     {
       id: "ae-14",
       caseId: "c-2",
-      actor: "M. Silva",
+      actor: "Priya Nair",
       action: "Task completed",
       resourceType: "task",
       resourceId: "n-1",
@@ -730,7 +856,7 @@ function seed(): StoreShape {
     {
       id: "ae-15",
       caseId: "c-2",
-      actor: "M. Silva",
+      actor: "Priya Nair",
       action: "Stage advanced",
       resourceType: "stage",
       resourceId: "st-2",
@@ -740,7 +866,7 @@ function seed(): StoreShape {
     {
       id: "ae-16",
       caseId: "c-2",
-      actor: "M. Silva",
+      actor: "Priya Nair",
       action: "Comment added",
       resourceType: "comment",
       resourceId: "cm-4",
@@ -750,7 +876,7 @@ function seed(): StoreShape {
     {
       id: "ae-17",
       caseId: "c-3",
-      actor: "A. Kul",
+      actor: "Arjun Deshmukh",
       action: "Case created",
       resourceType: "case",
       resourceId: "c-3",
@@ -760,7 +886,7 @@ function seed(): StoreShape {
     {
       id: "ae-18",
       caseId: "c-3",
-      actor: "A. Kul",
+      actor: "Arjun Deshmukh",
       action: "Task completed",
       resourceType: "task",
       resourceId: "n-d1",
@@ -770,7 +896,7 @@ function seed(): StoreShape {
     {
       id: "ae-19",
       caseId: "c-3",
-      actor: "A. Kul",
+      actor: "Arjun Deshmukh",
       action: "Status changed",
       resourceType: "case",
       resourceId: "c-3",
@@ -780,7 +906,7 @@ function seed(): StoreShape {
     {
       id: "ae-20",
       caseId: "c-5",
-      actor: "M. Silva",
+      actor: "Priya Nair",
       action: "Case created",
       resourceType: "case",
       resourceId: "c-5",
@@ -790,7 +916,7 @@ function seed(): StoreShape {
     {
       id: "ae-21",
       caseId: "c-6",
-      actor: "R. Okafor",
+      actor: "Ananya Sharma",
       action: "Case resolved",
       resourceType: "case",
       resourceId: "c-6",
@@ -800,7 +926,7 @@ function seed(): StoreShape {
     {
       id: "ae-22",
       caseId: "c-4",
-      actor: "D. Patel",
+      actor: "Rohan Mehta",
       action: "Case created",
       resourceType: "case",
       resourceId: "c-4",
@@ -810,7 +936,7 @@ function seed(): StoreShape {
     {
       id: "ae-23",
       caseId: "c-4",
-      actor: "D. Patel",
+      actor: "Rohan Mehta",
       action: "Task completed",
       resourceType: "task",
       resourceId: "n-a1",
@@ -823,60 +949,70 @@ function seed(): StoreShape {
     {
       id: "d-1",
       caseId: "c-1",
-      filename: "evidence_package.pdf",
+      organizationId: "org-apex",
+      createdBy: "u-ananya",
+      filename: "Privileged_Access_Request.pdf",
       mimeType: "application/pdf",
       sizeBytes: 2412544,
-      uploadedBy: "R. Okafor",
+      uploadedBy: "Ananya Sharma",
       createdAt: iso(1200),
       scanStatus: "clean",
     },
     {
       id: "d-2",
       caseId: "c-1",
-      filename: "invoice_4421_discrepancy.xlsx",
-      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      organizationId: "org-apex",
+      createdBy: "u-ananya",
+      filename: "Compliance_Assessment.csv",
+      mimeType: "text/csv",
       sizeBytes: 184320,
-      uploadedBy: "R. Okafor",
+      uploadedBy: "Ananya Sharma",
       createdAt: iso(1100),
       scanStatus: "clean",
     },
     {
       id: "d-3",
       caseId: "c-2",
-      filename: "access_logs_eu_west.csv",
+      organizationId: "org-apex",
+      createdBy: "u-priya",
+      filename: "Security_Incident_Evidence.csv",
       mimeType: "text/csv",
       sizeBytes: 5120000,
-      uploadedBy: "M. Silva",
+      uploadedBy: "Priya Nair",
       createdAt: iso(2400),
       scanStatus: "clean",
     },
     {
       id: "d-4",
       caseId: "c-2",
-      filename: "incident_report_draft.docx",
-      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      organizationId: "org-apex",
+      createdBy: "u-priya",
+      filename: "Investigation_Summary.pdf",
+      mimeType: "application/pdf",
       sizeBytes: 45056,
-      uploadedBy: "M. Silva",
+      uploadedBy: "Priya Nair",
       createdAt: iso(200),
       scanStatus: "pending",
     },
     {
       id: "d-5",
       caseId: "c-3",
-      filename: "transaction_88231_receipt.pdf",
+      organizationId: "org-apex",
+      createdBy: "u-arjun",
+      filename: "Access_Review_Report_Q4.pdf",
       mimeType: "application/pdf",
       sizeBytes: 88064,
-      uploadedBy: "A. Kul",
+      uploadedBy: "Arjun Deshmukh",
       createdAt: iso(1300),
       scanStatus: "clean",
     },
     {
       id: "d-6",
       caseId: "c-4",
-      filename: "audit_scope_q3.pdf",
+      filename: "Access_Provisioning_Template.pdf",
       mimeType: "application/pdf",
       sizeBytes: 312448,
-      uploadedBy: "D. Patel",
+      uploadedBy: "Rohan Mehta",
       createdAt: iso(600),
       scanStatus: "clean",
     },
@@ -887,7 +1023,7 @@ function seed(): StoreShape {
       id: "nt-1",
       type: "approval_requested",
       title: "Approval needed: Lead sign-off",
-      body: "R. Okafor requested your sign-off on CASE-2041 (Vendor dispute).",
+      body: "Ananya Sharma requested your sign-off on CASE-2041 (Suspicious Privileged Access Activity).",
       relatedResourceId: "c-1",
       isRead: false,
       createdAt: iso(2400),
@@ -905,7 +1041,7 @@ function seed(): StoreShape {
       id: "nt-3",
       type: "mention",
       title: "You were mentioned",
-      body: "J. Reyes mentioned you in a comment on CASE-2041.",
+      body: "Neha Kulkarni mentioned you in a comment on CASE-2041.",
       relatedResourceId: "c-1",
       isRead: false,
       createdAt: iso(2880),
@@ -925,8 +1061,16 @@ function seed(): StoreShape {
     {
       id: "ap-1",
       caseId: "c-1",
-      requestedBy: "R. Okafor",
-      approver: "J. Reyes",
+      organizationId: "org-apex",
+      requestedByUserId: "u-ananya",
+      approverUserId: "u-neha",
+      approvalRoleId: "role-approval-manager",
+      createdBy: "u-ananya",
+      assignedUserId: "u-neha",
+      assignedRoleIds: ["role-approval-manager"],
+      relatedUserIds: ["u-ananya", "u-neha"],
+      requestedBy: "Ananya Sharma",
+      approver: "Neha Kulkarni",
       status: "pending",
       reason: "Lead investigator sign-off required before manager review.",
       decisionNotes: null,
@@ -937,8 +1081,16 @@ function seed(): StoreShape {
     {
       id: "ap-2",
       caseId: "c-3",
-      requestedBy: "A. Kul",
-      approver: "J. Reyes",
+      organizationId: "org-apex",
+      requestedByUserId: "u-arjun",
+      approverUserId: "u-neha",
+      approvalRoleId: "role-approval-manager",
+      createdBy: "u-arjun",
+      assignedUserId: "u-neha",
+      assignedRoleIds: ["role-approval-manager"],
+      relatedUserIds: ["u-arjun", "u-neha"],
+      requestedBy: "Arjun Deshmukh",
+      approver: "Neha Kulkarni",
       status: "pending",
       reason: "Finance sign-off needed to unblock duplicate charge refund.",
       decisionNotes: null,
@@ -949,8 +1101,16 @@ function seed(): StoreShape {
     {
       id: "ap-3",
       caseId: "c-6",
-      requestedBy: "R. Okafor",
-      approver: "J. Reyes",
+      organizationId: "org-apex",
+      requestedByUserId: "u-ananya",
+      approverUserId: "u-neha",
+      approvalRoleId: "role-approval-manager",
+      createdBy: "u-ananya",
+      assignedUserId: "u-neha",
+      assignedRoleIds: ["role-approval-manager"],
+      relatedUserIds: ["u-ananya", "u-neha"],
+      requestedBy: "Ananya Sharma",
+      approver: "Neha Kulkarni",
       status: "approved",
       reason: "All evidence reviewed and findings confirmed.",
       decisionNotes: "Approved — no further action required.",
@@ -964,11 +1124,17 @@ function seed(): StoreShape {
     {
       id: "task-1",
       caseId: "c-1",
-      title: "Collect evidence logs",
-      description: "Export the relevant invoice and communications trail.",
+      organizationId: "org-apex",
+      assigneeUserId: "u-ananya",
+      assignedRoleId: "role-security-analyst",
+      createdBy: "u-ananya",
+      assignedRoleIds: ["role-security-analyst"],
+      relatedUserIds: ["u-ananya", "u-priya"],
+      title: "Collect supporting evidence",
+      description: "Export authentication logs and the approved access justification.",
       status: "in_progress",
       priority: "high",
-      assignee: "R. Okafor",
+      assignee: "Ananya Sharma",
       assigneeTeamId: "t-1",
       dueDate: iso(-1440),
       requiredForStage: true,
@@ -979,11 +1145,17 @@ function seed(): StoreShape {
     {
       id: "task-2",
       caseId: "c-1",
-      title: "Complete lead review",
-      description: "Record the reviewer findings and sign-off notes.",
+      organizationId: "org-apex",
+      assigneeUserId: "u-neha",
+      assignedRoleId: "role-approval-manager",
+      createdBy: "u-ananya",
+      assignedRoleIds: ["role-approval-manager"],
+      relatedUserIds: ["u-neha"],
+      title: "Obtain manager approval",
+      description: "Record the reviewer findings and required manager sign-off.",
       status: "pending",
       priority: "high",
-      assignee: "J. Reyes",
+      assignee: "Neha Kulkarni",
       assigneeTeamId: "t-3",
       dueDate: iso(-2880),
       requiredForStage: true,
@@ -994,11 +1166,17 @@ function seed(): StoreShape {
     {
       id: "task-3",
       caseId: "c-2",
-      title: "Isolate affected nodes",
-      description: "Apply containment actions to eu-west production nodes.",
+      organizationId: "org-apex",
+      assigneeUserId: "u-priya",
+      assignedRoleId: "role-security-analyst",
+      createdBy: "u-rohan",
+      assignedRoleIds: ["role-security-analyst"],
+      relatedUserIds: ["u-priya"],
+      title: "Confirm access revocation",
+      description: "Verify elevated permissions were removed across all required systems.",
       status: "in_progress",
       priority: "high",
-      assignee: "M. Silva",
+      assignee: "Priya Nair",
       assigneeTeamId: "t-2",
       dueDate: iso(-720),
       requiredForStage: true,
@@ -1009,11 +1187,17 @@ function seed(): StoreShape {
     {
       id: "task-4",
       caseId: "c-3",
-      title: "Verify ledger entry",
-      description: "Confirm the disputed transaction against the finance ledger.",
+      organizationId: "org-apex",
+      assigneeUserId: "u-arjun",
+      assignedRoleId: "role-case-manager",
+      createdBy: "u-arjun",
+      assignedRoleIds: ["role-case-manager"],
+      relatedUserIds: ["u-arjun"],
+      title: "Verify access justification",
+      description: "Confirm the entitlement is required for the user's approved role.",
       status: "pending",
       priority: "medium",
-      assignee: "A. Kul",
+      assignee: "Arjun Deshmukh",
       assigneeTeamId: "t-3",
       dueDate: iso(-1800),
       requiredForStage: true,
@@ -1024,11 +1208,17 @@ function seed(): StoreShape {
     {
       id: "task-5",
       caseId: "c-4",
-      title: "Define audit scope",
-      description: "Finalize vendor onboarding controls included in this audit.",
+      organizationId: "org-meridian",
+      assigneeUserId: "u-neha",
+      assignedRoleId: "role-compliance-analyst",
+      createdBy: "u-rohan",
+      assignedRoleIds: ["role-compliance-analyst"],
+      relatedUserIds: ["u-neha"],
+      title: "Validate policy compliance",
+      description: "Review quarterly certification controls and documented exceptions.",
       status: "completed",
       priority: "medium",
-      assignee: "D. Patel",
+      assignee: "Neha Kulkarni",
       assigneeTeamId: "t-2",
       dueDate: iso(-180),
       requiredForStage: true,
@@ -1053,11 +1243,33 @@ function seed(): StoreShape {
 
   const roles: RoleRecord[] = [
     {
-      id: "role-org-admin",
-      name: "ORG_ADMIN",
-      description: "Full tenant control.",
+      id: "role-platform-admin",
+      name: "PLATFORM_SUPER_ADMIN",
+      description: "Platform-wide administration and oversight.",
       isSystemRole: true,
       permissionIds: permissions.map((permission) => permission.id),
+    },
+    {
+      id: "role-org-admin",
+      name: "ORG_ADMIN",
+      description: "Manages users, teams, roles and operations within an organization.",
+      isSystemRole: true,
+      permissionIds: permissions
+        .filter((permission) => permission.id !== "perm-role")
+        .map((permission) => permission.id),
+    },
+    {
+      id: "role-security-analyst",
+      name: "SECURITY_OPERATIONS_ANALYST",
+      description: "Investigates assigned security cases and supporting evidence.",
+      isSystemRole: true,
+      permissionIds: [
+        "perm-case-read",
+        "perm-case-update",
+        "perm-task",
+        "perm-doc-upload",
+        "perm-audit",
+      ],
     },
     {
       id: "role-case-manager",
@@ -1075,19 +1287,56 @@ function seed(): StoreShape {
       ],
     },
     {
-      id: "role-investigator",
-      name: "INVESTIGATOR",
-      description: "Tenant investigator role for operational case work.",
+      id: "role-workflow-manager",
+      name: "WORKFLOW_MANAGER",
+      description: "Creates and manages workflows and workflow tasks.",
+      isSystemRole: true,
+      permissionIds: ["perm-case-read", "perm-task", "perm-doc-upload", "perm-audit"],
+    },
+    {
+      id: "role-approval-manager",
+      name: "APPROVAL_MANAGER",
+      description: "Approves or rejects requests assigned to the user or approval role.",
+      isSystemRole: true,
+      permissionIds: ["perm-case-read", "perm-case-approve", "perm-doc-upload", "perm-audit"],
+    },
+    {
+      id: "role-compliance-analyst",
+      name: "COMPLIANCE_ANALYST",
+      description: "Reviews compliance cases, documents and reports.",
+      isSystemRole: true,
+      permissionIds: [
+        "perm-case-read",
+        "perm-case-update",
+        "perm-task",
+        "perm-doc-upload",
+        "perm-audit",
+      ],
+    },
+    {
+      id: "role-auditor",
+      name: "AUDITOR",
+      description: "Read-only access to permitted operational and audit records.",
+      isSystemRole: true,
+      permissionIds: ["perm-case-read", "perm-audit"],
+    },
+    {
+      id: "role-standard-user",
+      name: "STANDARD_USER",
+      description: "Access limited to self-service and explicitly related records.",
       isSystemRole: false,
-      permissionIds: ["perm-case-read", "perm-case-update", "perm-task", "perm-doc-upload"],
+      permissionIds: ["perm-case-read", "perm-doc-upload"],
     },
   ];
 
   const userRoleAssignments: UserRoleAssignment[] = [
-    { userId: "u-1", roleId: "role-org-admin", assignedAt: iso(525600) },
-    { userId: "u-2", roleId: "role-investigator", assignedAt: iso(350000) },
-    { userId: "u-3", roleId: "role-case-manager", assignedAt: iso(300000) },
-    { userId: "u-4", roleId: "role-case-manager", assignedAt: iso(280000) },
+    { userId: "u-ananya", roleId: "role-platform-admin", assignedAt: iso(525600) },
+    { userId: "u-rohan", roleId: "role-org-admin", assignedAt: iso(350000) },
+    { userId: "u-priya", roleId: "role-security-analyst", assignedAt: iso(300000) },
+    { userId: "u-arjun", roleId: "role-case-manager", assignedAt: iso(280000) },
+    { userId: "u-neha", roleId: "role-approval-manager", assignedAt: iso(260000) },
+    { userId: "u-karan", roleId: "role-auditor", assignedAt: iso(240000) },
+    { userId: "u-ishita", roleId: "role-standard-user", assignedAt: iso(220000) },
   ];
 
   const serviceStatuses: ServiceStatus[] = [
@@ -1111,6 +1360,7 @@ function seed(): StoreShape {
     comments,
     auditEvents,
     documents,
+    attachmentRelationships: [],
     notifications,
     users,
     teams,
@@ -1137,11 +1387,37 @@ interface StoreApi extends StoreShape {
   notify: (title: string, description?: string, tone?: PrototypeToast["tone"]) => void;
   clearToast: () => void;
   simulateAction: <T>(operation: () => T, title: string, description?: string) => Promise<T>;
-  createWorkflow: (input: Pick<Workflow, "name" | "description" | "status">) => Workflow;
+  createWorkflow: (
+    input: Pick<Workflow, "name" | "description" | "status"> &
+      Partial<
+        Pick<
+          Workflow,
+          | "organizationId"
+          | "createdBy"
+          | "assignedUserId"
+          | "assignedRoleIds"
+          | "relatedUserIds"
+          | "relatedRoleIds"
+        >
+      >,
+  ) => Workflow;
   updateWorkflow: (id: string, patch: Partial<Workflow>) => void;
   deleteWorkflow: (id: string) => void;
   createCase: (
-    input: Pick<CaseRecord, "title" | "summary" | "workflowId" | "priority" | "owner">,
+    input: Pick<CaseRecord, "title" | "summary" | "workflowId" | "priority" | "owner"> &
+      Partial<
+        Pick<
+          CaseRecord,
+          | "organizationId"
+          | "createdBy"
+          | "assignedUserId"
+          | "assignedRoleId"
+          | "assignedRoleIds"
+          | "assignedTeamId"
+          | "relatedUserIds"
+          | "relatedRoleIds"
+        >
+      >,
   ) => CaseRecord;
   updateCase: (id: string, patch: Partial<CaseRecord>) => void;
   deleteCase: (id: string) => void;
@@ -1160,7 +1436,8 @@ interface StoreApi extends StoreShape {
     mimeType: string,
     sizeBytes: number,
     uploadedBy: string,
-  ) => void;
+    fileId: string,
+  ) => DocumentRecord;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
   approveRequest: (id: string, notes: string) => void;
@@ -1186,6 +1463,14 @@ interface StoreApi extends StoreShape {
   uploadDocument: (
     input: Omit<DocumentRecord, "id" | "createdAt" | "scanStatus">,
   ) => DocumentRecord;
+  addAttachment: (
+    fileId: string,
+    entityType: AttachmentRelationship["entityType"],
+    entityId: string,
+    description?: string,
+  ) => AttachmentRelationship;
+  removeAttachment: (relationshipId: string) => void;
+  deleteDocument: (documentId: string) => void;
 }
 
 const Ctx = createContext<StoreApi | null>(null);
@@ -1199,6 +1484,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     comments: [],
     auditEvents: [],
     documents: [],
+    attachmentRelationships: [],
     notifications: [],
     users: [],
     teams: [],
@@ -1229,6 +1515,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           comments: parsed.comments ?? [],
           auditEvents: parsed.auditEvents ?? [],
           documents: parsed.documents ?? [],
+          attachmentRelationships: parsed.attachmentRelationships ?? [],
           notifications: parsed.notifications ?? [],
           users: parsed.users ?? [],
           teams: parsed.teams ?? [],
@@ -1255,6 +1542,80 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(KEY, JSON.stringify(state));
   }, [state, ready]);
 
+  useEffect(() => {
+    if (!ready) return;
+    const missing = state.documents.filter((document) => !document.fileId);
+    if (missing.length === 0) {
+      const ap1 = state.approvals.find((approval) => approval.id === "ap-1");
+      const d1 = state.documents.find((document) => document.id === "d-1");
+      if (
+        ap1 &&
+        d1?.fileId &&
+        !state.attachmentRelationships.some(
+          (relationship) =>
+            relationship.entityType === "approval" &&
+            relationship.entityId === ap1.id &&
+            relationship.fileId === d1.fileId,
+        )
+      ) {
+        setState((s) => ({
+          ...s,
+          attachmentRelationships: [
+            ...s.attachmentRelationships,
+            {
+              id: uid(),
+              fileId: d1.fileId!,
+              entityType: "approval",
+              entityId: ap1.id,
+              uploadedAt: d1.createdAt,
+              uploadedBy: d1.uploadedBy,
+              description: "Privileged access review evidence",
+            },
+          ],
+        }));
+      }
+      return;
+    }
+
+    void (async () => {
+      const additions: AttachmentRelationship[] = [];
+      const replacements = new Map<string, string>();
+      for (const document of missing) {
+        const isPdf = document.mimeType === "application/pdf";
+        const content = isPdf
+          ? `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 66 >>\nstream\nBT /F1 12 Tf 72 720 Td (Resolve demonstration document) Tj ET\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n`
+          : `Resolve demonstration file\n\nName: ${document.filename}\nCase: ${document.caseId}\nUploaded by: ${document.uploadedBy}\n\nThis is a local demonstration attachment.`;
+        const file = new File([content], document.filename, {
+          type: document.mimeType,
+          lastModified: new Date(document.createdAt).getTime(),
+        });
+        const record = await fileStorageService.saveFile(file);
+        replacements.set(document.id, record.id);
+        additions.push({
+          id: uid(),
+          fileId: record.id,
+          entityType: "document",
+          entityId: document.id,
+          uploadedAt: document.createdAt,
+          uploadedBy: document.uploadedBy,
+        });
+      }
+      setState((s) => ({
+        ...s,
+        documents: s.documents.map((document) =>
+          replacements.has(document.id)
+            ? { ...document, fileId: replacements.get(document.id)! }
+            : document,
+        ),
+        attachmentRelationships: [...s.attachmentRelationships, ...additions],
+      }));
+    })().catch((error) => {
+      window.alert(
+        error instanceof Error ? error.message : "Unable to create demonstration files.",
+      );
+    });
+  }, [ready, state.documents, state.approvals, state.attachmentRelationships]);
+
   const resetDemo = useCallback(() => {
     setState(seed());
   }, []);
@@ -1273,7 +1634,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           {
             id: uid(),
             caseId: "",
-            actor: "R. Okafor",
+            actor: "Ananya Sharma",
             action: status === "ACTIVE" ? "Organization reactivated" : "Organization suspended",
             resourceType: "organization",
             resourceId: id,
@@ -1324,7 +1685,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         {
           id: uid(),
           caseId: "",
-          actor: "R. Okafor",
+          actor: "Ananya Sharma",
           action: "Workflow created",
           resourceType: "stage",
           resourceId: wf.id,
@@ -1345,11 +1706,23 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const deleteWorkflow: StoreApi["deleteWorkflow"] = useCallback((id) => {
-    setState((s) => ({
-      ...s,
-      workflows: s.workflows.filter((w) => w.id !== id),
-      cases: s.cases.filter((c) => c.workflowId !== id),
-    }));
+    setState((s) => {
+      const deletedWorkflow = s.workflows.find((workflow) => workflow.id === id);
+      const workflowNodeIds = new Set(
+        deletedWorkflow?.stages.flatMap((stage) => stage.nodes.map((node) => node.id)) ?? [],
+      );
+      return {
+        ...s,
+        workflows: s.workflows.filter((workflow) => workflow.id !== id),
+        attachmentRelationships: s.attachmentRelationships.filter(
+          (relationship) =>
+            !(
+              relationship.entityType === "workflow_task" &&
+              workflowNodeIds.has(relationship.entityId)
+            ) && !(relationship.entityType === "workflow" && relationship.entityId === id),
+        ),
+      };
+    });
   }, []);
 
   const createCase: StoreApi["createCase"] = useCallback((input) => {
@@ -1369,7 +1742,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         {
           id: uid(),
           caseId: rec.id,
-          actor: "R. Okafor",
+          actor: "Ananya Sharma",
           action: "Case created",
           resourceType: "case",
           resourceId: rec.id,
@@ -1405,7 +1778,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           {
             id: uid(),
             caseId: id,
-            actor: "R. Okafor",
+            actor: "Ananya Sharma",
             action,
             resourceType: "case",
             resourceId: id,
@@ -1419,7 +1792,24 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const deleteCase: StoreApi["deleteCase"] = useCallback((id) => {
-    setState((s) => ({ ...s, cases: s.cases.filter((c) => c.id !== id) }));
+    setState((s) => ({
+      ...s,
+      cases: s.cases.filter((c) => c.id !== id),
+      tasks: s.tasks.filter((task) => task.caseId !== id),
+      documents: s.documents.filter((document) => document.caseId !== id),
+      attachmentRelationships: s.attachmentRelationships.filter(
+        (relationship) =>
+          !(relationship.entityType === "case" && relationship.entityId === id) &&
+          !(
+            relationship.entityType === "document" &&
+            s.documents.find((document) => document.id === relationship.entityId)?.caseId === id
+          ) &&
+          !(
+            relationship.entityType === "case_task" &&
+            s.tasks.some((task) => task.caseId === id && task.id === relationship.entityId)
+          ),
+      ),
+    }));
   }, []);
 
   const toggleNode: StoreApi["toggleNode"] = useCallback((caseId, nodeId) => {
@@ -1472,7 +1862,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
   );
 
   const addDocument: StoreApi["addDocument"] = useCallback(
-    (caseId, filename, mimeType, sizeBytes, uploadedBy) => {
+    (caseId, filename, mimeType, sizeBytes, uploadedBy, fileId) => {
       const d: DocumentRecord = {
         id: uid(),
         caseId,
@@ -1480,10 +1870,24 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         mimeType,
         sizeBytes,
         uploadedBy,
+        fileId,
         createdAt: new Date().toISOString(),
         scanStatus: "pending",
       };
-      setState((s) => ({ ...s, documents: [...s.documents, d] }));
+      const relationship: AttachmentRelationship = {
+        id: uid(),
+        fileId,
+        entityType: "document",
+        entityId: d.id,
+        uploadedAt: d.createdAt,
+        uploadedBy,
+      };
+      setState((s) => ({
+        ...s,
+        documents: [...s.documents, d],
+        attachmentRelationships: [...s.attachmentRelationships, relationship],
+      }));
+      return d;
     },
     [],
   );
@@ -1543,7 +1947,14 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const deleteTask: StoreApi["deleteTask"] = useCallback((id) => {
-    setState((s) => ({ ...s, tasks: s.tasks.filter((task) => task.id !== id) }));
+    setState((s) => ({
+      ...s,
+      tasks: s.tasks.filter((task) => task.id !== id),
+      attachmentRelationships: s.attachmentRelationships.filter(
+        (relationship) =>
+          !(relationship.entityType === "case_task" && relationship.entityId === id),
+      ),
+    }));
   }, []);
 
   const completeTask: StoreApi["completeTask"] = useCallback((id) => {
@@ -1600,7 +2011,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           {
             id: uid(),
             caseId: "",
-            actor: "R. Okafor",
+            actor: "Ananya Sharma",
             action: "Role assigned",
             resourceType: "role",
             resourceId: roleId,
@@ -1638,7 +2049,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         {
           id: uid(),
           caseId: "",
-          actor: "R. Okafor",
+          actor: "Ananya Sharma",
           action: "User provisioned",
           resourceType: "user",
           resourceId: user.id,
@@ -1666,7 +2077,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         {
           id: uid(),
           caseId: "",
-          actor: "R. Okafor",
+          actor: "Ananya Sharma",
           action: "Organization created",
           resourceType: "organization",
           resourceId: organization.id,
@@ -1692,8 +2103,93 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       scanStatus: "pending",
       ...input,
     };
-    setState((s) => ({ ...s, documents: [document, ...s.documents] }));
+    setState((s) => ({
+      ...s,
+      documents: [document, ...s.documents],
+      attachmentRelationships: document.fileId
+        ? [
+            ...s.attachmentRelationships,
+            {
+              id: uid(),
+              fileId: document.fileId,
+              entityType: "document" as const,
+              entityId: document.id,
+              uploadedAt: document.createdAt,
+              uploadedBy: document.uploadedBy,
+            },
+          ]
+        : s.attachmentRelationships,
+    }));
     return document;
+  }, []);
+
+  const addAttachment: StoreApi["addAttachment"] = useCallback(
+    (fileId, entityType, entityId, description) => {
+      const relationship: AttachmentRelationship = {
+        id: uid(),
+        fileId,
+        entityType,
+        entityId,
+        uploadedAt: new Date().toISOString(),
+        uploadedBy: "Ananya Sharma",
+        ...(description ? { description } : {}),
+      };
+      setState((s) => ({
+        ...s,
+        attachmentRelationships: [...s.attachmentRelationships, relationship],
+      }));
+      return relationship;
+    },
+    [],
+  );
+
+  const removeAttachment: StoreApi["removeAttachment"] = useCallback(async (relationshipId) => {
+    let removedFileId: string | undefined;
+    setState((s) => {
+      const relationship = s.attachmentRelationships.find((item) => item.id === relationshipId);
+      removedFileId = relationship?.fileId;
+      return {
+        ...s,
+        attachmentRelationships: s.attachmentRelationships.filter(
+          (item) => item.id !== relationshipId,
+        ),
+      };
+    });
+    if (removedFileId) {
+      // State updates are queued; read the next relationship set asynchronously.
+      await Promise.resolve();
+      setState((s) => {
+        void fileStorageService
+          .deleteFileIfOrphaned(removedFileId!, s.attachmentRelationships)
+          .catch(() => undefined);
+        return s;
+      });
+    }
+  }, []);
+
+  const deleteDocument: StoreApi["deleteDocument"] = useCallback(async (documentId) => {
+    let removedFileId: string | undefined;
+    setState((s) => {
+      const document = s.documents.find((item) => item.id === documentId);
+      removedFileId = document?.fileId;
+      const remainingRelationships = s.attachmentRelationships.filter(
+        (relationship) =>
+          !(relationship.entityType === "document" && relationship.entityId === documentId),
+      );
+      void (async () => {
+        await Promise.resolve();
+        if (removedFileId) {
+          await fileStorageService
+            .deleteFileIfOrphaned(removedFileId, remainingRelationships)
+            .catch(() => undefined);
+        }
+      })();
+      return {
+        ...s,
+        documents: s.documents.filter((item) => item.id !== documentId),
+        attachmentRelationships: remainingRelationships,
+      };
+    });
   }, []);
 
   const createTeam: StoreApi["createTeam"] = useCallback((name, description) => {
@@ -1731,7 +2227,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           {
             id: uid(),
             caseId: "",
-            actor: "R. Okafor",
+            actor: "Ananya Sharma",
             action: "Team membership changed",
             resourceType: "team",
             resourceId: teamId,
@@ -1791,6 +2287,9 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       createOrganization,
       recordAuditEvent,
       uploadDocument,
+      addAttachment,
+      removeAttachment,
+      deleteDocument,
       createTeam,
       updateTeam,
       deleteTeam,
@@ -1834,6 +2333,9 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       createOrganization,
       recordAuditEvent,
       uploadDocument,
+      addAttachment,
+      removeAttachment,
+      deleteDocument,
       createTeam,
       updateTeam,
       deleteTeam,

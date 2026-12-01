@@ -1,38 +1,41 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import { Field, Modal, PrimaryButton, Select, Tag, TextInput } from "@/components/bits";
 import { formatBytes, timeAgo, useResolve } from "@/lib/resolve-store";
+import { FileUpload } from "@/components/files/FileUpload";
+import { FilePreview } from "@/components/files/FilePreview";
+import { fileStorageService } from "@/services/fileStorageService";
+import { useFileAttachments } from "@/hooks/useFileAttachments";
+import type { StoredFileMetadata } from "@/types/file.types";
+import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/documents/")({ component: DocumentsPage });
 
 export default function DocumentsPage() {
-  const { documents, cases, uploadDocument, recordAuditEvent, simulateAction, ready } =
+  const { documents, cases, uploadDocument, deleteDocument, recordAuditEvent, ready } =
     useResolve();
+  const { currentUser, hasPermission, canAccessDocument, canAccessFile, canPerformAction } =
+    useAuthorization();
+  const { save } = useFileAttachments();
   const [query, setQuery] = useState("");
   const [scan, setScan] = useState("all");
   const [caseFilter, setCaseFilter] = useState("all");
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [filename, setFilename] = useState("");
-  const [size, setSize] = useState("250");
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [processing, setProcessing] = useState(false);
+  const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
   const [caseId, setCaseId] = useState(cases[0]?.id ?? "");
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const handleFileSelected = (file: File | undefined) => {
-    if (!file) return;
-    setFilename(file.name);
-    setSize(Math.max(1, Math.ceil(file.size / 1024)).toString());
-    setUploadOpen(true);
-  };
 
   const filtered = useMemo(
     () =>
       documents.filter((document) => {
+        if (!canAccessDocument(document.id)) return false;
         if (scan !== "all" && document.scanStatus !== scan) return false;
         if (caseFilter !== "all" && document.caseId !== caseFilter) return false;
         return document.filename.toLowerCase().includes(query.toLowerCase());
       }),
-    [documents, query, scan, caseFilter],
+    [documents, query, scan, caseFilter, canAccessDocument],
   );
 
   if (!ready) return null;
@@ -41,17 +44,9 @@ export default function DocumentsPage() {
     <Shell
       breadcrumb={<Crumb parts={["Operations", "Documents"]} />}
       actions={
-        <>
-          <input
-            ref={fileInputRef}
-            type="file"
-            className="hidden"
-            onChange={(event) => handleFileSelected(event.target.files?.[0])}
-          />
-          <PrimaryButton onClick={() => fileInputRef.current?.click()}>
-            + Upload document
-          </PrimaryButton>
-        </>
+        hasPermission("documents.upload") ? (
+          <PrimaryButton onClick={() => setUploadOpen(true)}>+ Upload document</PrimaryButton>
+        ) : null
       }
     >
       <div className="mx-auto max-w-[1100px] px-6 py-6">
@@ -94,6 +89,7 @@ export default function DocumentsPage() {
                   <th className="px-4 py-3">Size</th>
                   <th className="px-4 py-3">Scan</th>
                   <th className="px-4 py-3">Uploaded</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -133,6 +129,91 @@ export default function DocumentsPage() {
                       <td className="px-4 py-3 text-xs text-muted">
                         {timeAgo(document.createdAt)}
                       </td>
+                      <td className="px-4 py-3">
+                        <div className="flex justify-end gap-1">
+                          {document.fileId && (
+                            <>
+                              {canPerformAction("documents.view") && (
+                                <button
+                                  className="text-xs text-primary"
+                                  onClick={async () => {
+                                    if (!document.fileId || !canAccessFile(document.fileId)) {
+                                      window.alert("You do not have permission to view this file.");
+                                      return;
+                                    }
+                                    try {
+                                      const file = await fileStorageService.getFileMetadata(
+                                        document.fileId!,
+                                      );
+                                      setPreviewFile(file);
+                                    } catch (error) {
+                                      window.alert(
+                                        error instanceof Error
+                                          ? error.message
+                                          : "Unable to open file.",
+                                      );
+                                    }
+                                  }}
+                                >
+                                  View
+                                </button>
+                              )}
+                              {canPerformAction("documents.download") && (
+                                <button
+                                  className="text-xs text-muted"
+                                  onClick={() => {
+                                    if (!document.fileId || !canAccessFile(document.fileId)) {
+                                      window.alert(
+                                        "You do not have permission to download this file.",
+                                      );
+                                      return;
+                                    }
+                                    void fileStorageService
+                                      .downloadFile(document.fileId!)
+                                      .catch((error) =>
+                                        window.alert(
+                                          error instanceof Error
+                                            ? error.message
+                                            : "Download failed.",
+                                        ),
+                                      );
+                                  }}
+                                >
+                                  Download
+                                </button>
+                              )}
+                            </>
+                          )}
+                          {canPerformAction("documents.delete") && (
+                            <button
+                              className="text-xs text-danger"
+                              onClick={() => {
+                                if (!window.confirm(`Delete ${document.filename}?`)) return;
+                                if (
+                                  (document.fileId && !canAccessFile(document.fileId)) ||
+                                  !canAccessDocument(document.id)
+                                ) {
+                                  window.alert(
+                                    "You do not have permission to delete this document.",
+                                  );
+                                  return;
+                                }
+                                deleteDocument(document.id);
+                                recordAuditEvent({
+                                  caseId: document.caseId,
+                                  actor: currentUser?.name ?? "Demo user",
+                                  action: "Document deleted",
+                                  resourceType: "document",
+                                  resourceId: document.id,
+                                  details: document.filename,
+                                });
+                              }}
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -147,20 +228,8 @@ export default function DocumentsPage() {
         </div>
       </div>
       <Modal open={uploadOpen} title="Upload document" onClose={() => setUploadOpen(false)}>
-        <Field label="Filename">
-          <TextInput
-            value={filename}
-            onChange={(event) => setFilename(event.target.value)}
-            placeholder="evidence-package.pdf"
-          />
-        </Field>
-        <Field label="Size (KB)">
-          <TextInput
-            type="number"
-            min="1"
-            value={size}
-            onChange={(event) => setSize(event.target.value)}
-          />
+        <Field label="Files">
+          <FileUpload files={selectedFiles} onChange={setSelectedFiles} disabled={processing} />
         </Field>
         <Field label="Case">
           <Select value={caseId} onChange={(event) => setCaseId(event.target.value)}>
@@ -172,45 +241,60 @@ export default function DocumentsPage() {
           </Select>
         </Field>
         <div className="flex justify-end gap-2">
-          <button onClick={() => setUploadOpen(false)} className="px-3 py-2 text-sm text-muted">
+          <button
+            onClick={() => setUploadOpen(false)}
+            disabled={processing}
+            className="px-3 py-2 text-sm text-muted"
+          >
             Cancel
           </button>
           <PrimaryButton
-            disabled={!filename.trim() || !caseId}
-            onClick={() => {
-              const bytes = Math.max(1, Number(size) || 1) * 1024;
-              const mimeType = filename.toLowerCase().endsWith(".pdf")
-                ? "application/pdf"
-                : "application/octet-stream";
-              void simulateAction(
-                () => {
-                  uploadDocument({
+            disabled={!selectedFiles.length || !caseId || processing}
+            onClick={async () => {
+              if (!canPerformAction("documents.upload")) {
+                window.alert("You do not have permission to upload documents.");
+                return;
+              }
+              setProcessing(true);
+              try {
+                for (const file of selectedFiles) {
+                  const record = await save(file);
+                  const document = uploadDocument({
                     caseId,
-                    filename: filename.trim(),
-                    mimeType,
-                    sizeBytes: bytes,
-                    uploadedBy: "R. Okafor",
+                    ...(currentUser?.organizationId
+                      ? { organizationId: currentUser.organizationId }
+                      : {}),
+                    ...(currentUser?.id ? { createdBy: currentUser.id } : {}),
+                    fileId: record.id,
+                    filename: record.originalName,
+                    mimeType: record.mimeType,
+                    sizeBytes: record.size,
+                    uploadedBy: currentUser?.name ?? "Demo user",
                   });
                   recordAuditEvent({
                     caseId,
-                    actor: "R. Okafor",
+                    actor: currentUser?.name ?? "Demo user",
                     action: "Document uploaded",
                     resourceType: "document",
-                    resourceId: caseId,
-                    details: `${filename.trim()} was uploaded and queued for scanning`,
+                    resourceId: document.id,
+                    details: `${record.originalName} was uploaded and queued for scanning`,
                   });
-                },
-                "Document uploaded",
-                `${filename.trim()} is pending scan.`,
-              ).then(() => {
+                }
                 setUploadOpen(false);
-                setFilename("");
-              });
+                setSelectedFiles([]);
+              } catch (error) {
+                window.alert(error instanceof Error ? error.message : "Upload failed.");
+              } finally {
+                setProcessing(false);
+              }
             }}
           >
-            Upload
+            {processing ? "Uploading..." : "Upload"}
           </PrimaryButton>
         </div>
+      </Modal>
+      <Modal open={!!previewFile} title="File preview" onClose={() => setPreviewFile(null)}>
+        <FilePreview file={previewFile} />
       </Modal>
     </Shell>
   );

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import { Tag } from "@/components/bits";
 import { countNodes, statusLabel, timeAgo, useResolve, type CaseRecord } from "@/lib/resolve-store";
+import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/app")({
   head: () => ({
@@ -73,19 +74,47 @@ function DashboardPage() {
     serviceStatuses,
     ready,
   } = useResolve();
+  const {
+    currentUser,
+    hasRole,
+    canAccessCase,
+    canAccessWorkflow,
+    canAccessApproval,
+    canAccessDocument,
+  } = useAuthorization();
   void useNavigate();
 
   if (!ready) return null;
 
-  const openCases = cases.filter((c) => c.status === "open").length;
-  const reviewCases = cases.filter((c) => c.status === "in_review").length;
-  const blockedCases = cases.filter((c) => c.status === "blocked").length;
-  const resolvedCases = cases.filter((c) => c.status === "resolved").length;
-  const pendingApprovals = approvals.filter((a) => a.status === "pending").length;
-  const activeWorkflows = workflows.filter((w) => w.status === "active").length;
-  const activeUsers = users.filter((user) => user.status === "active").length;
-  const unreadNotifications = notifications.filter((notification) => !notification.isRead).length;
-  const pendingDocuments = documents.filter((document) => document.scanStatus === "pending").length;
+  const accessibleCases = cases.filter((caseRecord) => canAccessCase(caseRecord.id));
+  const accessibleWorkflows = workflows.filter((workflow) => canAccessWorkflow(workflow.id));
+  const accessibleApprovals = approvals.filter((approval) => canAccessApproval(approval.id));
+  const accessibleDocuments = documents.filter((document) => canAccessDocument(document.id));
+  const accessibleUsers = users.filter(
+    (user) =>
+      hasRole("role-platform-admin") ||
+      !currentUser?.organizationId ||
+      user.organizationId === currentUser.organizationId,
+  );
+  const dashboardCases = accessibleCases;
+
+  const openCases = dashboardCases.filter((c) => c.status === "open").length;
+  const reviewCases = dashboardCases.filter((c) => c.status === "in_review").length;
+  const blockedCases = dashboardCases.filter((c) => c.status === "blocked").length;
+  const resolvedCases = dashboardCases.filter((c) => c.status === "resolved").length;
+  const pendingApprovals = accessibleApprovals.filter((a) => a.status === "pending").length;
+  const activeWorkflows = accessibleWorkflows.filter((w) => w.status === "active").length;
+  const activeUsers = accessibleUsers.filter((user) => user.status === "active").length;
+  const unreadNotifications = notifications.filter(
+    (notification) =>
+      !notification.isRead &&
+      (!notification.relatedResourceId ||
+        canAccessCase(notification.relatedResourceId) ||
+        canAccessApproval(notification.relatedResourceId)),
+  ).length;
+  const pendingDocuments = accessibleDocuments.filter(
+    (document) => document.scanStatus === "pending",
+  ).length;
   const selectedOrganization =
     organizations.find((organization) => organization.id === selectedOrganizationId) ??
     organizations[0];
@@ -100,14 +129,15 @@ function DashboardPage() {
   const totalStatus = statusData.reduce((s, d) => s + d.count, 0) || 1;
 
   // priority breakdown
-  const highP = cases.filter((c) => c.priority === "high").length;
-  const medP = cases.filter((c) => c.priority === "medium").length;
-  const lowP = cases.filter((c) => c.priority === "low").length;
+  const highP = dashboardCases.filter((c) => c.priority === "high").length;
+  const medP = dashboardCases.filter((c) => c.priority === "medium").length;
+  const lowP = dashboardCases.filter((c) => c.priority === "low").length;
 
   const recentActivity = [...auditEvents]
+    .filter((event) => !event.caseId || canAccessCase(event.caseId))
     .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
     .slice(0, 8);
-  const recentCases = [...cases]
+  const recentCases = [...dashboardCases]
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .slice(0, 5);
 
@@ -140,7 +170,7 @@ function DashboardPage() {
         >
           <StatCard
             label="Total cases"
-            value={cases.length}
+            value={dashboardCases.length}
             sublabel={`${activeWorkflows} active workflows`}
             tone="primary"
             delay={40}
@@ -182,7 +212,7 @@ function DashboardPage() {
           />
           <StatCard
             label="Documents"
-            value={documents.length}
+            value={accessibleDocuments.length}
             sublabel={`${pendingDocuments} awaiting scan`}
             tone="success"
             delay={280}
@@ -277,11 +307,13 @@ function DashboardPage() {
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <p className="text-xl font-bold">{organizations.length}</p>
+                <p className="text-xl font-bold">
+                  {hasRole("role-platform-admin") ? organizations.length : 1}
+                </p>
                 <p className="text-[10px] text-muted">Tenants</p>
               </div>
               <div>
-                <p className="text-xl font-bold">{users.length}</p>
+                <p className="text-xl font-bold">{accessibleUsers.length}</p>
                 <p className="text-[10px] text-muted">Users</p>
               </div>
               <div>

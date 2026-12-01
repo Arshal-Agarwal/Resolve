@@ -14,6 +14,10 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { ResolveProvider } from "../lib/resolve-store";
 import { DemoAuthProvider } from "../lib/demo-auth";
+import { AuthorizationProvider } from "../auth/context/AuthContext";
+import { useAuthorization } from "../auth/context/AuthContext";
+import { AccessDenied } from "../auth/components/AccessDenied";
+import type { Permission } from "../auth/types/auth.types";
 import { safeInternalRedirect, useDemoAuth } from "../lib/demo-auth-context";
 
 function NotFoundComponent() {
@@ -143,7 +147,9 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       <DemoAuthProvider>
         <ResolveProvider>
-          <DemoAuthGate />
+          <AuthorizationProvider>
+            <DemoAuthGate />
+          </AuthorizationProvider>
         </ResolveProvider>
       </DemoAuthProvider>
     </QueryClientProvider>
@@ -152,6 +158,7 @@ function RootComponent() {
 
 function DemoAuthGate() {
   const { status } = useDemoAuth();
+  const authorization = useAuthorization();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const search = useRouterState({ select: (state) => state.location.searchStr });
   const isPublicRoute = pathname === "/" || pathname === "/login";
@@ -171,6 +178,40 @@ function DemoAuthGate() {
   if (!isPublicRoute && status !== "authenticated") return null;
   if (pathname === "/login" && status === "checking") return null;
   if (pathname === "/login" && status === "authenticated") return null;
+
+  const routePermissions: Record<string, Permission> = {
+    "/app": "dashboard.view",
+    "/cases": "cases.view",
+    "/tasks": "case_tasks.view",
+    "/approvals": "approvals.view",
+    "/documents": "documents.view",
+    "/workflows": "workflows.view",
+    "/organization": "organizations.view",
+    "/users": "users.view",
+    "/teams": "users.view",
+    "/rbac/roles": "roles.view",
+    "/audit": "audit.view",
+    "/demo/crud": "security.view",
+  };
+  const matchedRoute = Object.keys(routePermissions)
+    .sort((a, b) => b.length - a.length)
+    .find((route) => pathname === route || pathname.startsWith(`${route}/`));
+  const matchedPermission = matchedRoute ? routePermissions[matchedRoute] : undefined;
+  if (matchedPermission && !authorization.hasPermission(matchedPermission) && pathname !== "/app") {
+    return <AccessDenied />;
+  }
+
+  const caseMatch = pathname.match(/^\/cases\/([^/]+)$/);
+  if (caseMatch?.[1] && !authorization.canAccessCase(decodeURIComponent(caseMatch[1]))) {
+    return <AccessDenied reason="This case is outside your permitted demo access." />;
+  }
+  const workflowMatch = pathname.match(/^\/workflows\/([^/]+)$/);
+  if (
+    workflowMatch?.[1] &&
+    !authorization.canAccessWorkflow(decodeURIComponent(workflowMatch[1]))
+  ) {
+    return <AccessDenied reason="This workflow is outside your permitted demo access." />;
+  }
 
   // Required: nested routes render here. Removing <Outlet /> breaks all child routes.
   return <Outlet />;

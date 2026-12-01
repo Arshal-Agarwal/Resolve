@@ -3,6 +3,7 @@ import { Crumb, Shell } from "@/components/Shell";
 import { useState } from "react";
 import { Field, Modal, PrimaryButton, Tag, TextInput } from "@/components/bits";
 import { useResolve, type User } from "@/lib/resolve-store";
+import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/organization")({
   head: () => ({
@@ -53,23 +54,32 @@ function OrganizationPage() {
     createOrganization,
     ready,
   } = useResolve();
+  const { hasPermission, hasRole } = useAuthorization();
 
   if (!ready) return null;
 
   const selectedOrganization =
     organizations.find((organization) => organization.id === selectedOrganizationId) ??
     organizations[0];
+  const visibleUsers = users.filter(
+    (user) =>
+      hasRole("role-platform-admin") ||
+      !selectedOrganization ||
+      user.organizationId === selectedOrganization.id,
+  );
   const teamById = new Map(teams.map((t) => [t.id, t]));
-  const memberCount = (teamId: string) => users.filter((u) => u.teamId === teamId).length;
+  const memberCount = (teamId: string) => visibleUsers.filter((u) => u.teamId === teamId).length;
 
   const roles: User["role"][] = ["Administrator", "Manager", "Investigator", "Reviewer"];
-  const countByRole = (role: User["role"]) => users.filter((u) => u.role === role).length;
+  const countByRole = (role: User["role"]) => visibleUsers.filter((u) => u.role === role).length;
 
   return (
     <Shell
       breadcrumb={<Crumb parts={["Workspace", "Organization"]} />}
       actions={
-        <PrimaryButton onClick={() => setCreateOpen(true)}>+ New organization</PrimaryButton>
+        hasPermission("organizations.create") ? (
+          <PrimaryButton onClick={() => setCreateOpen(true)}>+ New organization</PrimaryButton>
+        ) : null
       }
     >
       <div className="px-6 py-6 max-w-[1100px]">
@@ -99,29 +109,31 @@ function OrganizationPage() {
                 /{selectedOrganization.slug} · Tenant prototype
               </p>
             </div>
-            <PrimaryButton
-              onClick={() => {
-                const nextStatus =
-                  selectedOrganization.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
-                void simulateAction(
-                  () => updateOrganizationStatus(selectedOrganization.id, nextStatus),
-                  `Organization ${nextStatus === "ACTIVE" ? "reactivated" : "suspended"}`,
-                  `${selectedOrganization.name} is now ${nextStatus.toLowerCase()}.`,
-                );
-              }}
-              className={
-                selectedOrganization.status === "ACTIVE"
-                  ? "bg-danger text-primary-foreground ring-danger/30"
-                  : ""
-              }
-              disabled={busyAction !== null}
-            >
-              {busyAction
-                ? "Saving..."
-                : selectedOrganization.status === "ACTIVE"
-                  ? "Suspend tenant"
-                  : "Reactivate tenant"}
-            </PrimaryButton>
+            {hasPermission("organizations.edit") && (
+              <PrimaryButton
+                onClick={() => {
+                  const nextStatus =
+                    selectedOrganization.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
+                  void simulateAction(
+                    () => updateOrganizationStatus(selectedOrganization.id, nextStatus),
+                    `Organization ${nextStatus === "ACTIVE" ? "reactivated" : "suspended"}`,
+                    `${selectedOrganization.name} is now ${nextStatus.toLowerCase()}.`,
+                  );
+                }}
+                className={
+                  selectedOrganization.status === "ACTIVE"
+                    ? "bg-danger text-primary-foreground ring-danger/30"
+                    : ""
+                }
+                disabled={busyAction !== null}
+              >
+                {busyAction
+                  ? "Saving..."
+                  : selectedOrganization.status === "ACTIVE"
+                    ? "Suspend tenant"
+                    : "Reactivate tenant"}
+              </PrimaryButton>
+            )}
           </div>
         )}
 
@@ -175,7 +187,7 @@ function OrganizationPage() {
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => (
+                {visibleUsers.map((u) => (
                   <tr key={u.id} className="border-b border-border last:border-0">
                     <td className="py-2.5 pr-4">
                       <div className="flex items-center gap-2.5">

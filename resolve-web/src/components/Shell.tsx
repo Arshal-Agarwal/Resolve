@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { timeAgo, useResolve } from "@/lib/resolve-store";
 import { useDemoAuth } from "@/lib/demo-auth-context";
+import { DemoUserSwitcher } from "@/auth/components/DemoUserSwitcher";
+import { useAuthorization } from "@/auth/context/AuthContext";
 
 function NavItem({ to, label, icon }: { to: string; label: string; icon: ReactNode }) {
   return (
@@ -190,6 +192,14 @@ export function Shell({
     resetDemo,
     notify,
   } = useResolve();
+  const {
+    currentUser,
+    hasPermission,
+    canAccessCase,
+    canAccessWorkflow,
+    canAccessTask,
+    canAccessApproval,
+  } = useAuthorization();
   const { logout } = useDemoAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
@@ -200,7 +210,8 @@ export function Shell({
   const selectedOrganization =
     organizations.find((organization) => organization.id === selectedOrganizationId) ??
     organizations[0];
-  const pending = cases.filter(
+  const accessibleCases = cases.filter((caseRecord) => canAccessCase(caseRecord.id));
+  const pending = accessibleCases.filter(
     (caseRecord) => caseRecord.status === "in_review" || caseRecord.status === "blocked",
   ).length;
 
@@ -211,9 +222,10 @@ export function Shell({
     const caseMatches = cases
       .filter(
         (caseRecord) =>
-          caseRecord.ref.toLowerCase().includes(query) ||
-          caseRecord.title.toLowerCase().includes(query) ||
-          caseRecord.summary.toLowerCase().includes(query),
+          canAccessCase(caseRecord.id) &&
+          (caseRecord.ref.toLowerCase().includes(query) ||
+            caseRecord.title.toLowerCase().includes(query) ||
+            caseRecord.summary.toLowerCase().includes(query)),
       )
       .slice(0, 5)
       .map((caseRecord) => ({
@@ -226,8 +238,9 @@ export function Shell({
     const workflowMatches = workflows
       .filter(
         (workflow) =>
-          workflow.name.toLowerCase().includes(query) ||
-          workflow.description.toLowerCase().includes(query),
+          canAccessWorkflow(workflow.id) &&
+          (workflow.name.toLowerCase().includes(query) ||
+            workflow.description.toLowerCase().includes(query)),
       )
       .slice(0, 4)
       .map((workflow) => ({
@@ -239,25 +252,45 @@ export function Shell({
 
     const entityMatches = [
       ...users
-        .filter((user) => `${user.name} ${user.email}`.toLowerCase().includes(query))
+        .filter(
+          (user) =>
+            hasPermission("users.view") &&
+            `${user.name} ${user.email}`.toLowerCase().includes(query),
+        )
         .slice(0, 3)
         .map((user) => ({ id: user.id, label: user.name, meta: "User", to: "/users" })),
       ...teams
-        .filter((team) => team.name.toLowerCase().includes(query))
+        .filter(
+          (team) =>
+            (hasPermission("users.view") || hasPermission("organizations.view")) &&
+            team.name.toLowerCase().includes(query),
+        )
         .slice(0, 2)
         .map((team) => ({ id: team.id, label: team.name, meta: "Team", to: "/teams" })),
       ...roles
-        .filter((role) => role.name.toLowerCase().includes(query))
+        .filter((role) => hasPermission("roles.view") && role.name.toLowerCase().includes(query))
         .slice(0, 2)
         .map((role) => ({ id: role.id, label: role.name, meta: "Role", to: "/rbac/roles" })),
       ...tasks
-        .filter((task) => task.title.toLowerCase().includes(query))
+        .filter((task) => canAccessTask(task.id) && task.title.toLowerCase().includes(query))
         .slice(0, 3)
         .map((task) => ({ id: task.id, label: task.title, meta: "Task", to: "/tasks" })),
     ];
 
     return [...caseMatches, ...workflowMatches, ...entityMatches].slice(0, 10);
-  }, [cases, workflows, users, teams, roles, tasks, searchQuery]);
+  }, [
+    cases,
+    workflows,
+    users,
+    teams,
+    roles,
+    tasks,
+    searchQuery,
+    canAccessCase,
+    canAccessWorkflow,
+    canAccessTask,
+    hasPermission,
+  ]);
 
   const openSearch = () => {
     setSearchOpen(true);
@@ -289,27 +322,45 @@ export function Shell({
 
       <nav className="mt-1 flex-1 overflow-y-auto px-3 pb-4">
         <NavGroup label="Overview">
-          <NavItem to="/app" label="Dashboard" icon={<LayoutDashboard />} />
+          {hasPermission("dashboard.view") && (
+            <NavItem to="/app" label="Dashboard" icon={<LayoutDashboard />} />
+          )}
         </NavGroup>
         <NavGroup label="Operations">
-          <NavItem to="/cases" label="Cases" icon={<Activity />} />
-          <NavItem to="/tasks" label="Tasks" icon={<Workflow />} />
-          <NavItem to="/approvals" label="Approvals" icon={<ShieldCheck />} />
-          <NavItem to="/documents" label="Documents" icon={<Activity />} />
-          <NavItem to="/workflows" label="Workflows" icon={<Workflow />} />
+          {hasPermission("cases.view") && <NavItem to="/cases" label="Cases" icon={<Activity />} />}
+          {hasPermission("case_tasks.view") && (
+            <NavItem to="/tasks" label="Tasks" icon={<Workflow />} />
+          )}
+          {hasPermission("approvals.view") && (
+            <NavItem to="/approvals" label="Approvals" icon={<ShieldCheck />} />
+          )}
+          {hasPermission("documents.view") && (
+            <NavItem to="/documents" label="Documents" icon={<Activity />} />
+          )}
+          {hasPermission("workflows.view") && (
+            <NavItem to="/workflows" label="Workflows" icon={<Workflow />} />
+          )}
         </NavGroup>
         <NavGroup label="Access & Identity">
-          <NavItem to="/organization" label="Organization" icon={<Building2 />} />
-          <NavItem to="/users" label="Users" icon={<Users />} />
-          <NavItem to="/teams" label="Teams" icon={<Users />} />
+          {hasPermission("organizations.view") && (
+            <NavItem to="/organization" label="Organization" icon={<Building2 />} />
+          )}
+          {hasPermission("users.view") && <NavItem to="/users" label="Users" icon={<Users />} />}
+          {hasPermission("users.view") && <NavItem to="/teams" label="Teams" icon={<Users />} />}
         </NavGroup>
         <NavGroup label="Security & Compliance">
-          <NavItem to="/rbac/roles" label="Roles & Permissions" icon={<ShieldCheck />} />
-          <NavItem to="/audit" label="Audit Log" icon={<ScrollText />} />
+          {hasPermission("roles.view") && (
+            <NavItem to="/rbac/roles" label="Roles & Permissions" icon={<ShieldCheck />} />
+          )}
+          {hasPermission("audit.view") && (
+            <NavItem to="/audit" label="Audit Log" icon={<ScrollText />} />
+          )}
         </NavGroup>
-        <NavGroup label="Demonstration">
-          <NavItem to="/demo/crud" label="SQLite CRUD Demo" icon={<Database />} />
-        </NavGroup>
+        {hasPermission("security.view") && (
+          <NavGroup label="Demonstration">
+            <NavItem to="/demo/crud" label="SQLite CRUD Demo" icon={<Database />} />
+          </NavGroup>
+        )}
       </nav>
 
       <div className="p-3">
@@ -401,6 +452,7 @@ export function Shell({
 
               {actions}
               <NotificationBell />
+              <DemoUserSwitcher />
 
               <div className="relative">
                 <button
@@ -408,13 +460,20 @@ export function Shell({
                   className="grid size-8 place-items-center rounded-full bg-primary/10 text-xs font-bold text-primary ring-1 ring-primary/20"
                   aria-label="Open user menu"
                 >
-                  RO
+                  {(currentUser?.name ?? "Unknown")
+                    .split(/\s+/)
+                    .map((part) => part[0])
+                    .join("")
+                    .slice(0, 2)
+                    .toUpperCase()}
                 </button>
                 {profileOpen && (
                   <div className="absolute right-0 top-10 z-50 w-56 rounded-xl border border-border bg-surface-solid p-2 shadow-xl rise">
                     <div className="border-b border-border px-2 py-2">
-                      <p className="text-sm font-medium">R. Okafor</p>
-                      <p className="text-xs text-muted">Administrator · Demo mode</p>
+                      <p className="text-sm font-medium">{currentUser?.name ?? "No demo user"}</p>
+                      <p className="text-xs text-muted">
+                        {currentUser?.role ?? "No role"} · Demo mode
+                      </p>
                     </div>
                     <button
                       onClick={() => {

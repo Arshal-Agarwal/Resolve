@@ -1,30 +1,71 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
-import { DangerButton, PrimaryButton, Select, Tag, TextArea } from "@/components/bits";
+import { DangerButton, Modal, PrimaryButton, Select, Tag, TextArea } from "@/components/bits";
 import { useResolve, type ApprovalRequest } from "@/lib/resolve-store";
+import { FileAttachmentList } from "@/components/files/FileAttachmentList";
+import { FilePreview } from "@/components/files/FilePreview";
+import { fileStorageService } from "@/services/fileStorageService";
+import type { StoredFileMetadata } from "@/types/file.types";
+import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/approvals/")({ component: ApprovalsPage });
 
 export default function ApprovalsPage() {
-  const { approvals, cases, approveRequest, rejectRequest, simulateAction, ready } = useResolve();
+  const {
+    approvals,
+    cases,
+    approveRequest,
+    rejectRequest,
+    simulateAction,
+    attachmentRelationships,
+    ready,
+  } = useResolve();
+  const { hasPermission, canAccessApproval, canPerformAction } = useAuthorization();
   const [status, setStatus] = useState("all");
   const [caseId, setCaseId] = useState("all");
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [metadata, setMetadata] = useState<Record<string, StoredFileMetadata>>({});
+  const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
+
+  useEffect(() => {
+    void Promise.all(
+      attachmentRelationships.map(async (relationship) => {
+        const file = await fileStorageService.getFileMetadata(relationship.fileId);
+        return file ? ([relationship.fileId, file] as const) : null;
+      }),
+    ).then((entries) =>
+      setMetadata(
+        Object.fromEntries(
+          entries.filter((entry): entry is readonly [string, StoredFileMetadata] => !!entry),
+        ),
+      ),
+    );
+  }, [attachmentRelationships]);
 
   const filtered = useMemo(
     () =>
       approvals
         .filter((approval) => {
+          if (!canAccessApproval(approval.id)) return false;
           if (status !== "all" && approval.status !== status) return false;
           if (caseId !== "all" && approval.caseId !== caseId) return false;
           return true;
         })
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [approvals, status, caseId],
+    [approvals, status, caseId, canAccessApproval],
   );
 
   const decide = (approval: ApprovalRequest, decision: "approved" | "rejected") => {
+    if (
+      !canAccessApproval(approval.id) ||
+      (decision === "approved"
+        ? !canPerformAction("approvals.approve")
+        : !canPerformAction("approvals.reject"))
+    ) {
+      window.alert("You do not have permission to decide this approval.");
+      return;
+    }
     const note = notes[approval.id]?.trim() ?? "";
     void simulateAction(
       () =>
@@ -100,6 +141,32 @@ export default function ApprovalsPage() {
                     )}
                   </div>
                 </div>
+                <section className="mt-4 border-t border-border pt-3">
+                  <p className="mb-2 text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+                    Supporting Documents
+                  </p>
+                  <div className="overflow-hidden rounded-lg border border-border">
+                    <FileAttachmentList
+                      relationships={attachmentRelationships.filter(
+                        (relationship) =>
+                          relationship.entityType === "approval" &&
+                          relationship.entityId === approval.id,
+                      )}
+                      metadata={metadata}
+                      onView={(fileId) => {
+                        void fileStorageService
+                          .getFileMetadata(fileId)
+                          .then((file) => setPreviewFile(file))
+                          .catch((error) =>
+                            window.alert(
+                              error instanceof Error ? error.message : "Unable to open file.",
+                            ),
+                          );
+                      }}
+                      emptyText="No supporting documents attached to this approval."
+                    />
+                  </div>
+                </section>
                 {approval.status === "pending" ? (
                   <div className="mt-3 space-y-2">
                     <TextArea
@@ -110,12 +177,16 @@ export default function ApprovalsPage() {
                       placeholder="Decision notes (optional)"
                     />
                     <div className="flex gap-2">
-                      <PrimaryButton onClick={() => decide(approval, "approved")}>
-                        Approve
-                      </PrimaryButton>
-                      <DangerButton onClick={() => decide(approval, "rejected")}>
-                        Reject
-                      </DangerButton>
+                      {canPerformAction("approvals.approve") && (
+                        <PrimaryButton onClick={() => decide(approval, "approved")}>
+                          Approve
+                        </PrimaryButton>
+                      )}
+                      {canPerformAction("approvals.reject") && (
+                        <DangerButton onClick={() => decide(approval, "rejected")}>
+                          Reject
+                        </DangerButton>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -135,6 +206,9 @@ export default function ApprovalsPage() {
           </div>
         )}
       </div>
+      <Modal open={!!previewFile} title="File preview" onClose={() => setPreviewFile(null)}>
+        <FilePreview file={previewFile} />
+      </Modal>
     </Shell>
   );
 }

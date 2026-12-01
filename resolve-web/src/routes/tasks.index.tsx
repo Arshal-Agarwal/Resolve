@@ -1,8 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import { Field, Modal, PrimaryButton, Select, Tag, TextArea, TextInput } from "@/components/bits";
 import { useResolve, type TaskRecord, type TaskStatus } from "@/lib/resolve-store";
+import { FileUpload } from "@/components/files/FileUpload";
+import { useFileAttachments } from "@/hooks/useFileAttachments";
+import { FileAttachmentList } from "@/components/files/FileAttachmentList";
+import { FilePreview } from "@/components/files/FilePreview";
+import { fileStorageService } from "@/services/fileStorageService";
+import type { StoredFileMetadata } from "@/types/file.types";
+import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/tasks/")({ component: TasksPage });
 
@@ -16,14 +23,22 @@ export default function TasksPage() {
     updateTask,
     deleteTask,
     completeTask,
+    addAttachment,
+    removeAttachment,
+    attachmentRelationships,
     simulateAction,
     ready,
   } = useResolve();
+  const { currentUser, hasPermission, canAccessTask, canPerformAction } = useAuthorization();
+  const { save } = useFileAttachments();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [assignee, setAssignee] = useState("all");
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<TaskRecord | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [metadata, setMetadata] = useState<Record<string, StoredFileMetadata>>({});
+  const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
   const [form, setForm] = useState({
     title: "",
     description: "",
@@ -36,12 +51,28 @@ export default function TasksPage() {
     dependsOnTaskId: "",
   });
 
+  useEffect(() => {
+    void Promise.all(
+      attachmentRelationships.map(async (relationship) => {
+        const file = await fileStorageService.getFileMetadata(relationship.fileId);
+        return file ? ([relationship.fileId, file] as const) : null;
+      }),
+    ).then((entries) =>
+      setMetadata(
+        Object.fromEntries(
+          entries.filter((entry): entry is readonly [string, StoredFileMetadata] => !!entry),
+        ),
+      ),
+    );
+  }, [attachmentRelationships]);
+
   const caseById = new Map(cases.map((item) => [item.id, item]));
   const teamById = new Map(teams.map((item) => [item.id, item]));
   const filtered = useMemo(
     () =>
       tasks
         .filter((task) => {
+          if (!canAccessTask(task.id)) return false;
           if (status !== "all" && task.status !== status) return false;
           if (assignee !== "all" && task.assignee !== assignee) return false;
           const text = `${task.title} ${task.description} ${task.assignee}`.toLowerCase();
@@ -52,11 +83,12 @@ export default function TasksPage() {
             .toLowerCase()
             .includes(query.toLowerCase()),
         ),
-    [tasks, status, assignee, query],
+    [tasks, status, assignee, query, canAccessTask],
   );
 
   const openCreate = () => {
     setEditing(null);
+    setSelectedFiles([]);
     setForm({
       title: "",
       description: "",
@@ -72,6 +104,7 @@ export default function TasksPage() {
   };
   const openEdit = (task: TaskRecord) => {
     setEditing(task);
+    setSelectedFiles([]);
     setForm({
       title: task.title,
       description: task.description,
@@ -85,12 +118,28 @@ export default function TasksPage() {
     });
     setCreateOpen(true);
   };
-  const save = () => {
+  const saveTask = async () => {
     if (!form.title.trim() || !form.caseId) return;
+    if (
+      (editing && !canPerformAction("case_tasks.edit")) ||
+      (!editing && !canPerformAction("case_tasks.create"))
+    ) {
+      window.alert("You do not have permission to manage this task.");
+      return;
+    }
     const payload = {
       title: form.title.trim(),
       description: form.description.trim(),
       caseId: form.caseId,
+      ...(currentUser?.organizationId ? { organizationId: currentUser.organizationId } : {}),
+      ...(currentUser?.id ? { createdBy: currentUser.id } : {}),
+      ...(users.find((user) => user.name === form.assignee)?.id
+        ? { assigneeUserId: users.find((user) => user.name === form.assignee)!.id }
+        : {}),
+      assignedRoleIds: [],
+      relatedUserIds: [users.find((user) => user.name === form.assignee)?.id].filter(
+        (id): id is string => !!id,
+      ),
       assignee: form.assignee,
       status: form.status,
       priority: form.priority as TaskRecord["priority"],
@@ -99,18 +148,42 @@ export default function TasksPage() {
       dependsOnTaskId: form.dependsOnTaskId || null,
       assigneeTeamId: teams.find((team) => team.name === form.assignee)?.id ?? null,
     };
-    if (editing)
-      void simulateAction(
-        () => updateTask(editing.id, payload),
+    if (editing) {
+      await simulateAction(
+        () => {
+          updateTask(editing.id, payload);
+          return editing.id;
+        },
         "Task updated",
         `${form.title.trim()} was saved.`,
-      ).then(() => setCreateOpen(false));
-    else
-      void simulateAction(
+      );
+      for (const file of selectedFiles) {
+        try {
+          const record = await save(file);
+          addAttachment(record.id, "case_task", editing.id);
+        } catch (error) {
+          window.alert(error instanceof Error ? error.message : "Upload failed.");
+        }
+      }
+      setCreateOpen(false);
+      setSelectedFiles([]);
+    } else {
+      const task = await simulateAction(
         () => createTask(payload),
         "Task created",
         `${form.title.trim()} was added to the case.`,
-      ).then(() => setCreateOpen(false));
+      );
+      for (const file of selectedFiles) {
+        try {
+          const record = await save(file);
+          addAttachment(record.id, "case_task", task.id);
+        } catch (error) {
+          window.alert(error instanceof Error ? error.message : "Upload failed.");
+        }
+      }
+      setCreateOpen(false);
+      setSelectedFiles([]);
+    }
   };
 
   if (!ready) return null;
@@ -127,7 +200,11 @@ export default function TasksPage() {
   return (
     <Shell
       breadcrumb={<Crumb parts={["Operations", "Tasks"]} />}
-      actions={<PrimaryButton onClick={openCreate}>+ New task</PrimaryButton>}
+      actions={
+        hasPermission("case_tasks.create") ? (
+          <PrimaryButton onClick={openCreate}>+ New task</PrimaryButton>
+        ) : null
+      }
     >
       <div className="mx-auto max-w-[1100px] px-6 py-6">
         <div className="rise">
@@ -189,13 +266,15 @@ export default function TasksPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => openEdit(task)}
-                    className="rounded-lg px-3 py-1.5 text-sm text-muted hover:bg-foreground/5"
-                  >
-                    Edit
-                  </button>
-                  {task.status !== "completed" && (
+                  {canPerformAction("case_tasks.edit") && (
+                    <button
+                      onClick={() => openEdit(task)}
+                      className="rounded-lg px-3 py-1.5 text-sm text-muted hover:bg-foreground/5"
+                    >
+                      Edit
+                    </button>
+                  )}
+                  {task.status !== "completed" && canPerformAction("case_tasks.edit") && (
                     <PrimaryButton
                       onClick={() =>
                         void simulateAction(
@@ -209,18 +288,20 @@ export default function TasksPage() {
                       Complete
                     </PrimaryButton>
                   )}
-                  <button
-                    onClick={() =>
-                      void simulateAction(
-                        () => deleteTask(task.id),
-                        "Task deleted",
-                        `${task.title} was removed.`,
-                      )
-                    }
-                    className="rounded-lg px-2 py-1.5 text-xs text-danger"
-                  >
-                    Delete
-                  </button>
+                  {canPerformAction("case_tasks.delete") && (
+                    <button
+                      onClick={() =>
+                        void simulateAction(
+                          () => deleteTask(task.id),
+                          "Task deleted",
+                          `${task.title} was removed.`,
+                        )
+                      }
+                      className="rounded-lg px-2 py-1.5 text-xs text-danger"
+                    >
+                      Delete
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -327,14 +408,45 @@ export default function TasksPage() {
           />
           Required for stage advancement
         </label>
+        <Field label="Task Supporting Files">
+          <FileUpload files={selectedFiles} onChange={setSelectedFiles} />
+        </Field>
+        {editing && (
+          <div className="rounded-lg border border-border">
+            <FileAttachmentList
+              relationships={attachmentRelationships.filter(
+                (relationship) =>
+                  relationship.entityType === "case_task" && relationship.entityId === editing.id,
+              )}
+              metadata={metadata}
+              onRemove={(relationship) => {
+                if (window.confirm("Remove this attachment from the task?")) {
+                  removeAttachment(relationship.id);
+                }
+              }}
+              onView={(fileId) => {
+                void fileStorageService
+                  .getFileMetadata(fileId)
+                  .then((file) => setPreviewFile(file));
+              }}
+              emptyText="No supporting files yet."
+            />
+          </div>
+        )}
         <div className="flex justify-end gap-2">
           <button onClick={() => setCreateOpen(false)} className="px-3 py-2 text-sm text-muted">
             Cancel
           </button>
-          <PrimaryButton disabled={!form.title.trim() || !form.caseId} onClick={save}>
+          <PrimaryButton
+            disabled={!form.title.trim() || !form.caseId}
+            onClick={() => void saveTask()}
+          >
             {editing ? "Save changes" : "Create task"}
           </PrimaryButton>
         </div>
+      </Modal>
+      <Modal open={!!previewFile} title="File preview" onClose={() => setPreviewFile(null)}>
+        <FilePreview file={previewFile} />
       </Modal>
     </Shell>
   );

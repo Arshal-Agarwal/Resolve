@@ -1,5 +1,5 @@
 export const DEMO_CREDENTIALS = {
-  username: "admin@resolve.demo",
+  username: "ananya.sharma@resolve.demo",
   password: "Resolve@2026",
 } as const;
 

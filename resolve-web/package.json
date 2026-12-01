@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "demo:api": "python ../demo_api/server.py",
-    "demo:api:test": "python -m unittest discover -s ../demo_api -p test_*.py"
+    "demo:api:test": "python -m unittest discover -s ../demo_api -p test_*.py",
+    "test:rbac": "vitest run src/auth/services/authorizationService.test.ts"
   },
   "overrides": {
     "rolldown": "1.2.1"
@@ -87,6 +88,7 @@
     "prettier": "^3.7.3",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
-    "vite": "8.1.5"
+    "vite": "8.1.5",
+    "vitest": "^5.1.2"
   }
 }

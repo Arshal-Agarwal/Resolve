@@ -3,11 +3,13 @@ import { useMemo, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import { Select, Tag, TextInput } from "@/components/bits";
 import { timeAgo, useResolve } from "@/lib/resolve-store";
+import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/audit/")({ component: AuditPage });
 
 export default function AuditPage() {
   const { auditEvents, ready } = useResolve();
+  const { canAccessCase, hasRole } = useAuthorization();
   const [query, setQuery] = useState("");
   const [resource, setResource] = useState("all");
 
@@ -15,13 +17,22 @@ export default function AuditPage() {
     () =>
       auditEvents
         .filter((event) => {
+          if (event.caseId && !canAccessCase(event.caseId)) return false;
+          if (
+            !event.caseId &&
+            !hasRole("role-platform-admin") &&
+            !hasRole("role-org-admin") &&
+            !hasRole("role-auditor")
+          ) {
+            return false;
+          }
           if (resource !== "all" && event.resourceType !== resource) return false;
           const text =
             `${event.actor} ${event.action} ${event.details} ${event.resourceType}`.toLowerCase();
           return text.includes(query.toLowerCase());
         })
         .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()),
-    [auditEvents, query, resource],
+    [auditEvents, query, resource, canAccessCase, hasRole],
   );
 
   if (!ready) return null;

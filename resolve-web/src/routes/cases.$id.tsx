@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import {
   DangerButton,
@@ -21,6 +21,13 @@ import {
   type CaseRecord,
   type WorkflowNode,
 } from "@/lib/resolve-store";
+import { FileUpload } from "@/components/files/FileUpload";
+import { FileAttachmentList } from "@/components/files/FileAttachmentList";
+import { FilePreview } from "@/components/files/FilePreview";
+import { useFileAttachments } from "@/hooks/useFileAttachments";
+import type { StoredFileMetadata } from "@/types/file.types";
+import { fileStorageService } from "@/services/fileStorageService";
+import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/cases/$id")({
   head: () => ({
@@ -308,145 +315,255 @@ function AuditTab({ caseId }: { caseId: string }) {
 // Documents tab
 // ---------------------------------------------------------------------------
 
-const MIME_BY_EXT: Record<string, string> = {
-  pdf: "application/pdf",
-  csv: "text/csv",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  txt: "text/plain",
-};
-
-function mimeFor(name: string): string {
-  const ext = name.split(".").pop()?.toLowerCase() ?? "";
-  return MIME_BY_EXT[ext] ?? "application/octet-stream";
-}
-
 function DocumentsTab({ caseId }: { caseId: string }) {
-  const { documents, addDocument, addAuditEvent } = useResolve();
+  const {
+    documents,
+    tasks,
+    cases,
+    workflows,
+    attachmentRelationships,
+    addAttachment,
+    removeAttachment,
+    addDocument,
+    addAuditEvent,
+  } = useResolve();
+  const { canEditRecord, canPerformAction } = useAuthorization();
+  const { save } = useFileAttachments();
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [filename, setFilename] = useState("");
-  const [sizeKb, setSizeKb] = useState("");
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [processing, setProcessing] = useState(false);
+  const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
+  const [metadata, setMetadata] = useState<Record<string, StoredFileMetadata>>({});
 
-  const handleFileSelected = (file: File | undefined) => {
-    if (!file) return;
-    setFilename(file.name);
-    setSizeKb(Math.max(1, Math.ceil(file.size / 1024)).toString());
-    setUploadOpen(true);
-  };
+  useEffect(() => {
+    void Promise.all(
+      attachmentRelationships.map(async (relationship) => {
+        const file = await fileStorageService.getFileMetadata(relationship.fileId);
+        return file ? ([relationship.fileId, file] as const) : null;
+      }),
+    ).then((entries) => {
+      setMetadata(
+        Object.fromEntries(
+          entries.filter((entry): entry is readonly [string, StoredFileMetadata] => !!entry),
+        ),
+      );
+    });
+  }, [attachmentRelationships]);
 
-  const caseDocs = useMemo(
-    () =>
-      documents
-        .filter((d) => d.caseId === caseId)
-        .sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt)),
-    [documents, caseId],
+  const caseTaskIds = new Set(
+    tasks.filter((task) => task.caseId === caseId).map((task) => task.id),
   );
+  const documentIds = new Set(
+    documents.filter((document) => document.caseId === caseId).map((document) => document.id),
+  );
+  const directRelationships = attachmentRelationships.filter(
+    (relationship) => relationship.entityType === "case" && relationship.entityId === caseId,
+  );
+  const taskRelationships = attachmentRelationships.filter(
+    (relationship) =>
+      relationship.entityType === "case_task" && caseTaskIds.has(relationship.entityId),
+  );
+  const documentRelationships = attachmentRelationships.filter(
+    (relationship) =>
+      relationship.entityType === "document" && documentIds.has(relationship.entityId),
+  );
+  const caseRecord = useMemo(() => cases.find((item) => item.id === caseId), [cases, caseId]);
+  const relatedWorkflow = caseRecord
+    ? workflows.find((workflow) => workflow.id === caseRecord.workflowId)
+    : undefined;
+  const workflowNodeIds = new Set(
+    relatedWorkflow?.stages.flatMap((stage) => stage.nodes.map((node) => node.id)) ?? [],
+  );
+  const workflowRelationshipMap = new Map<string, (typeof attachmentRelationships)[number]>();
+  for (const relationship of attachmentRelationships) {
+    if (relationship.entityType === "workflow" && relationship.entityId === relatedWorkflow?.id) {
+      if (!workflowRelationshipMap.has(relationship.fileId)) {
+        const description = relatedWorkflow
+          ? `${relatedWorkflow.name} · Workflow document`
+          : undefined;
+        workflowRelationshipMap.set(relationship.fileId, {
+          ...relationship,
+          ...(description ? { description } : {}),
+        });
+      }
+    }
+    if (relationship.entityType === "workflow_task" && workflowNodeIds.has(relationship.entityId)) {
+      if (!workflowRelationshipMap.has(relationship.fileId)) {
+        const task = relatedWorkflow?.stages
+          .flatMap((stage) => stage.nodes)
+          .find((node) => node.id === relationship.entityId);
+        const description = relatedWorkflow
+          ? `${relatedWorkflow.name}${task ? ` · ${task.title}` : ""}`
+          : undefined;
+        workflowRelationshipMap.set(relationship.fileId, {
+          ...relationship,
+          ...(description ? { description } : {}),
+        });
+      }
+    }
+  }
+  const workflowRelationships = [...workflowRelationshipMap.values()];
 
-  const submitUpload = () => {
-    const name = filename.trim();
-    if (!name) return;
-    const kb = Number(sizeKb) || 1;
-    const bytes = Math.max(1, Math.round(kb * 1024));
-    addDocument(caseId, name, mimeFor(name), bytes, "R. Okafor");
-    addAuditEvent(
-      caseId,
-      "R. Okafor",
-      "Document uploaded",
-      "document",
-      `${name} (${formatBytes(bytes)})`,
-    );
-    setFilename("");
-    setSizeKb("");
-    setUploadOpen(false);
+  const submitUpload = async () => {
+    setProcessing(true);
+    try {
+      for (const file of selectedFiles) {
+        const record = await save(file);
+        addAttachment(record.id, "case", caseId);
+        addDocument(
+          caseId,
+          record.originalName,
+          record.mimeType,
+          record.size,
+          "R. Okafor",
+          record.id,
+        );
+      }
+      addAuditEvent(
+        caseId,
+        "R. Okafor",
+        "Documents uploaded",
+        "document",
+        `${selectedFiles.length} supporting file(s)`,
+      );
+      setSelectedFiles([]);
+      setUploadOpen(false);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Upload failed.");
+    } finally {
+      setProcessing(false);
+    }
   };
 
   return (
     <>
-      <div
-        className="rise rounded-xl bg-surface backdrop-blur-xl border border-border overflow-hidden"
-        style={{ animationDelay: "120ms" }}
-      >
-        <div className="px-4 py-3 border-b border-border flex items-center justify-between">
-          <p className="text-[10px] font-mono uppercase tracking-[0.15em] text-muted">Documents</p>
-          <>
-            <input
-              ref={fileInputRef}
-              type="file"
-              className="hidden"
-              onChange={(event) => handleFileSelected(event.target.files?.[0])}
-            />
-            <GhostButton onClick={() => fileInputRef.current?.click()} className="text-xs">
-              + Upload
-            </GhostButton>
-          </>
+      <div className="rise rounded-xl bg-surface backdrop-blur-xl border border-border overflow-hidden">
+        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+          <p className="text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+            Supporting documents & attachments
+          </p>
+          <GhostButton onClick={() => setUploadOpen(true)} className="text-xs">
+            + Upload
+          </GhostButton>
         </div>
-        {caseDocs.length === 0 ? (
-          <p className="text-sm text-muted text-center py-10">No documents uploaded yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-[10px] font-mono uppercase tracking-[0.15em] text-muted text-left">
-                  <th className="px-4 py-2 font-normal">Filename</th>
-                  <th className="px-4 py-2 font-normal">Size</th>
-                  <th className="px-4 py-2 font-normal">Uploaded by</th>
-                  <th className="px-4 py-2 font-normal">Scan</th>
-                  <th className="px-4 py-2 font-normal text-right">Added</th>
-                </tr>
-              </thead>
-              <tbody>
-                {caseDocs.map((d) => (
-                  <tr key={d.id} className="border-t border-border hover:bg-foreground/5">
-                    <td className="px-4 py-2.5 font-medium">{d.filename}</td>
-                    <td className="px-4 py-2.5 text-muted font-mono text-xs">
-                      {formatBytes(d.sizeBytes)}
-                    </td>
-                    <td className="px-4 py-2.5 text-muted">{d.uploadedBy}</td>
-                    <td className="px-4 py-2.5">
-                      <Tag tone={d.scanStatus === "clean" ? "success" : "warn"}>{d.scanStatus}</Tag>
-                    </td>
-                    <td className="px-4 py-2.5 text-muted font-mono text-xs text-right">
-                      {timeAgo(d.createdAt)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <div className="space-y-4 p-4">
+          <section>
+            <p className="mb-2 text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+              Uploaded directly to this case
+            </p>
+            <div className="overflow-hidden rounded-lg border border-border">
+              <FileAttachmentList
+                relationships={directRelationships}
+                metadata={metadata}
+                onRemove={(relationship) => {
+                  if (!window.confirm("Remove this attachment from the case?")) return;
+                  void removeAttachment(relationship.id);
+                }}
+                onView={(fileId) => {
+                  void fileStorageService
+                    .getFileMetadata(fileId)
+                    .then((file) => setPreviewFile(file))
+                    .catch((error) =>
+                      window.alert(error instanceof Error ? error.message : "Unable to open file."),
+                    );
+                }}
+                emptyText="No files uploaded directly to this case."
+              />
+            </div>
+          </section>
+          <section>
+            <p className="mb-2 text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+              Files from case tasks
+            </p>
+            <div className="overflow-hidden rounded-lg border border-border">
+              <FileAttachmentList
+                relationships={taskRelationships}
+                metadata={metadata}
+                onRemove={(relationship) => {
+                  if (!window.confirm("Remove this attachment from the task?")) return;
+                  void removeAttachment(relationship.id);
+                }}
+                onView={(fileId) => {
+                  void fileStorageService
+                    .getFileMetadata(fileId)
+                    .then((file) => setPreviewFile(file))
+                    .catch((error) =>
+                      window.alert(error instanceof Error ? error.message : "Unable to open file."),
+                    );
+                }}
+                emptyText="No task files associated with this case."
+              />
+            </div>
+          </section>
+          <section>
+            <p className="mb-2 text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+              Related Workflow Documents
+            </p>
+            <div className="overflow-hidden rounded-lg border border-border">
+              <FileAttachmentList
+                relationships={workflowRelationships}
+                metadata={metadata}
+                onView={(fileId) => {
+                  void fileStorageService
+                    .getFileMetadata(fileId)
+                    .then((file) => setPreviewFile(file))
+                    .catch((error) =>
+                      window.alert(error instanceof Error ? error.message : "Unable to open file."),
+                    );
+                }}
+                emptyText="No workflow documents associated with this case."
+              />
+            </div>
+          </section>
+          <section>
+            <p className="mb-2 text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+              Document records
+            </p>
+            <div className="overflow-hidden rounded-lg border border-border">
+              <FileAttachmentList
+                relationships={documentRelationships}
+                metadata={metadata}
+                onRemove={(relationship) => {
+                  if (!window.confirm("Remove this document attachment?")) return;
+                  void removeAttachment(relationship.id);
+                }}
+                onView={(fileId) => {
+                  void fileStorageService
+                    .getFileMetadata(fileId)
+                    .then((file) => setPreviewFile(file))
+                    .catch((error) =>
+                      window.alert(error instanceof Error ? error.message : "Unable to open file."),
+                    );
+                }}
+                emptyText="No document records for this case."
+              />
+            </div>
+          </section>
+        </div>
       </div>
 
-      <Modal open={uploadOpen} title="Upload document" onClose={() => setUploadOpen(false)}>
-        <Field label="Filename">
-          <TextInput
-            value={filename}
-            autoFocus
-            placeholder="evidence_package.pdf"
-            onChange={(e) => setFilename(e.target.value)}
-          />
+      <Modal
+        open={uploadOpen}
+        title="Add supporting documents"
+        onClose={() => setUploadOpen(false)}
+      >
+        <Field label="Supporting files">
+          <FileUpload files={selectedFiles} onChange={setSelectedFiles} disabled={processing} />
         </Field>
-        <Field label="Size (KB)">
-          <TextInput
-            type="number"
-            min="1"
-            value={sizeKb}
-            placeholder="250"
-            onChange={(e) => setSizeKb(e.target.value)}
-          />
-        </Field>
-        <p className="text-[11px] text-muted">
-          File scan runs automatically on upload and reports back as pending.
-        </p>
         <div className="flex justify-end gap-2 pt-1">
-          <GhostButton onClick={() => setUploadOpen(false)}>Cancel</GhostButton>
-          <PrimaryButton onClick={submitUpload} disabled={!filename.trim()}>
-            Upload
+          <GhostButton onClick={() => setUploadOpen(false)} disabled={processing}>
+            Cancel
+          </GhostButton>
+          <PrimaryButton
+            onClick={() => void submitUpload()}
+            disabled={selectedFiles.length === 0 || processing}
+          >
+            {processing ? "Uploading..." : "Upload"}
           </PrimaryButton>
         </div>
+      </Modal>
+      <Modal open={!!previewFile} title="File preview" onClose={() => setPreviewFile(null)}>
+        <FilePreview file={previewFile} />
       </Modal>
     </>
   );
@@ -457,8 +574,26 @@ function DocumentsTab({ caseId }: { caseId: string }) {
 // ---------------------------------------------------------------------------
 
 function ApprovalsTab({ caseId }: { caseId: string }) {
-  const { approvals, approveRequest, rejectRequest, addAuditEvent } = useResolve();
+  const { approvals, approveRequest, rejectRequest, addAuditEvent, attachmentRelationships } =
+    useResolve();
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [metadata, setMetadata] = useState<Record<string, StoredFileMetadata>>({});
+  const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
+
+  useEffect(() => {
+    void Promise.all(
+      attachmentRelationships.map(async (relationship) => {
+        const file = await fileStorageService.getFileMetadata(relationship.fileId);
+        return file ? ([relationship.fileId, file] as const) : null;
+      }),
+    ).then((entries) =>
+      setMetadata(
+        Object.fromEntries(
+          entries.filter((entry): entry is readonly [string, StoredFileMetadata] => !!entry),
+        ),
+      ),
+    );
+  }, [attachmentRelationships]);
 
   const caseApprovals = useMemo(
     () =>
@@ -483,69 +618,100 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
   };
 
   return (
-    <div
-      className="rise rounded-xl bg-surface backdrop-blur-xl border border-border overflow-hidden"
-      style={{ animationDelay: "120ms" }}
-    >
-      <div className="px-4 py-3 border-b border-border">
-        <p className="text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
-          Approval Requests
-        </p>
-      </div>
-      <div className="px-4 py-3 space-y-3">
-        {caseApprovals.length === 0 ? (
-          <p className="text-sm text-muted text-center py-10">
-            No approval requests for this case.
+    <>
+      <div
+        className="rise rounded-xl bg-surface backdrop-blur-xl border border-border overflow-hidden"
+        style={{ animationDelay: "120ms" }}
+      >
+        <div className="px-4 py-3 border-b border-border">
+          <p className="text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+            Approval Requests
           </p>
-        ) : (
-          caseApprovals.map((a) => {
-            const tone =
-              a.status === "approved" ? "success" : a.status === "rejected" ? "danger" : "warn";
-            return (
-              <div key={a.id} className="rounded-lg border border-border p-3 bg-surface-solid">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-medium">{a.reason}</span>
-                  <Tag tone={tone}>{a.status}</Tag>
-                </div>
-                <div className="flex items-center gap-2 mt-1.5 text-[11px] font-mono text-muted flex-wrap">
-                  <span>Requester: {a.requestedBy}</span>
-                  <span className="text-muted/50">·</span>
-                  <span>Approver: {a.approver}</span>
-                  <span className="text-muted/50">·</span>
-                  <span>{timeAgo(a.createdAt)}</span>
-                </div>
-
-                {a.status === "pending" ? (
-                  <div className="mt-3 space-y-2">
-                    <TextArea
-                      value={notes[a.id] ?? ""}
-                      placeholder="Decision notes (optional)…"
-                      onChange={(e) => setNotes((n) => ({ ...n, [a.id]: e.target.value }))}
-                    />
-                    <div className="flex gap-2">
-                      <PrimaryButton onClick={() => decide(a, "approved")}>Approve</PrimaryButton>
-                      <DangerButton onClick={() => decide(a, "rejected")}>Reject</DangerButton>
-                    </div>
+        </div>
+        <div className="px-4 py-3 space-y-3">
+          {caseApprovals.length === 0 ? (
+            <p className="text-sm text-muted text-center py-10">
+              No approval requests for this case.
+            </p>
+          ) : (
+            caseApprovals.map((a) => {
+              const tone =
+                a.status === "approved" ? "success" : a.status === "rejected" ? "danger" : "warn";
+              return (
+                <div key={a.id} className="rounded-lg border border-border p-3 bg-surface-solid">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-medium">{a.reason}</span>
+                    <Tag tone={tone}>{a.status}</Tag>
                   </div>
-                ) : (
-                  <div className="mt-3 rounded-md bg-foreground/5 px-3 py-2">
-                    <p className="text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
-                      Decision notes
+                  <div className="flex items-center gap-2 mt-1.5 text-[11px] font-mono text-muted flex-wrap">
+                    <span>Requester: {a.requestedBy}</span>
+                    <span className="text-muted/50">·</span>
+                    <span>Approver: {a.approver}</span>
+                    <span className="text-muted/50">·</span>
+                    <span>{timeAgo(a.createdAt)}</span>
+                  </div>
+                  <section className="mt-3">
+                    <p className="mb-2 text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+                      Supporting Documents
                     </p>
-                    <p className="text-sm mt-1">{a.decisionNotes || "No notes provided."}</p>
-                    {a.decidedAt && (
-                      <p className="text-[10px] font-mono text-muted mt-1">
-                        Decided {timeAgo(a.decidedAt)}
+                    <div className="overflow-hidden rounded-lg border border-border">
+                      <FileAttachmentList
+                        relationships={attachmentRelationships.filter(
+                          (relationship) =>
+                            relationship.entityType === "approval" &&
+                            relationship.entityId === a.id,
+                        )}
+                        metadata={metadata}
+                        onView={(fileId) => {
+                          void fileStorageService
+                            .getFileMetadata(fileId)
+                            .then((file) => setPreviewFile(file))
+                            .catch((error) =>
+                              window.alert(
+                                error instanceof Error ? error.message : "Unable to open file.",
+                              ),
+                            );
+                        }}
+                        emptyText="No supporting documents attached to this approval."
+                      />
+                    </div>
+                  </section>
+
+                  {a.status === "pending" ? (
+                    <div className="mt-3 space-y-2">
+                      <TextArea
+                        value={notes[a.id] ?? ""}
+                        placeholder="Decision notes (optional)…"
+                        onChange={(e) => setNotes((n) => ({ ...n, [a.id]: e.target.value }))}
+                      />
+                      <div className="flex gap-2">
+                        <PrimaryButton onClick={() => decide(a, "approved")}>Approve</PrimaryButton>
+                        <DangerButton onClick={() => decide(a, "rejected")}>Reject</DangerButton>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-3 rounded-md bg-foreground/5 px-3 py-2">
+                      <p className="text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+                        Decision notes
                       </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
+                      <p className="text-sm mt-1">{a.decisionNotes || "No notes provided."}</p>
+                      {a.decidedAt && (
+                        <p className="text-[10px] font-mono text-muted mt-1">
+                          Decided {timeAgo(a.decidedAt)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
       </div>
-    </div>
+      <Modal open={!!previewFile} title="File preview" onClose={() => setPreviewFile(null)}>
+        <FilePreview file={previewFile} />
+      </Modal>
+    </>
   );
 }
 
@@ -568,6 +734,7 @@ function CaseDetail() {
     addAuditEvent,
     ready,
   } = useResolve();
+  const { canEditRecord, canPerformAction } = useAuthorization();
   const navigate = useNavigate();
   const caseRecord = cases.find((c) => c.id === id);
   const workflow = workflows.find((w) => w.id === caseRecord?.workflowId);
@@ -612,6 +779,10 @@ function CaseDetail() {
 
   const saveEdit = () => {
     if (!form.title.trim()) return;
+    if (!canEditRecord(caseRecord)) {
+      window.alert("You do not have permission to edit this case.");
+      return;
+    }
     updateCase(caseRecord.id, {
       title: form.title,
       summary: form.summary,
@@ -685,6 +856,7 @@ function CaseDetail() {
         <>
           <Select
             value={caseRecord.status}
+            disabled={!canEditRecord(caseRecord)}
             onChange={(e) =>
               updateCase(caseRecord.id, { status: e.target.value as CaseRecord["status"] })
             }
@@ -695,8 +867,11 @@ function CaseDetail() {
             <option value="blocked">Blocked</option>
             <option value="resolved">Resolved</option>
           </Select>
-          <GhostButton onClick={openEdit}>Edit</GhostButton>
-          <DangerButton onClick={() => setConfirmDelete(true)}>Delete case</DangerButton>
+          {canEditRecord(caseRecord) && <GhostButton onClick={openEdit}>Edit</GhostButton>}
+          {canPerformAction("cases.delete", caseRecord.organizationId) &&
+            canEditRecord(caseRecord) && (
+              <DangerButton onClick={() => setConfirmDelete(true)}>Delete case</DangerButton>
+            )}
         </>
       }
     >
@@ -867,7 +1042,13 @@ function CaseDetail() {
                         parentId={null}
                         depth={0}
                         caseRecord={caseRecord}
-                        onToggle={(nodeId) => toggleNode(caseRecord.id, nodeId)}
+                        onToggle={(nodeId) => {
+                          if (!canEditRecord(caseRecord)) {
+                            window.alert("You do not have permission to update this case.");
+                            return;
+                          }
+                          toggleNode(caseRecord.id, nodeId);
+                        }}
                       />
                     )}
                   </div>
@@ -983,6 +1164,13 @@ function CaseDetail() {
           <GhostButton onClick={() => setConfirmDelete(false)}>Cancel</GhostButton>
           <button
             onClick={() => {
+              if (
+                !canPerformAction("cases.delete", caseRecord.organizationId) ||
+                !canEditRecord(caseRecord)
+              ) {
+                window.alert("You do not have permission to delete this case.");
+                return;
+              }
               deleteCase(caseRecord.id);
               navigate({ to: "/cases" });
             }}
