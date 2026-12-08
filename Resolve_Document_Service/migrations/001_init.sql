@@ -1,6 +1,6 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
-CREATE TABLE documents (
+CREATE TABLE IF NOT EXISTS documents (
                            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                            organization_id UUID NOT NULL,
                            case_id UUID,
@@ -18,7 +18,7 @@ CREATE TABLE documents (
                            CHECK (case_id IS NOT NULL OR comment_id IS NOT NULL)
 );
 
-CREATE TABLE document_versions (
+CREATE TABLE IF NOT EXISTS document_versions (
                                    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                                    document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
                                    version_number INTEGER NOT NULL,
@@ -30,7 +30,7 @@ CREATE TABLE document_versions (
                                    UNIQUE (document_id, version_number)
 );
 
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
                                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                                organization_id UUID NOT NULL,
                                aggregate_type VARCHAR(50) NOT NULL,

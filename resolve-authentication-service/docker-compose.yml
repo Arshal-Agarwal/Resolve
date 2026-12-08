@@ -19,6 +19,7 @@ services:
     ports:
       - '4100:4100'
       - '4200:4200'
+      - '4300:4300'
 
   auth-service:
     build:
@@ -28,12 +29,18 @@ services:
       - '4001:4001'
     environment:
       - PORT=4001
-      - NODE_ENV=production
+      - NODE_ENV=development
       - REDIS_URL=redis://redis:6379
       - USE_MOCKS=true
       - USER_TEAM_SERVICE_URL=http://mocks:4100
       - ORGANIZATION_SERVICE_URL=http://mocks:4200
-      - MFA_ENCRYPTION_KEY=${MFA_ENCRYPTION_KEY}
+      - RBAC_SERVICE_URL=http://mocks:4300
+      - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      - JWT_KID=${JWT_KID:-resolve-local-key-1}
+      - JWT_ISSUER=${JWT_ISSUER:-resolve-authentication-service}
+      - JWT_PRIVATE_KEY_PATH=${JWT_PRIVATE_KEY_PATH:-src/keys/private.pem}
+      - JWT_PUBLIC_KEY_PATH=${JWT_PUBLIC_KEY_PATH:-src/keys/public.pem}
+      - MFA_ENCRYPTION_KEY=${MFA_ENCRYPTION_KEY:?Set MFA_ENCRYPTION_KEY in .env}
       - MFA_ISSUER=${MFA_ISSUER:-Resolve}
     depends_on:
       redis:

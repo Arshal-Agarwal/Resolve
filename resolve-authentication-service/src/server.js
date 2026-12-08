@@ -3,6 +3,13 @@ const config = require('./config');
 const logger = require('./utils/logger');
 const { closeRedisClient } = require('./redis/client');
 
+if (config.env === 'production') {
+  if (config.dependencies.useMocks) {
+    throw new Error('Production cannot use mocked User & Team or Organization services');
+  }
+  throw new Error('Production requires an external Authentication signing-key provider; local file keys are development-only');
+}
+
 const app = createApp();
 
 const server = app.listen(config.port, () => {

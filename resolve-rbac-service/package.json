@@ -8,6 +8,9 @@
     "node": ">=20.0.0"
   },
   "main": "src/server.js",
+  "jest": {
+    "setupFiles": ["<rootDir>/tests/setup/testEnv.js"]
+  },
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",

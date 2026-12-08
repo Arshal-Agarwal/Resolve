@@ -3,11 +3,9 @@ const env = require("./config/env");
 const { runOutboxRelay } = require("./workers/outboxRelay");
 const { runScanRelay } = require("./workers/scanRelay");
 
-const PORT = 3000;
-
-app.listen(PORT, () =>
+app.listen(env.port, () =>
 {
-    console.log(`document-service listening on port ${PORT}`);
+    console.log(`document-service listening on port ${env.port}`);
 
     setInterval(() =>
     {

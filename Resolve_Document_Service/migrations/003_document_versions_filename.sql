@@ -1,4 +1,4 @@
-ALTER TABLE document_versions ADD COLUMN filename VARCHAR(255);
+ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS filename VARCHAR(255);
 
 UPDATE document_versions dv
 SET filename = d.filename

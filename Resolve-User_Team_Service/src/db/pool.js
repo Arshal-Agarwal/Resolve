@@ -1,5 +1,6 @@
 const { Pool } = require('pg');
 require('dotenv').config();
-const connectionString = process.env.DATABASE_URL || 'postgres://resolve:resolve123@localhost:5432/userteamdb';
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) throw new Error('DATABASE_URL is required');
 const pool = new Pool({ connectionString });
 module.exports = { pool };

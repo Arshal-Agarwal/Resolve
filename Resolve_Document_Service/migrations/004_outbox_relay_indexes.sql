@@ -1,1 +1,1 @@
-CREATE INDEX idx_outbox_events_pending ON outbox_events (status, available_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_events_pending ON outbox_events (status, available_at);

@@ -14,16 +14,18 @@
 
 set -e
 
-PARTITIONS="${PARTITIONS:-6}"
+PARTITIONS="${KAFKA_TOPIC_PARTITIONS:-6}"
+RETENTION_MS="${KAFKA_TOPIC_RETENTION_MS:-604800000}"
+DLQ_RETENTION_MS="${KAFKA_DLQ_RETENTION_MS:-2592000000}"
 
 echo "=== Provisioning Resolve Kafka topics ==="
 echo ""
 
 # ---------------------------------------------------------------------------
 # Main domain-event topics
-#   Partition key: aggregate_id (resourceId) for per-aggregate ordering.
-#   6 partitions gives consumers room to parallelize without over-partitioning
-#   for the project's scale (5+ orgs, 100 concurrent users, 10k cases).
+#   Partition key: aggregate_id for per-aggregate ordering.
+#   Main event retention is one week by default; override through the
+#   integration stack environment when the local data policy changes.
 # ---------------------------------------------------------------------------
 echo "--- Main topics ($PARTITIONS partitions each) ---"
 
@@ -47,6 +49,10 @@ for topic in $MAIN_TOPICS; do
     rpk topic create "$topic" --partitions "$PARTITIONS" --replicas 1 >/dev/null
     echo "  $topic -- created ($PARTITIONS partitions)"
   fi
+  rpk topic alter-config "$topic" \
+    --set "cleanup.policy=delete" \
+    --set "retention.ms=$RETENTION_MS" \
+    --set "retention.bytes=-1" >/dev/null
 done
 
 echo ""
@@ -79,6 +85,10 @@ for topic in $DLQ_TOPICS; do
     rpk topic create "$topic" --partitions 1 --replicas 1 >/dev/null
     echo "  $topic -- created (1 partition)"
   fi
+  rpk topic alter-config "$topic" \
+    --set "cleanup.policy=delete" \
+    --set "retention.ms=$DLQ_RETENTION_MS" \
+    --set "retention.bytes=-1" >/dev/null
 done
 
 echo ""

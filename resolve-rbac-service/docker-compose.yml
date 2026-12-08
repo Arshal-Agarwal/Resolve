@@ -1,69 +1,64 @@
 services:
   rbac-postgres:
     image: postgres:16-alpine
-    networks:
-      - rbac-data
     environment:
-      POSTGRES_USER: ${RBAC_POSTGRES_USER:-rbac}
-      POSTGRES_PASSWORD: ${RBAC_POSTGRES_PASSWORD:-rbac}
-      POSTGRES_DB: ${RBAC_POSTGRES_DB:-rbac_service}
+      POSTGRES_USER: ${RBAC_POSTGRES_USER:?Set RBAC_POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${RBAC_POSTGRES_PASSWORD:?Set RBAC_POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${RBAC_POSTGRES_DB:?Set RBAC_POSTGRES_DB in .env}
     ports:
-      - '127.0.0.1:5432:5432'
+      - "127.0.0.1:5432:5432"
     volumes:
-      - rbac_postgres_data:/var/lib/postgresql/data
+      - rbac-postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${RBAC_POSTGRES_USER:-rbac} -d ${RBAC_POSTGRES_DB:-rbac_service}']
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
 
   redis:
     image: redis:7-alpine
     ports:
-      - '6379:6379'
+      - "127.0.0.1:6379:6379"
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
 
   jwks-mock:
     build:
       context: .
       dockerfile: Dockerfile
-    command: ['node', 'mocks/server.js']
+    command: ["node", "mocks/server.js"]
     ports:
-      - '4400:4400'
+      - "127.0.0.1:4400:4400"
 
   migrate:
-    networks:
-      - rbac-data
     build:
       context: .
       dockerfile: Dockerfile
-    command: ['npx', 'node-pg-migrate', 'up']
+    command: ["npx", "node-pg-migrate", "up"]
     environment:
-      - DATABASE_URL=postgres://${RBAC_POSTGRES_USER:-rbac}:${RBAC_POSTGRES_PASSWORD:-rbac}@rbac-postgres:5432/${RBAC_POSTGRES_DB:-rbac_service}
+      DATABASE_URL: postgres://${RBAC_POSTGRES_USER:?Set RBAC_POSTGRES_USER in .env}:${RBAC_POSTGRES_PASSWORD:?Set RBAC_POSTGRES_PASSWORD in .env}@rbac-postgres:5432/${RBAC_POSTGRES_DB:?Set RBAC_POSTGRES_DB in .env}
     depends_on:
       rbac-postgres:
         condition: service_healthy
+    restart: "no"
 
   rbac-service:
-    networks:
-      - default
-      - rbac-data
     build:
       context: .
       dockerfile: Dockerfile
     ports:
-      - '4300:4300'
+      - "127.0.0.1:4300:4300"
     environment:
-      - PORT=4300
-      - NODE_ENV=production
-      - DATABASE_URL=postgres://${RBAC_POSTGRES_USER:-rbac}:${RBAC_POSTGRES_PASSWORD:-rbac}@rbac-postgres:5432/${RBAC_POSTGRES_DB:-rbac_service}
-      - REDIS_URL=redis://redis:6379
-      - USE_MOCK_JWKS=${USE_MOCK_JWKS:-true}
-      - AUTHENTICATION_SERVICE_URL=${AUTHENTICATION_SERVICE_URL:-http://jwks-mock:4400}
+      PORT: 4300
+      NODE_ENV: development
+      DATABASE_URL: postgres://${RBAC_POSTGRES_USER:?Set RBAC_POSTGRES_USER in .env}:${RBAC_POSTGRES_PASSWORD:?Set RBAC_POSTGRES_PASSWORD in .env}@rbac-postgres:5432/${RBAC_POSTGRES_DB:?Set RBAC_POSTGRES_DB in .env}
+      REDIS_URL: redis://redis:6379
+      USE_MOCK_JWKS: ${USE_MOCK_JWKS:-true}
+      AUTHENTICATION_SERVICE_URL: http://jwks-mock:4400
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
     depends_on:
       rbac-postgres:
         condition: service_healthy
@@ -73,12 +68,13 @@ services:
         condition: service_started
       migrate:
         condition: service_completed_successfully
-
-networks:
-  default: {}
-  rbac-data:
-    internal: true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4300/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
 
 volumes:
-  rbac_postgres_data:
-    name: resolve_rbac_service_postgres_data
+  rbac-postgres-data:

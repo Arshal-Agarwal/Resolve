@@ -1,52 +1,146 @@
 services:
   postgres:
-    image: postgres:16
-    container_name: document-service-postgres
+    image: postgres:16-alpine
     environment:
-      POSTGRES_DB: documentdb
-      POSTGRES_USER: resolve
-      POSTGRES_PASSWORD: resolve123
+      POSTGRES_DB: ${DOCUMENT_POSTGRES_DB:-resolve_document}
+      POSTGRES_USER: ${DOCUMENT_POSTGRES_USER:-resolve_document}
+      POSTGRES_PASSWORD: ${DOCUMENT_POSTGRES_PASSWORD:?Set DOCUMENT_POSTGRES_PASSWORD in .env}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - document-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
-  s3:
-    image: chrislusf/seaweedfs
-    container_name: document-service-s3
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.80
+    command: ["server", "-s3", "-dir=/data", "-s3.port=8333"]
     ports:
-      - "8333:8333"
-    command: server -s3 -dir=/data
-    environment:
-      AWS_ACCESS_KEY_ID: minioadmin
-      AWS_SECRET_ACCESS_KEY: minioadmin
-      S3_BUCKET: resolve-documents
+      - "127.0.0.1:8334:8333"
     volumes:
-      - s3data:/data
+      - seaweedfs-data:/data
+
+  storage-init:
+    image: amazon/aws-cli:2
+    depends_on:
+      - seaweedfs
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      AWS_DEFAULT_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-resolve-documents}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until aws --endpoint-url http://seaweedfs:8333 s3api list-buckets >/dev/null 2>&1; do sleep 2; done
+        aws --endpoint-url http://seaweedfs:8333 s3api head-bucket --bucket "$$S3_BUCKET" >/dev/null 2>&1 ||
+          aws --endpoint-url http://seaweedfs:8333 s3api create-bucket --bucket "$$S3_BUCKET"
+    restart: "no"
 
   clamav:
     image: clamav/clamav:stable
-    container_name: document-service-clamav
     ports:
-      - "3310:3310"
+      - "127.0.0.1:3311:3310"
     volumes:
-      - clamdata:/var/lib/clamav
+      - clamav-data:/var/lib/clamav
 
   redpanda:
-    image: docker.redpanda.com/redpandadata/redpanda:latest
-    container_name: document-service-kafka
-    ports:
-      - "9092:9092"
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.8
     command:
       - redpanda
       - start
       - --smp=1
       - --overprovisioned
       - --node-id=0
-      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
-      - --advertise-kafka-addr=PLAINTEXT://localhost:9092
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:9093
+    ports:
+      - "127.0.0.1:9093:19092"
+    volumes:
+      - redpanda-data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health 2>&1 | grep -qi 'healthy.*true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  kafka-init:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.8
+    network_mode: "service:redpanda"
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    environment:
+      KAFKA_TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS:-6}
+      KAFKA_TOPIC_RETENTION_MS: ${KAFKA_TOPIC_RETENTION_MS:-604800000}
+      KAFKA_DLQ_RETENTION_MS: ${KAFKA_DLQ_RETENTION_MS:-2592000000}
+    volumes:
+      - ../scripts/create-topics.sh:/create-topics.sh:ro
+    entrypoint: ["/bin/sh", "/create-topics.sh"]
+    restart: "no"
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "scripts/migrate.js"]
+    environment:
+      DATABASE_URL: postgres://${DOCUMENT_POSTGRES_USER:-resolve_document}:${DOCUMENT_POSTGRES_PASSWORD:?Set DOCUMENT_POSTGRES_PASSWORD in .env}@postgres:5432/${DOCUMENT_POSTGRES_DB:-resolve_document}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  document-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgres://${DOCUMENT_POSTGRES_USER:-resolve_document}:${DOCUMENT_POSTGRES_PASSWORD:?Set DOCUMENT_POSTGRES_PASSWORD in .env}@postgres:5432/${DOCUMENT_POSTGRES_DB:-resolve_document}
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY in .env}
+      S3_BUCKET: ${S3_BUCKET:-resolve-documents}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
+      BLOCKED_MIME_TYPES: ${BLOCKED_MIME_TYPES:-application/x-msdownload,application/x-executable}
+      ENFORCE_SCAN_GATE: ${ENFORCE_SCAN_GATE:-false}
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: 3310
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-resolve.document.uploaded}
+      KAFKA_CLIENT_ID: document-service
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
+      SCAN_POLL_INTERVAL_MS: ${SCAN_POLL_INTERVAL_MS:-5000}
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+      clamav:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
 
 volumes:
-  pgdata:
-  s3data:
-  clamdata:
+  document-postgres-data:
+  seaweedfs-data:
+  clamav-data:
+  redpanda-data:

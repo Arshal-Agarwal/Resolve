@@ -18,16 +18,16 @@ const config = {
   logLevel: process.env.LOG_LEVEL || 'info',
 
   redis: {
-    url: required('REDIS_URL', 'redis://localhost:6379'),
+    url: required('REDIS_URL'),
     keyPrefix: process.env.REDIS_KEY_PREFIX || 'resolve:auth:',
   },
 
   dependencies: {
     useMocks: toBool(process.env.USE_MOCKS ?? 'true'),
-    userTeamServiceUrl: required('USER_TEAM_SERVICE_URL', 'http://localhost:4100'),
-    organizationServiceUrl: required('ORGANIZATION_SERVICE_URL', 'http://localhost:4200'),
-    rbacServiceUrl: required('RBAC_SERVICE_URL', 'http://localhost:4300'),
-    internalServiceToken: process.env.INTERNAL_SERVICE_TOKEN || 'dev-internal-service-token',
+    userTeamServiceUrl: required('USER_TEAM_SERVICE_URL'),
+    organizationServiceUrl: required('ORGANIZATION_SERVICE_URL'),
+    rbacServiceUrl: required('RBAC_SERVICE_URL'),
+    internalServiceToken: required('INTERNAL_SERVICE_TOKEN'),
   },
 
   jwt: {

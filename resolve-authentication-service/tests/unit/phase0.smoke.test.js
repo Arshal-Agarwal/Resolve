@@ -4,7 +4,13 @@ const createApp = require('../../src/app');
 describe('Phase 0 smoke test: service skeleton', () => {
   const app = createApp();
 
-  it('GET /health returns 200 and ok status', async () => {
+  it('GET /health/live returns 200 and ok status', async () => {
+    const live = await request(app).get('/health/live');
+    expect(live.status).toBe(200);
+    expect(live.body).toEqual({ status: 'ok', service: 'auth-service' });
+  });
+
+  it('keeps GET /health as a liveness alias', async () => {
     const res = await request(app).get('/health');
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: 'ok', service: 'auth-service' });
@@ -13,7 +19,7 @@ describe('Phase 0 smoke test: service skeleton', () => {
   it('GET /health/ready returns 200', async () => {
     const res = await request(app).get('/health/ready');
     expect(res.status).toBe(200);
-    expect(res.body.status).toBe('ok');
+    expect(res.body.status).toBe('ready');
   });
 
   it('unknown route returns the contract error shape with 404', async () => {

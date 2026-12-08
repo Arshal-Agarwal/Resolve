@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import type { AppConfig } from '../../config/env.js';
 
 export interface HealthDependencies {
@@ -10,14 +10,16 @@ export interface HealthDependencies {
 export function createHealthRouter(config: AppConfig, dependencies: HealthDependencies): Router {
   const router = Router();
 
-  router.get('/health', (_request, response) => {
+  const liveness = (_request: Request, response: Response) => {
     response.status(200).json({
       status: 'ok',
       service: config.SERVICE_NAME,
       timestamp: new Date().toISOString(),
       requestId: response.locals.requestId,
     });
-  });
+  };
+  router.get('/health/live', liveness);
+  router.get('/health', liveness);
 
   router.get('/health/ready', async (request, response) => {
     const checks = await Promise.allSettled([

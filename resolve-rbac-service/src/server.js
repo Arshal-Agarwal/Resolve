@@ -4,6 +4,10 @@ const logger = require('./utils/logger');
 const { closePool } = require('./db/pool');
 const { closeRedisClient } = require('./cache/client');
 
+if (config.env === 'production' && config.auth.useMockJwks) {
+  throw new Error('Production cannot use the mock Authentication JWKS service');
+}
+
 const app = createApp();
 
 const server = app.listen(config.port, () => {

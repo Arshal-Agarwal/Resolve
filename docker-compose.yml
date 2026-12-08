@@ -1,32 +1,21 @@
-# Central Kafka infrastructure for the Resolve platform.
-#
-# Source of truth: Resolve_Documentation/Contracts/kafka.md
-#
-# Brings up a shared Redpanda broker (Kafka-compatible) and provisions
-# all 20 topics (10 main domain events + 10 dead-letter queues).
-#
-# Usage:
-#   docker compose up -d              # start broker + create topics
-#   docker compose logs kafka-init    # view topic creation output
-#   docker compose down               # stop (data persists in volume)
-#   docker compose down -v            # stop + delete all data
-#
-# Services connect from the host via localhost:9092.
+name: resolve-local
 
+# Local integration stack. Copy .env.example to .env and replace every
+# CHANGE_ME value before starting. Service URLs use Compose DNS internally;
+# host tools use the published localhost ports documented in kafka_readme.MD.
 services:
   redpanda:
-    image: docker.redpanda.com/redpandadata/redpanda:latest
-    container_name: resolve-kafka
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.8
     command:
       - redpanda
       - start
       - --smp=1
       - --overprovisioned
       - --node-id=0
-      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
-      - --advertise-kafka-addr=PLAINTEXT://localhost:9092
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:9092
     ports:
-      - "9092:9092"
+      - "9092:19092"
       - "9644:9644"
     volumes:
       - redpanda-data:/var/lib/redpanda/data
@@ -34,20 +23,430 @@ services:
       test: ["CMD-SHELL", "rpk cluster health 2>&1 | grep -qi 'healthy.*true'"]
       interval: 5s
       timeout: 5s
-      retries: 10
-      start_period: 10s
+      retries: 20
+      start_period: 15s
+    restart: unless-stopped
 
   kafka-init:
-    image: docker.redpanda.com/redpandadata/redpanda:latest
-    container_name: resolve-kafka-init
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.8
     network_mode: "service:redpanda"
     depends_on:
       redpanda:
         condition: service_healthy
+    environment:
+      KAFKA_TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS:-6}
+      KAFKA_TOPIC_RETENTION_MS: ${KAFKA_TOPIC_RETENTION_MS:-604800000}
+      KAFKA_DLQ_RETENTION_MS: ${KAFKA_DLQ_RETENTION_MS:-2592000000}
     volumes:
       - ./scripts/create-topics.sh:/create-topics.sh:ro
     entrypoint: ["/bin/sh", "/create-topics.sh"]
     restart: "no"
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  organization-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${ORGANIZATION_MYSQL_ROOT_PASSWORD:?Set ORGANIZATION_MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${ORGANIZATION_MYSQL_DATABASE:-resolve_organization}
+      MYSQL_USER: ${ORGANIZATION_MYSQL_USER:-resolve_user}
+      MYSQL_PASSWORD: ${ORGANIZATION_MYSQL_PASSWORD:?Set ORGANIZATION_MYSQL_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - organization-mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", 'mysqladmin ping -h 127.0.0.1 -u root -p"$${MYSQL_ROOT_PASSWORD}" --silent']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  rbac-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${RBAC_POSTGRES_DB:-resolve_rbac}
+      POSTGRES_USER: ${RBAC_POSTGRES_USER:-resolve_rbac}
+      POSTGRES_PASSWORD: ${RBAC_POSTGRES_PASSWORD:?Set RBAC_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - rbac-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  user-team-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${USER_TEAM_POSTGRES_DB:-resolve_user_team}
+      POSTGRES_USER: ${USER_TEAM_POSTGRES_USER:-resolve_user_team}
+      POSTGRES_PASSWORD: ${USER_TEAM_POSTGRES_PASSWORD:?Set USER_TEAM_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - user-team-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  document-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DOCUMENT_POSTGRES_DB:-resolve_document}
+      POSTGRES_USER: ${DOCUMENT_POSTGRES_USER:-resolve_document}
+      POSTGRES_PASSWORD: ${DOCUMENT_POSTGRES_PASSWORD:?Set DOCUMENT_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - document-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  audit-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${AUDIT_POSTGRES_DB:-resolve_audit}
+      POSTGRES_USER: ${AUDIT_POSTGRES_USER:-resolve_audit}
+      POSTGRES_PASSWORD: ${AUDIT_POSTGRES_PASSWORD:?Set AUDIT_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5435:5432"
+    volumes:
+      - audit-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.80
+    command: ["server", "-s3", "-dir=/data", "-s3.port=8333"]
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - seaweedfs-data:/data
+    restart: unless-stopped
+
+  document-storage-init:
+    image: amazon/aws-cli:2
+    depends_on:
+      - seaweedfs
+    environment:
+      AWS_ACCESS_KEY_ID: ${DOCUMENT_S3_ACCESS_KEY:?Set DOCUMENT_S3_ACCESS_KEY in .env}
+      AWS_SECRET_ACCESS_KEY: ${DOCUMENT_S3_SECRET_KEY:?Set DOCUMENT_S3_SECRET_KEY in .env}
+      AWS_DEFAULT_REGION: ${DOCUMENT_S3_REGION:-us-east-1}
+      S3_BUCKET: ${DOCUMENT_S3_BUCKET:-resolve-documents}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until aws --endpoint-url http://seaweedfs:8333 s3api list-buckets >/dev/null 2>&1; do
+          echo "Waiting for S3-compatible storage..."
+          sleep 2
+        done
+        aws --endpoint-url http://seaweedfs:8333 s3api head-bucket --bucket "$$S3_BUCKET" >/dev/null 2>&1 ||
+          aws --endpoint-url http://seaweedfs:8333 s3api create-bucket --bucket "$$S3_BUCKET"
+    restart: "no"
+
+  auth-mocks:
+    build:
+      context: ./resolve-authentication-service
+      dockerfile: Dockerfile
+    command: ["node", "mocks/server.js"]
+    expose:
+      - "4100"
+      - "4200"
+    restart: unless-stopped
+
+  organization-service:
+    build:
+      context: ./Organization-Service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      SERVICE_NAME: organization-service
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: mysql://${ORGANIZATION_MYSQL_USER:-resolve_user}:${ORGANIZATION_MYSQL_PASSWORD:?Set ORGANIZATION_MYSQL_PASSWORD in .env}@organization-db:3306/${ORGANIZATION_MYSQL_DATABASE:-resolve_organization}
+      REDIS_URL: redis://redis:6379
+      JWT_ALGORITHM: hs256
+      JWT_SECRET: ${ORGANIZATION_JWT_SECRET:?Set ORGANIZATION_JWT_SECRET in .env}
+      JWT_ISSUER: resolve-authentication-service
+      INTERNAL_AUTH_MODE: service-jwt
+      INTERNAL_AUTH_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
+      INTERNAL_JWT_ISSUER: resolve-internal-services
+      INTERNAL_ALLOWED_SERVICES: user-service,authentication-service
+      SYSTEM_ADMIN_USER_IDS: ${SYSTEM_ADMIN_USER_IDS:-}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      organization-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    restart: unless-stopped
+
+  auth-service:
+    build:
+      context: ./resolve-authentication-service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 4001
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      REDIS_URL: redis://redis:6379
+      USE_MOCKS: "true"
+      USER_TEAM_SERVICE_URL: http://auth-mocks:4100
+      ORGANIZATION_SERVICE_URL: http://auth-mocks:4200
+      RBAC_SERVICE_URL: http://rbac-service:4300
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      JWT_KID: ${JWT_KID:-resolve-local-key-1}
+      JWT_ISSUER: resolve-authentication-service
+      JWT_PRIVATE_KEY_PATH: src/keys/private.pem
+      JWT_PUBLIC_KEY_PATH: src/keys/public.pem
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Set MFA_ENCRYPTION_KEY in .env}
+      MFA_ISSUER: Resolve
+      LOGIN_RATE_LIMIT_MAX_ATTEMPTS: 10
+      LOGIN_RATE_LIMIT_WINDOW_SECONDS: 900
+      PASSWORD_RESET_RATE_LIMIT_MAX_ATTEMPTS: 5
+      PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS: 900
+      PASSWORD_RESET_TOKEN_TTL_SECONDS: 1800
+    ports:
+      - "127.0.0.1:4001:4001"
+    volumes:
+      - auth-signing-keys:/usr/src/app/src/keys
+    depends_on:
+      redis:
+        condition: service_healthy
+      auth-mocks:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4001/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  rbac-migrate:
+    build:
+      context: ./resolve-rbac-service
+      dockerfile: Dockerfile
+    command: ["npx", "node-pg-migrate", "up"]
+    environment:
+      DATABASE_URL: postgres://${RBAC_POSTGRES_USER:-resolve_rbac}:${RBAC_POSTGRES_PASSWORD:?Set RBAC_POSTGRES_PASSWORD in .env}@rbac-db:5432/${RBAC_POSTGRES_DB:-resolve_rbac}
+    depends_on:
+      rbac-db:
+        condition: service_healthy
+    restart: "no"
+
+  rbac-service:
+    build:
+      context: ./resolve-rbac-service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 4300
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgres://${RBAC_POSTGRES_USER:-resolve_rbac}:${RBAC_POSTGRES_PASSWORD:?Set RBAC_POSTGRES_PASSWORD in .env}@rbac-db:5432/${RBAC_POSTGRES_DB:-resolve_rbac}
+      REDIS_URL: redis://redis:6379
+      REDIS_KEY_PREFIX: resolve:rbac:
+      PERMISSION_CACHE_TTL_SECONDS: 60
+      USE_MOCK_JWKS: "false"
+      AUTHENTICATION_SERVICE_URL: http://auth-service:4001
+      AUTH_ISSUER: resolve-authentication-service
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+    ports:
+      - "127.0.0.1:4300:4300"
+    depends_on:
+      rbac-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rbac-migrate:
+        condition: service_completed_successfully
+      auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4300/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  user-team-service:
+    build:
+      context: ./Resolve-User_Team_Service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 8080
+      DATABASE_URL: postgres://${USER_TEAM_POSTGRES_USER:-resolve_user_team}:${USER_TEAM_POSTGRES_PASSWORD:?Set USER_TEAM_POSTGRES_PASSWORD in .env}@user-team-db:5432/${USER_TEAM_POSTGRES_DB:-resolve_user_team}
+      JWT_SECRET: ${USER_TEAM_JWT_SECRET:?Set USER_TEAM_JWT_SECRET in .env}
+      JWT_ISSUER: resolve-authentication-service
+      INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
+      INTERNAL_JWT_ISSUER: resolve-internal-services
+      ORGANIZATION_SERVICE_URL: http://organization-service:3000
+      ORGANIZATION_SERVICE_TOKEN: ${USER_TEAM_ORGANIZATION_SERVICE_TOKEN:?Generate USER_TEAM_ORGANIZATION_SERVICE_TOKEN using Resolve-User_Team_Service/generate-internal-token.js}
+      ORGANIZATION_SERVICE_TIMEOUT_MS: 3000
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      user-team-db:
+        condition: service_healthy
+      organization-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  document-migrate:
+    build:
+      context: ./Resolve_Document_Service
+      dockerfile: Dockerfile
+    command: ["node", "scripts/migrate.js"]
+    environment:
+      DATABASE_URL: postgres://${DOCUMENT_POSTGRES_USER:-resolve_document}:${DOCUMENT_POSTGRES_PASSWORD:?Set DOCUMENT_POSTGRES_PASSWORD in .env}@document-db:5432/${DOCUMENT_POSTGRES_DB:-resolve_document}
+    depends_on:
+      document-db:
+        condition: service_healthy
+    restart: "no"
+
+  document-service:
+    build:
+      context: ./Resolve_Document_Service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgres://${DOCUMENT_POSTGRES_USER:-resolve_document}:${DOCUMENT_POSTGRES_PASSWORD:?Set DOCUMENT_POSTGRES_PASSWORD in .env}@document-db:5432/${DOCUMENT_POSTGRES_DB:-resolve_document}
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_ACCESS_KEY: ${DOCUMENT_S3_ACCESS_KEY:?Set DOCUMENT_S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${DOCUMENT_S3_SECRET_KEY:?Set DOCUMENT_S3_SECRET_KEY in .env}
+      S3_BUCKET: ${DOCUMENT_S3_BUCKET:-resolve-documents}
+      S3_REGION: ${DOCUMENT_S3_REGION:-us-east-1}
+      MAX_UPLOAD_BYTES: ${DOCUMENT_MAX_UPLOAD_BYTES:-10485760}
+      BLOCKED_MIME_TYPES: application/x-msdownload,application/x-executable
+      ENFORCE_SCAN_GATE: "true"
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: 3310
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      KAFKA_TOPIC: resolve.document.uploaded
+      KAFKA_CLIENT_ID: document-service
+      OUTBOX_POLL_INTERVAL_MS: 5000
+      SCAN_POLL_INTERVAL_MS: 5000
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      document-db:
+        condition: service_healthy
+      document-storage-init:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      clamav:
+        condition: service_started
+      document-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  clamav:
+    image: clamav/clamav:stable
+    ports:
+      - "127.0.0.1:3310:3310"
+    volumes:
+      - clamav-data:/var/lib/clamav
+    restart: unless-stopped
+
+  audit-service:
+    build:
+      context: ./Audit_Service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      SERVICE_NAME: audit-service
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgresql://${AUDIT_POSTGRES_USER:-resolve_audit}:${AUDIT_POSTGRES_PASSWORD:?Set AUDIT_POSTGRES_PASSWORD in .env}@audit-db:5432/${AUDIT_POSTGRES_DB:-resolve_audit}?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_ISSUER: resolve-authentication-service
+      JWT_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
+      KAFKA_ENABLED: "true"
+      KAFKA_FROM_BEGINNING: "true"
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      KAFKA_CLIENT_ID: audit-service
+      KAFKA_CONSUMER_GROUP_ID: resolve-audit-service
+    ports:
+      - "127.0.0.1:3002:3000"
+    depends_on:
+      audit-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
 volumes:
   redpanda-data:
+  redis-data:
+  organization-mysql-data:
+  rbac-postgres-data:
+  user-team-postgres-data:
+  document-postgres-data:
+  audit-postgres-data:
+  seaweedfs-data:
+  clamav-data:
+  auth-signing-keys:

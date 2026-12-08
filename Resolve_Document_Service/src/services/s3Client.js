@@ -1,4 +1,4 @@
-const { S3Client, PutObjectCommand, GetObjectCommand } = require("@aws-sdk/client-s3");
+const { S3Client, PutObjectCommand, GetObjectCommand, HeadBucketCommand } = require("@aws-sdk/client-s3");
 const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 const env = require("../config/env");
 
@@ -64,4 +64,9 @@ async function getPresignedDownloadUrl(storageKey, filename)
     return await getSignedUrl(s3, command, { expiresIn: 60 });
 }
 
-module.exports = { uploadBuffer, downloadBuffer, getPresignedDownloadUrl };
+async function checkBucketHealth()
+{
+    await s3.send(new HeadBucketCommand({ Bucket: env.s3Bucket }));
+}
+
+module.exports = { uploadBuffer, downloadBuffer, getPresignedDownloadUrl, checkBucketHealth };
