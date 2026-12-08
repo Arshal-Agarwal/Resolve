@@ -99,7 +99,7 @@ The SRS lifecycle is canonical and persisted by Case Management:
 
 `OPEN → ASSIGNED → INVESTIGATION → REVIEW → APPROVED or REJECTED → RESOLVED or REOPENED`
 
-Only valid edges in this state machine are accepted. To make the SRS's reopened state actionable, the contract fixes its next edge as `REOPENED → ASSIGNED`; reopening therefore requires a valid assignee, and normal assignment/investigation/review gates apply again. Assignment, review, approval, rejection, resolution and reopening commands perform their associated permission, task and approval checks. `lifecycleState` is the source of truth and is always returned in the case DTO.
+Only valid edges in this state machine are accepted. To make the SRS's reopened state actionable, the contract fixes its next edge as `REOPENED → ASSIGNED`; reopening therefore requires a valid assignee, and normal assignment/investigation/review gates apply again. Case lifecycle commands enforce the action-specific permission and state-machine rules; workflow task/approval eligibility is owned by Workflow and is checked through its stage-advance operation. `lifecycleState` is the source of truth and is always returned in the case DTO.
 
 The prototype has only `open|in_review|blocked|resolved`. It is a lossy display projection, not a replacement lifecycle:
 
@@ -112,7 +112,7 @@ The prototype has only `open|in_review|blocked|resolved`. It is a lossy display 
 
 The UI `blocked` state is also used for an explicit active-case block. Store that as a separate `blockedAt`/`blockReason` condition; do not invent an SRS lifecycle enum. A resolved case remains `resolved`, even if historical block data exists. The projection precedence is `RESOLVED` → `resolved`; else `REJECTED` or active block → `blocked`; else `REVIEW|APPROVED` → `in_review`; else `open`.
 
-Clients cannot PATCH the four-state projection as a raw enum. They call explicit transition/block/unblock commands. Invalid transitions return `409` with a stable error code and current version/state. Workflow `stageIndex` is an independent runtime concept and must not be used to overwrite case lifecycle state.
+Clients cannot PATCH the four-state projection as a raw enum. They call explicit transition/block/unblock commands. Invalid transitions return `409` with a stable error code and current version/state. Workflow `stageIndex` is an independent runtime concept and must not be used to overwrite case lifecycle state. A stage-advance request is a separate idempotent Case-to-Workflow command requiring `convictionNote`; Case records the operation and does not report success until Workflow returns its stage result. An unavailable Workflow dependency returns `503`.
 
 ## 6. Workflow definition, runtime and task-template decisions
 
@@ -123,7 +123,7 @@ Clients cannot PATCH the four-state projection as a raw enum. They call explicit
 - Independent case tasks have no template-node reference and remain valid runtime tasks.
 - Approvals are runtime records linked to case, workflow instance/stage/node where applicable, requester, designated user or role, reason, expiry and immutable decision. Approval templates/rules are definition data, not approval requests.
 - `completed[]` in the UI is a derived list of completed runtime node/task IDs. `stageConviction` is a stage decision note, not a state machine status.
-- Workflow stage advancement is a synchronous, idempotent command. The Workflow owner checks required runtime tasks, dependencies and approvals before advancing. Case Management remains sole owner of case lifecycle transitions and invokes the gate check as part of its transition command.
+- Workflow stage advancement is a synchronous, idempotent command. The Workflow owner checks required runtime tasks, dependencies and approvals before advancing. Case Management remains sole owner of case lifecycle transitions and exposes a separate coordination command for Workflow progression; the Workflow service and its runtime eligibility gates remain to be implemented.
 - The SRS's structured `IF/THEN` rule capability is owned by Workflow Service. Initial supported action types are `REQUIRE_APPROVAL`, `CREATE_TASK`, and `SEND_NOTIFICATION`; conditions/actions are typed, versioned configuration, not arbitrary executable code. The current prototype's stage/node editor does not imply a browser-facing general rule-language editor.
 
 ## 7. Document association types
@@ -249,6 +249,7 @@ Any remaining seed code not listed above is either retained only after semantic 
 - Prototype role `dataScopes` have these exact meanings: `platform` = any tenant, still requiring the role's action permission; `organization` = any otherwise-visible record in the active tenant; `team` = records assigned to one of the caller's current teams; `assigned` = records explicitly assigned to the caller, a caller team, or a role held by the caller; `related` = records with an explicit authorized relationship to the caller; `self` = the caller's own profile/self-service records. These scopes constrain access and never grant an action by themselves.
 - When a user has multiple roles, authorize an operation only when one assigned role grants the required permission and one of that same role's scopes matches the record relationship. Do not combine a permission from one role with a broader scope from another. Platform scope is evaluated only through the dedicated platform-admin policy.
 - RBAC exposes `/internal/v1/authz/record-check` and `/record-check-bulk` for reusable role-plus-scope evaluation. These routes require service authentication and the caller's verified access JWT; subject and active tenant are read from the JWT, never from request fields. The resource owner must tenant-scope its lookup and provide relationship facts and current team memberships from trusted service data. A `recordChain` starts with the requested resource and includes every protected parent; all chain elements must be visible. Tenant custom roles default to `related` and cannot receive `platform`.
+- Document Service treats the parent Case as its authorization chain for document metadata, versions and bytes. Case Management's internal `GET /internal/v1/cases/{caseId}/authorization-context` contract, response shape and fail-closed behavior are specified in `Contracts/Document_Service.md`. Document Service obtains team IDs from the caller's User & Team self-profile response; it never trusts browser-supplied membership data. Metadata requires `DOCUMENT_READ`, upload/version creation requires `DOCUMENT_UPLOAD`, and byte downloads require `DOCUMENT_DOWNLOAD`.
 - Resource owners apply bulk decisions before pagination, totals, facets, dashboard aggregation, search ranking, or returning downloads/URLs. Filtering only after a page/count is computed is not compliant. Resource IDs from another tenant or an invisible record are treated as not found at public endpoints.
 
 ## 11. Service-to-service calls and events
@@ -271,10 +272,11 @@ User refresh tokens, passwords and browser-held service secrets are never forwar
 | Organization → User & Team → RBAC | Idempotent first-administrator provisioning; each owner commits its own data and reports operation outcome |
 | User & Team → Organization | Validate tenant existence/status for internal administrative operations |
 | Case Management → Workflow | Validate workflow/version and synchronously check required task/approval gates before lifecycle transition |
-| Case Management → User & Team/RBAC | Validate assignment references and enforce delegated access policy as required |
+| Case Management → User & Team/RBAC | Core case CRUD persists tenant and relationship IDs in its own PostgreSQL database and applies RBAC record checks using current User & Team memberships. Assignment-reference existence/tenant validation is a remaining follow-up. CRUD, versioning, idempotency, lifecycle projection and the internal Document contract are detailed in `Contracts/Case_Management_Service.md`. |
 | Workflow → User & Team/RBAC | Validate task/approver identities and permissions at assignment/decision time |
-| Document → owning resource service | Validate typed association existence, tenant match and parent visibility before upload association/list/download |
-| Document → RBAC | Evaluate document operation permissions; parent owner additionally evaluates record access |
+| Document → Case Management | `GET /internal/v1/cases/{caseId}/authorization-context` with Document Service credential plus delegated caller access token; Case derives tenant from the verified token, returns a trusted relationship snapshot, and uses `404` for missing/cross-tenant cases |
+| Document → User & Team | Read `GET /api/v1/users/{userId}` with the same delegated access token to obtain the caller's current active `teamIds`; validate user and tenant match |
+| Document → RBAC | Call `/internal/v1/authz/check` for general permission and `/internal/v1/authz/record-check` with the caller token, trusted team IDs and parent Case snapshot; use `DOCUMENT_READ`, `DOCUMENT_UPLOAD` and `DOCUMENT_DOWNLOAD` as applicable |
 | Audit → RBAC | Authorize audit query; audit ingestion is authenticated service-to-service |
 | Gateway → owner APIs | Fan-out using the authenticated caller context; owner services enforce record-level access |
 

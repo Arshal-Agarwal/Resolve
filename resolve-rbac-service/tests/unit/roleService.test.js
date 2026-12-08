@@ -172,4 +172,35 @@ describe('RBAC role service', () => {
       ),
     ).rejects.toMatchObject({ statusCode: 403, code: 'AUTHZ_FORBIDDEN' });
   });
+
+  test('resolves assignment role IDs and names only from system or current-tenant roles', async () => {
+    const { pool } = createPool({
+      code: 'CASE_READ',
+      clientQuery: async () => { throw new Error('No transaction expected'); },
+    });
+    pool.query.mockImplementation(async (sql) => {
+      expect(sql).toContain('organization_id IS NULL OR organization_id = $1');
+      return {
+        rows: [
+          { id: roleId, name: 'CASE_MANAGER', organization_id: null, is_system_role: true },
+          { id: '66666666-6666-4666-8666-666666666666', name: 'Local Reviewer', organization_id: organizationId, is_system_role: false },
+        ],
+      };
+    });
+
+    await expect(roleService.resolveAssignmentRoleReferences({
+      organizationId,
+      roleReferences: [roleId, 'Local Reviewer', 'role-from-another-tenant'],
+    })).resolves.toEqual([
+      { reference: roleId, id: roleId, name: 'CASE_MANAGER', organizationId: null, isSystemRole: true },
+      {
+        reference: 'Local Reviewer',
+        id: '66666666-6666-4666-8666-666666666666',
+        name: 'Local Reviewer',
+        organizationId,
+        isSystemRole: false,
+      },
+      { reference: 'role-from-another-tenant', id: null },
+    ]);
+  });
 });

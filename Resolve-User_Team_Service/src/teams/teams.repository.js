@@ -86,6 +86,20 @@ async function findTeamByIdInOrg(id, organizationId) {
   return toTeam(result.rows[0]);
 }
 
+async function findAssignmentTargets(organizationId, teamIds) {
+  const result = await pool.query(
+    `SELECT id, organization_id, status
+       FROM teams
+      WHERE organization_id = $1 AND id = ANY($2::uuid[])`,
+    [organizationId, teamIds],
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    organizationId: row.organization_id,
+    status: row.status,
+  }));
+}
+
 async function listTeams({ organizationId, name, limit, offset, sortColumn, sortDirection }) {
   const conditions = ["organization_id = $1", "status = 'ACTIVE'"];
   const params = [organizationId];
@@ -420,6 +434,7 @@ async function removeMember(teamId, userId, organizationId, auditContext) {
 module.exports = {
   insertTeam,
   findTeamByIdInOrg,
+  findAssignmentTargets,
   listTeams,
   updateTeam,
   archiveTeam,

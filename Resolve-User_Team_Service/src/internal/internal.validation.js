@@ -9,6 +9,11 @@ const provisionInitialAdminSchema = z.object({
 }).strict();
 const credentialSchema = z.object({ plaintextPassword: z.string().min(1) }).strict();
 const passwordSchema = z.object({ newPlaintextPassword: z.string().min(8) }).strict();
+const assignmentTargetsSchema = z.object({
+  organizationId: uuid,
+  userIds: z.array(uuid).max(100).default([]),
+  teamIds: z.array(uuid).max(100).default([]),
+}).strict();
 function fieldErrors(err) {
   return err.issues.map((issue) => ({ field: issue.path.join('.') || 'body', code: issue.code === 'invalid_string' ? 'INVALID_FORMAT' : 'INVALID_VALUE', message: issue.message }));
 }
@@ -29,5 +34,6 @@ module.exports = {
   validateProvisionInitialAdminBody: validate(provisionInitialAdminSchema, 'body', 'validatedBody'),
   validateCredentialBody: validate(credentialSchema, 'body', 'validatedBody'),
   validatePasswordUpdateBody: validate(passwordSchema, 'body', 'validatedBody'),
+  validateAssignmentTargets: validate(assignmentTargetsSchema, 'body', 'validatedBody'),
   validateUserIdParam,
 };

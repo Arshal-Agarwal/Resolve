@@ -96,6 +96,32 @@ async function getRoleById(organizationId, roleId) {
   return attachPermissions(pool, rows[0]);
 }
 
+async function resolveAssignmentRoleReferences({ organizationId, roleReferences }) {
+  const pool = getPool();
+  const { rows } = await pool.query(
+    `SELECT id, name, organization_id, is_system_role
+       FROM roles
+      WHERE organization_id IS NULL OR organization_id = $1
+      ORDER BY organization_id NULLS FIRST`,
+    [organizationId],
+  );
+  return roleReferences.map((reference) => {
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(reference);
+    const matches = rows.filter((role) => uuid
+      ? role.id.toLowerCase() === reference.toLowerCase()
+      : role.name.toLowerCase() === reference.toLowerCase());
+    if (matches.length !== 1) return { reference, id: null };
+    const role = matches[0];
+    return {
+      reference,
+      id: role.id,
+      name: role.name,
+      organizationId: role.organization_id,
+      isSystemRole: role.is_system_role,
+    };
+  });
+}
+
 async function validatePermissionCodes(codes) {
   for (const code of codes) {
     if (!(await permissionCodeExists(code))) {
@@ -316,4 +342,4 @@ async function deleteRole(organizationId, roleId) {
   await permissionCache.invalidateMany(organizationId, affectedUserIds);
 }
 
-module.exports = { listRoles, getRoleById, createRole, updateRole, deleteRole };
+module.exports = { listRoles, getRoleById, resolveAssignmentRoleReferences, createRole, updateRole, deleteRole };

@@ -1,6 +1,10 @@
 const { Pool } = require("pg");
-const env = require("../config/env");
 
-const pool = new Pool({ connectionString: env.databaseUrl });
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) {
+    throw new Error("Missing required environment variable: DATABASE_URL");
+}
+
+const pool = new Pool({ connectionString: databaseUrl });
 
 module.exports = pool;

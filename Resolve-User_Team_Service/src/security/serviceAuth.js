@@ -1,6 +1,6 @@
 const { HttpError } = require('../middleware/errorHandler');
 const allowedServices = new Set(
-  (process.env.INTERNAL_ALLOWED_SERVICES || 'authentication-service,organization-service')
+  (process.env.INTERNAL_ALLOWED_SERVICES || 'authentication-service,organization-service,case-management-service')
     .split(',')
     .map((service) => service.trim())
     .filter(Boolean),

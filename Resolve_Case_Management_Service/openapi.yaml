@@ -1,0 +1,764 @@
+openapi: 3.0.3
+info:
+  title: Resolve Case Management Service
+  description: Tenant-scoped case lifecycle, assignments, comments, history and internal authorization context.
+  version: 1.0.0
+servers:
+  - url: http://localhost:3003
+    description: Local integrated Compose port
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      security: []
+      summary: Liveness
+      responses:
+        "200":
+          description: Service is alive
+  /health/live:
+    get:
+      security: []
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Service is alive
+  /health/ready:
+    get:
+      security: []
+      summary: Readiness probe
+      responses:
+        "200":
+          description: PostgreSQL and Redis are available
+        "503":
+          description: A required dependency is unavailable
+  /api/v1/cases:
+    post:
+      summary: Create a case
+      description: Requires CASE_CREATE. Assignment fields additionally require CASE_ASSIGN. Idempotency-Key is required.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCase"
+      responses:
+        "201":
+          description: Case created or original idempotent result replayed
+          headers:
+            ETag:
+              $ref: "#/components/headers/CaseETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Idempotency key was reused with a different request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+    get:
+      summary: Search and list visible cases
+      description: Requires CASE_READ. Record authorization is applied before pagination and totals.
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: q
+          in: query
+          description: Case reference, title or summary substring
+          schema: { type: string, maxLength: 200 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, in_review, blocked, resolved] }
+        - name: lifecycleState
+          in: query
+          schema:
+            type: string
+            enum: [OPEN, ASSIGNED, INVESTIGATION, REVIEW, APPROVED, REJECTED, RESOLVED, REOPENED]
+        - name: priority
+          in: query
+          schema: { type: string, enum: [low, medium, high] }
+        - name: workflowId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: ownerUserId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: assignedUserId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: assignedTeamId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: createdBy
+          in: query
+          schema: { type: string, format: uuid }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [createdAt, updatedAt, ref, title, priority], default: createdAt }
+        - name: sortDirection
+          in: query
+          schema: { type: string, enum: [asc, desc], default: desc }
+      responses:
+        "200":
+          description: Paginated visible cases
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CasePage"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /api/v1/cases/{caseId}:
+    parameters:
+      - $ref: "#/components/parameters/CaseId"
+    get:
+      summary: Retrieve a visible case
+      description: Requires CASE_READ and record-level access.
+      responses:
+        "200":
+          description: Case details
+          headers:
+            ETag:
+              $ref: "#/components/headers/CaseETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+    patch:
+      summary: Edit a visible case
+      description: Requires CASE_UPDATE and If-Match. Assignment changes additionally require CASE_ASSIGN.
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCase"
+      responses:
+        "200":
+          description: Case updated
+          headers:
+            ETag:
+              $ref: "#/components/headers/CaseETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Case version no longer matches If-Match
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428":
+          description: If-Match is required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+    delete:
+      summary: Archive a visible case
+      description: Requires CASE_ARCHIVE and If-Match. Archiving is soft-delete; history is retained.
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200":
+          description: Archived case
+          headers:
+            ETag:
+              $ref: "#/components/headers/CaseETag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Case"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Case version no longer matches If-Match
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428":
+          description: If-Match is required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /api/v1/cases/{caseId}/history:
+    get:
+      summary: List case history
+      description: Requires CASE_READ and record-level access.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: Paginated immutable case history entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HistoryPage"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /api/v1/cases/{caseId}/assignments:
+    put:
+      summary: Assign or reassign a case
+      description: Requires CASE_ASSIGN, record-level assignment access, and If-Match. User, team, and role references are resolved within the caller's tenant.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssignmentUpdate" }
+      responses:
+        "200":
+          description: Updated case and version ETag
+          headers:
+            ETag: { $ref: "#/components/headers/CaseETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Case" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Stale version or invalid assignment target, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { $ref: "#/components/responses/DependencyUnavailable" }
+  /api/v1/cases/{caseId}/assignment-history:
+    get:
+      summary: List case assignment history
+      description: Requires CASE_READ and record-level access.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Paginated assignment changes, including initial assignment when present
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssignmentHistoryPage" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/cases/{caseId}/transitions:
+    post:
+      summary: Change case lifecycle state
+      description: Requires the action-specific permission, record-level access, and If-Match. The server validates allowed transitions and records UI-status history.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LifecycleTransition" }
+      responses:
+        "200":
+          description: Updated case
+          headers:
+            ETag: { $ref: "#/components/headers/CaseETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Case" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Invalid transition or stale case version, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/cases/{caseId}/block:
+    post:
+      summary: Block a case
+      description: Requires CASE_BLOCK, record-level access, a reason, and If-Match.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BlockCase" }
+      responses:
+        "200":
+          description: Blocked case
+          headers:
+            ETag: { $ref: "#/components/headers/CaseETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Case" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Already blocked, invalid state, or stale version, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      summary: Unblock a case
+      description: Requires CASE_BLOCK, record-level access, and If-Match.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "200":
+          description: Unblocked case
+          headers:
+            ETag: { $ref: "#/components/headers/CaseETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Case" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Not blocked or stale version, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/cases/{caseId}/comments:
+    get:
+      summary: List case comments and threaded replies
+      description: Requires CASE_READ and record-level access.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Comments ordered oldest-first; parentId links replies to comments in the same case
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommentPage" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      summary: Add a comment or threaded reply
+      description: Requires CASE_UPDATE and record-level access. A non-null parentId must identify a comment in this case and tenant.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommentInput" }
+      responses:
+        "201":
+          description: Comment created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CaseComment" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: Case or same-case comment parent not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /api/v1/cases/{caseId}/status-history:
+    get:
+      summary: List case lifecycle and UI-status history
+      description: Requires CASE_READ and record-level access.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: Paginated status changes including block and unblock operations
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusHistoryPage" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/cases/{caseId}/workflow-instance/stage-advance:
+    post:
+      summary: Request an idempotent workflow-stage advancement
+      description: Requires CASE_UPDATE, record-level access, If-Match, Idempotency-Key, and a non-empty convictionNote. The Case service records the command and delegates progression to Workflow; it fails closed if Workflow is unavailable.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkflowStageAdvance" }
+      responses:
+        "200":
+          description: Workflow advancement result and new case version
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowStageAdvanceResult" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: Idempotency conflict, stale version, or another advancement is pending, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { $ref: "#/components/responses/DependencyUnavailable" }
+  /internal/v1/cases/{caseId}/authorization-context:
+    get:
+      security: []
+      summary: Return a trusted Case relationship snapshot to an internal caller
+      description: Requires X-Internal-Service-Token and a verified delegated access token. Tenant comes from that token; missing or cross-tenant IDs return 404.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - name: X-Internal-Service-Token
+          in: header
+          required: true
+          schema: { type: string }
+        - name: Authorization
+          in: header
+          required: true
+          schema: { type: string, example: "Bearer <access-token>" }
+      responses:
+        "200":
+          description: Case authorization facts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthorizationContext"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    CaseId:
+      name: caseId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 255 }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Strong ETag returned by case retrieval, for example "1".
+      schema: { type: string, pattern: '^"?[1-9][0-9]*"?$' }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 0, default: 0 }
+    Size:
+      name: size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+  headers:
+    CaseETag:
+      description: Current case version as a strong entity tag.
+      schema: { type: string, example: '"3"' }
+  schemas:
+    CreateCase:
+      type: object
+      required: [title]
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 255 }
+        summary: { type: string, maxLength: 10000 }
+        priority: { type: string, enum: [low, medium, high], default: medium }
+        workflowId: { type: string, format: uuid, nullable: true }
+        ownerUserId: { type: string, format: uuid, nullable: true }
+        assignedUserId: { type: string, format: uuid, nullable: true }
+        assignedUserIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+        assignedTeamId: { type: string, format: uuid, nullable: true }
+        assignedTeamIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+        assignedRoleId: { type: string, maxLength: 100, nullable: true }
+        assignedRoleIds: { type: array, maxItems: 100, items: { type: string, maxLength: 100 } }
+        relatedUserIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+        relatedRoleIds: { type: array, maxItems: 100, items: { type: string, maxLength: 100 } }
+    UpdateCase:
+      type: object
+      additionalProperties: false
+      description: At least one mutable field is required. Assignments and lifecycle/status use dedicated commands.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 255 }
+        summary: { type: string, maxLength: 10000 }
+        priority: { type: string, enum: [low, medium, high] }
+        workflowId: { type: string, format: uuid, nullable: true }
+    AssignmentUpdate:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      properties:
+        ownerUserId: { type: string, format: uuid, nullable: true }
+        assignedUserId: { type: string, format: uuid, nullable: true }
+        assignedUserIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+        assignedTeamId: { type: string, format: uuid, nullable: true }
+        assignedTeamIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+        assignedRoleId: { type: string, maxLength: 100, nullable: true }
+        assignedRoleIds: { type: array, maxItems: 100, items: { type: string, maxLength: 100 } }
+        relatedUserIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+        relatedRoleIds: { type: array, maxItems: 100, items: { type: string, maxLength: 100 } }
+    LifecycleTransition:
+      type: object
+      required: [targetLifecycleState]
+      additionalProperties: false
+      properties:
+        targetLifecycleState: { type: string, enum: [OPEN, ASSIGNED, INVESTIGATION, REVIEW, APPROVED, REJECTED, RESOLVED, REOPENED] }
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+    BlockCase:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 2000 }
+    CommentInput:
+      type: object
+      required: [body]
+      additionalProperties: false
+      properties:
+        body: { type: string, minLength: 1, maxLength: 10000 }
+        parentId: { type: string, format: uuid, nullable: true }
+    WorkflowStageAdvance:
+      type: object
+      required: [convictionNote]
+      additionalProperties: false
+      properties:
+        convictionNote: { type: string, minLength: 1, maxLength: 4000 }
+    WorkflowStageAdvanceResult:
+      type: object
+      required: [operationId, workflowId, workflowResult, caseVersion]
+      properties:
+        operationId: { type: string, format: uuid }
+        workflowId: { type: string, format: uuid }
+        workflowResult:
+          type: object
+          required: [workflowInstanceId, stageId, stageName, advancedAt]
+          properties:
+            workflowInstanceId: { type: string }
+            stageId: { type: string }
+            stageName: { type: string }
+            advancedAt: { type: string, format: date-time }
+        caseVersion: { type: integer, minimum: 1 }
+    CaseComment:
+      type: object
+      required: [id, caseId, authorId, body, isEdited, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        caseId: { type: string, format: uuid }
+        authorId: { type: string, format: uuid }
+        parentId: { type: string, format: uuid, nullable: true }
+        body: { type: string }
+        isEdited: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    CommentPage:
+      type: object
+      properties:
+        content: { type: array, items: { $ref: "#/components/schemas/CaseComment" } }
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer }
+        totalPages: { type: integer }
+    StatusHistory:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        caseId: { type: string, format: uuid }
+        actorId: { type: string, format: uuid }
+        eventType: { type: string, enum: [CASE_STATUS_CHANGED, CASE_BLOCKED, CASE_UNBLOCKED] }
+        fromLifecycleState: { type: string }
+        toLifecycleState: { type: string }
+        fromStatus: { type: string, enum: [open, in_review, blocked, resolved] }
+        toStatus: { type: string, enum: [open, in_review, blocked, resolved] }
+        reason: { type: string, nullable: true }
+        caseVersion: { type: integer }
+        createdAt: { type: string, format: date-time }
+    StatusHistoryPage:
+      type: object
+      properties:
+        content: { type: array, items: { $ref: "#/components/schemas/StatusHistory" } }
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer }
+        totalPages: { type: integer }
+    AssignmentHistory:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        caseId: { type: string, format: uuid }
+        actorId: { type: string, format: uuid }
+        previousAssignments: { type: object }
+        newAssignments: { type: object }
+        changedFields: { type: array, items: { type: string } }
+        caseVersion: { type: integer }
+        requestId: { type: string, nullable: true }
+        traceId: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    AssignmentHistoryPage:
+      type: object
+      properties:
+        content: { type: array, items: { $ref: "#/components/schemas/AssignmentHistory" } }
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer }
+        totalPages: { type: integer }
+    Case:
+      type: object
+      required: [id, ref, title, summary, organizationId, createdBy, lifecycleState, status, priority, version, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        ref: { type: string, example: CASE-2026-00000001 }
+        title: { type: string }
+        summary: { type: string }
+        organizationId: { type: string, format: uuid }
+        createdBy: { type: string, format: uuid }
+        ownerUserId: { type: string, format: uuid, nullable: true }
+        owner: { type: string, nullable: true, description: Owner user ID display projection; profile labels remain User & Team-owned. }
+        assignedUserId: { type: string, format: uuid, nullable: true }
+        assignedUserIds: { type: array, items: { type: string, format: uuid } }
+        assignedTeamId: { type: string, format: uuid, nullable: true }
+        assignedTeamIds: { type: array, items: { type: string, format: uuid } }
+        assignedRoleId: { type: string, nullable: true }
+        assignedRoleIds: { type: array, items: { type: string } }
+        relatedUserIds: { type: array, items: { type: string, format: uuid } }
+        relatedRoleIds: { type: array, items: { type: string } }
+        workflowId: { type: string, format: uuid, nullable: true }
+        lifecycleState: { type: string, enum: [OPEN, ASSIGNED, INVESTIGATION, REVIEW, APPROVED, REJECTED, RESOLVED, REOPENED] }
+        status: { type: string, enum: [open, in_review, blocked, resolved] }
+        blockedAt: { type: string, format: date-time, nullable: true }
+        blockReason: { type: string, nullable: true }
+        priority: { type: string, enum: [low, medium, high] }
+        version: { type: integer, minimum: 1 }
+        archivedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CasePage:
+      type: object
+      required: [content, page, size, totalElements, totalPages]
+      properties:
+        content: { type: array, items: { $ref: "#/components/schemas/Case" } }
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer }
+        totalPages: { type: integer }
+    History:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        caseId: { type: string, format: uuid }
+        organizationId: { type: string, format: uuid }
+        actorId: { type: string, format: uuid }
+        eventType: { type: string, enum: [CASE_CREATED, CASE_UPDATED, CASE_ARCHIVED, CASE_ASSIGNED, CASE_STATUS_CHANGED, CASE_BLOCKED, CASE_UNBLOCKED, COMMENT_ADDED, WORKFLOW_STAGE_ADVANCED] }
+        changedFields: { type: array, items: { type: string } }
+        before: { type: object, nullable: true }
+        after: { type: object, nullable: true }
+        requestId: { type: string, nullable: true }
+        traceId: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    HistoryPage:
+      type: object
+      properties:
+        content: { type: array, items: { $ref: "#/components/schemas/History" } }
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer }
+        totalPages: { type: integer }
+    AuthorizationContext:
+      type: object
+      required: [resourceType, resourceId, organizationId, creatorUserId, ownerUserId, assignedUserIds, assignedTeamIds, assignedRoleIds, relatedUserIds, relatedRoleIds]
+      properties:
+        resourceType: { type: string, enum: [case] }
+        resourceId: { type: string, format: uuid }
+        organizationId: { type: string, format: uuid }
+        creatorUserId: { type: string, format: uuid }
+        ownerUserId: { type: string, format: uuid, nullable: true }
+        assignedUserIds: { type: array, items: { type: string, format: uuid } }
+        assignedTeamIds: { type: array, items: { type: string, format: uuid } }
+        assignedRoleIds: { type: array, items: { type: string } }
+        relatedUserIds: { type: array, items: { type: string, format: uuid } }
+        relatedRoleIds: { type: array, items: { type: string } }
+    Error:
+      type: object
+      properties:
+        timestamp: { type: string, format: date-time }
+        status: { type: integer }
+        code: { type: string }
+        message: { type: string }
+        path: { type: string }
+        requestId: { type: string }
+        traceId: { type: string }
+        errors: { type: array, items: { type: object } }
+        currentVersion: { type: integer }
+  responses:
+    ValidationError:
+      description: Invalid request data
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Access token missing, invalid, expired or revoked
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Caller lacks the required permission
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Case not found, cross-tenant or not visible
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    DependencyUnavailable:
+      description: Authentication, RBAC, User & Team, Redis or PostgreSQL unavailable
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

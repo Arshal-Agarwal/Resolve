@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const { HttpError } = require('../middleware/errorHandler');
 const usersRepository = require('../users/users.repository');
+const teamsRepository = require('../teams/teams.repository');
 const SALT_ROUNDS = 12;
 function userNotFoundError() { return new HttpError(404, 'USER_NOT_FOUND', 'User not found'); }
 async function lookupUser(req, res) {
@@ -36,4 +37,15 @@ async function getInternalUser(req, res) {
   if (!user) throw userNotFoundError();
   return res.status(200).json(user);
 }
-module.exports = { lookupUser, provisionInitialAdmin, verifyCredentials, patchPasswordHash, getInternalUser };
+async function resolveAssignmentTargets(req, res) {
+  if (req.serviceName !== 'case-management-service') {
+    throw new HttpError(403, 'INTERNAL_AUTH_FORBIDDEN', 'Only Case Management may resolve case assignment targets');
+  }
+  const { organizationId, userIds, teamIds } = req.validatedBody;
+  const [users, teams] = await Promise.all([
+    usersRepository.findAssignmentTargets(organizationId, userIds),
+    teamsRepository.findAssignmentTargets(organizationId, teamIds),
+  ]);
+  return res.status(200).json({ users, teams });
+}
+module.exports = { lookupUser, provisionInitialAdmin, verifyCredentials, patchPasswordHash, getInternalUser, resolveAssignmentTargets };

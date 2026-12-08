@@ -30,6 +30,13 @@ components:
         teamIds: { type: array, items: { type: string, format: uuid }, description: All active team memberships }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    AssignmentTarget:
+      type: object
+      required: [id, organizationId, status]
+      properties:
+        id: { type: string, format: uuid }
+        organizationId: { type: string, format: uuid }
+        status: { type: string }
     Team:
       type: object
       properties:
@@ -204,6 +211,34 @@ paths:
         - { name: organizationId, in: query, required: true, schema: { type: string, format: uuid } }
         - { name: email, in: query, required: true, schema: { type: string, format: email } }
       responses: { '200': { description: Returns userId and status }, '401': { description: Service authentication required }, '404': { description: User not found } }
+  /internal/v1/assignment-targets/resolve:
+    post:
+      security: [{ serviceAuth: [] }]
+      description: Case Management service identity only. Each result is scoped to the requested organization; callers must reject missing or inactive references.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organizationId]
+              additionalProperties: false
+              properties:
+                organizationId: { type: string, format: uuid }
+                userIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+                teamIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Tenant-scoped user and team statuses
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  users: { type: array, items: { $ref: '#/components/schemas/AssignmentTarget' } }
+                  teams: { type: array, items: { $ref: '#/components/schemas/AssignmentTarget' } }
+        '401': { description: Service authentication required }
+        '403': { description: Caller is not Case Management }
   /internal/v1/users/{id}:
     get:
       security: [{ serviceAuth: [] }]

@@ -359,6 +359,20 @@ async function findInternalStatusById(id) {
   return toInternalStatusUser(result.rows[0]);
 }
 
+async function findAssignmentTargets(organizationId, userIds) {
+  const result = await pool.query(
+    `SELECT id, organization_id, status
+       FROM users
+      WHERE organization_id = $1 AND id = ANY($2::uuid[])`,
+    [organizationId, userIds],
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    organizationId: row.organization_id,
+    status: row.status,
+  }));
+}
+
 async function recordInvitationRequested({ organizationId, userId, actorId, deliveryStatus, requestId, traceId }) {
   const client = await pool.connect();
   try {
@@ -392,6 +406,7 @@ module.exports = {
   findCredentialRecordById,
   updatePasswordHash,
   findInternalStatusById,
+  findAssignmentTargets,
   recordInvitationRequested,
   isUniqueViolation,
   toPublicUser,

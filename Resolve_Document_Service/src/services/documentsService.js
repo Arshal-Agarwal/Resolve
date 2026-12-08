@@ -153,7 +153,7 @@ async function uploadNewVersion({ tenantId, caseId, userId, documentId, file, ch
         const updatedResult = await client.query(
             `UPDATE documents
              SET current_version = $1, filename = $2, mime_type = $3,
-                 size_bytes = $4, checksum = $5, storage_key = $6
+                 size_bytes = $4, checksum = $5, storage_key = $6, scan_status = 'PENDING'
              WHERE id = $7
              RETURNING *`,
             [newVersionNumber, file.originalname, file.mimetype, file.size, checksum, storageKey, documentId]

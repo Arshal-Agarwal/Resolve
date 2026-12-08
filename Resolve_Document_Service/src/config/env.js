@@ -16,9 +16,42 @@ function positiveInteger(name, fallback) {
     return value;
 }
 
+function requiredUrl(name) {
+    const value = required(name);
+    let url;
+    try {
+        url = new URL(value);
+    } catch {
+        throw new Error(`${name} must be a valid URL`);
+    }
+    if (!["http:", "https:"].includes(url.protocol)) {
+        throw new Error(`${name} must use HTTP or HTTPS`);
+    }
+    return url.toString().replace(/\/$/, "");
+}
+
+function requiredRedisUrl(name) {
+    const value = required(name);
+    let url;
+    try {
+        url = new URL(value);
+    } catch {
+        throw new Error(`${name} must be a valid Redis URL`);
+    }
+    if (!["redis:", "rediss:"].includes(url.protocol)) {
+        throw new Error(`${name} must use Redis or Redis-over-TLS`);
+    }
+    return value;
+}
+
 const databaseUrl = required("DATABASE_URL");
 if (!/^postgres(?:ql)?:\/\//i.test(databaseUrl)) {
     throw new Error("DATABASE_URL must use the PostgreSQL protocol");
+}
+
+const internalServiceToken = required("INTERNAL_SERVICE_TOKEN");
+if (internalServiceToken.length < 32) {
+    throw new Error("INTERNAL_SERVICE_TOKEN must be at least 32 characters");
 }
 
 const kafkaBrokers = required("KAFKA_BOOTSTRAP_SERVERS")
@@ -33,6 +66,17 @@ const env = {
     nodeEnv: process.env.NODE_ENV || "development",
     port: positiveInteger("PORT", 3000),
     databaseUrl,
+    jwtJwksUrl: requiredUrl("JWT_JWKS_URL"),
+    jwtIssuer: required("JWT_ISSUER"),
+    redisUrl: requiredRedisUrl("REDIS_URL"),
+    internalServiceToken,
+    rbacServiceUrl: requiredUrl("RBAC_SERVICE_URL"),
+    userTeamServiceUrl: requiredUrl("USER_TEAM_SERVICE_URL"),
+    caseManagementServiceUrl: requiredUrl("CASE_MANAGEMENT_SERVICE_URL"),
+    authServiceTimeoutMs: positiveInteger("AUTH_SERVICE_TIMEOUT_MS", 3000),
+    rbacServiceTimeoutMs: positiveInteger("RBAC_SERVICE_TIMEOUT_MS", 3000),
+    userTeamServiceTimeoutMs: positiveInteger("USER_TEAM_SERVICE_TIMEOUT_MS", 3000),
+    caseServiceTimeoutMs: positiveInteger("CASE_SERVICE_TIMEOUT_MS", 3000),
     s3Endpoint: required("S3_ENDPOINT"),
     s3AccessKey: required("S3_ACCESS_KEY"),
     s3SecretKey: required("S3_SECRET_KEY"),

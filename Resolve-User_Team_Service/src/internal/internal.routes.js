@@ -2,7 +2,7 @@ const express = require('express');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { serviceAuth } = require('../security/serviceAuth');
 const internalController = require('./internal.controller');
-const { validateLookupQuery, validateProvisionInitialAdminBody, validateUserIdParam, validateCredentialBody, validatePasswordUpdateBody } = require('./internal.validation');
+const { validateLookupQuery, validateProvisionInitialAdminBody, validateUserIdParam, validateCredentialBody, validatePasswordUpdateBody, validateAssignmentTargets } = require('./internal.validation');
 const router = express.Router();
 router.use(serviceAuth);
 router.post('/users/provision-initial-admin', validateProvisionInitialAdminBody, asyncHandler(internalController.provisionInitialAdmin));
@@ -10,4 +10,5 @@ router.get('/users/lookup', validateLookupQuery, asyncHandler(internalController
 router.post('/users/:id/verify-credentials', validateUserIdParam, validateCredentialBody, asyncHandler(internalController.verifyCredentials));
 router.patch('/users/:id/password-hash', validateUserIdParam, validatePasswordUpdateBody, asyncHandler(internalController.patchPasswordHash));
 router.get('/users/:id', validateUserIdParam, asyncHandler(internalController.getInternalUser));
+router.post('/assignment-targets/resolve', validateAssignmentTargets, asyncHandler(internalController.resolveAssignmentTargets));
 module.exports = router;

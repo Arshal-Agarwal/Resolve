@@ -2,8 +2,10 @@ openapi: 3.0.3
 info:
   title: Resolve — Document Service
   description: >
-    Task 8 of Resolve. Covers all four build phases: health check, upload,
-    list, metadata, download, versioning, and the outbox/Kafka relay.
+    Secure document metadata, uploads, downloads and versioning. Access
+    tokens are verified against Authentication JWKS and Redis revocation
+    state. Each operation requires its canonical RBAC permission and an
+    authorized parent Case context.
 
 
     Note: the outbox relay (Phase 4) is a background worker with no REST
@@ -13,7 +15,7 @@ info:
     a DocumentUploaded event to the resolve.document.uploaded Kafka topic
     within a few seconds. This is async and eventually-consistent — a
     201 response does not guarantee the event has been published yet.
-  version: "0.4.0"
+  version: "1.0.0"
 
 servers:
   - url: http://localhost:3000
@@ -38,6 +40,22 @@ paths:
                   status:
                     type: string
                     example: ok
+  /health/live:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: Service process is alive
+  /health/ready:
+    get:
+      summary: Readiness probe
+      security: []
+      responses:
+        "200":
+          description: Database, object storage and authorization Redis are available
+        "503":
+          description: A required dependency is unavailable
 
   /api/v1/cases/{caseId}/documents:
     post:
@@ -53,9 +71,9 @@ paths:
           in: header
           required: true
           description: >
-            Any unique string. Re-sending the same key with the same file
-            returns the original response unchanged; the same key with a
-            different file returns 409.
+            Replaying a key returns the original response only after the
+            caller is re-authorized for the same tenant, user and case.
+            Reusing a key for another request returns 409.
           schema:
             type: string
       requestBody:
@@ -86,19 +104,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "401":
-          description: Missing/invalid auth token
+          description: Missing, invalid, expired or revoked access token
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: Caller lacks permission to upload
+          description: Caller lacks DOCUMENT_UPLOAD
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: Case not found
+          description: Case is missing, cross-tenant or not visible to the caller
           content:
             application/json:
               schema:
@@ -109,6 +127,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
 
     get:
       summary: List documents for a case
@@ -149,12 +169,22 @@ paths:
                     type: integer
                   totalPages:
                     type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          description: Caller may not view documents for this case
+          description: Caller lacks DOCUMENT_READ
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          description: Case is missing, cross-tenant or not visible to the caller
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
 
   /api/v1/cases/{caseId}/documents/{documentId}:
     get:
@@ -179,8 +209,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Document"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          description: Caller may not view this document
+          description: Caller lacks DOCUMENT_READ
           content:
             application/json:
               schema:
@@ -191,6 +223,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
 
   /api/v1/cases/{caseId}/documents/{documentId}/download:
     get:
@@ -214,20 +248,24 @@ paths:
             Redirect to a short-lived presigned download URL. Swagger UI
             does not follow redirects cleanly — test this one via a
             browser tab or `curl -L` instead of "Try it out".
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
           description: >
-            Caller may not download this document, OR the document's scan
-            status isn't CLEAN yet (only enforced when ENFORCE_SCAN_GATE=true)
+            Caller lacks DOCUMENT_DOWNLOAD, or the document's scan status
+            isn't CLEAN (when ENFORCE_SCAN_GATE=true)
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: Document not found
+          description: Document or parent case not found or not visible
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
 
   /api/v1/cases/{caseId}/documents/{documentId}/versions:
     post:
@@ -269,31 +307,34 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Document"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+        "403":
+          description: Caller lacks DOCUMENT_UPLOAD
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Document or parent case not found or not visible
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Idempotency-Key reused with a different request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "400":
           description: Validation failed
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "403":
-          description: Caller lacks permission to add a version
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: Document not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "409":
-          description: Idempotency-Key reused with a different file
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
     get:
       summary: List version history for a document
       parameters:
@@ -321,18 +362,22 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/DocumentVersion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          description: Caller may not view versions for this document
+          description: Caller lacks DOCUMENT_READ
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: Document not found
+          description: Document or parent case not found or not visible
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
 
   /api/v1/cases/{caseId}/documents/{documentId}/versions/{versionNumber}/download:
     get:
@@ -360,18 +405,22 @@ paths:
           description: >
             Redirect to a short-lived presigned URL for that specific version.
             Use a browser tab or `curl -L`, not Swagger's "Try it out."
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          description: Caller may not download this version
+          description: Caller lacks DOCUMENT_DOWNLOAD or scan gate denied the download
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: Document or version not found
+          description: Document, version or parent case not found or not visible
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
 
 components:
   securitySchemes:
@@ -379,9 +428,8 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: >
-        Currently stubbed server-side (src/middleware/auth.js) — any value,
-        or no header at all, is accepted until real Authentication exists.
+      description: Authentication Service RS256 access token; expired, revoked,
+        suspended-tenant and revoked-membership tokens are rejected.
 
   schemas:
     Document:
@@ -455,3 +503,16 @@ components:
                 type: string
               message:
                 type: string
+  responses:
+    Unauthorized:
+      description: Missing, invalid, expired or revoked access token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    DependencyUnavailable:
+      description: Authentication, RBAC, User & Team, Case Service or Redis is unavailable
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"

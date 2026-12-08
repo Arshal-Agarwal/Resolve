@@ -594,6 +594,27 @@ Note: `passwordHash` is only ever returned on this **internal** endpoint, never 
 
 ---
 
+### 3.11 `POST /internal/v1/assignment-targets/resolve` — tenant-scoped case assignment validation
+
+**Why:** Case Management must validate owner, assignee, and team references against User & Team's authoritative records before persisting assignments. It must not trust a tenant or status value supplied by the browser.
+
+**Auth:** a signed service JWT whose `service` claim is `case-management-service` and whose `type` is `service`.
+
+**Request:**
+```json
+{
+  "organizationId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "userIds": ["7c9e6679-7425-40de-944b-e07fc1f90ae7"],
+  "teamIds": ["9c9e6679-7425-40de-944b-e07fc1f90ae7"]
+}
+```
+
+**200 OK:** returns only records whose `organization_id` matches the request. Each entry has `{ id, organizationId, status }`; unknown and cross-tenant IDs are omitted. Case Management rejects omitted or non-`ACTIVE` targets. User/team arrays are limited to 100 UUIDs each.
+
+**403 Forbidden:** another authenticated service identity attempted the operation. **401 Unauthorized:** missing or invalid service JWT.
+
+---
+
 ## 4. Explicitly Out of Scope
 
 Called out so the surface is bounded by decision, not by oversight:

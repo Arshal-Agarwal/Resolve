@@ -225,6 +225,23 @@ services:
       start_period: 45s
     restart: unless-stopped
 
+  case-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${CASE_POSTGRES_DB:-resolve_case}
+      POSTGRES_USER: ${CASE_POSTGRES_USER:-resolve_case}
+      POSTGRES_PASSWORD: ${CASE_POSTGRES_PASSWORD:?Set CASE_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5436:5432"
+    volumes:
+      - case-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   auth-service:
     build:
       context: ./resolve-authentication-service
@@ -348,7 +365,7 @@ services:
       JWT_ISSUER: resolve-authentication-service
       INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
       INTERNAL_JWT_ISSUER: resolve-internal-services
-      INTERNAL_ALLOWED_SERVICES: authentication-service,organization-service
+      INTERNAL_ALLOWED_SERVICES: authentication-service,organization-service,case-management-service
       ORGANIZATION_SERVICE_URL: http://organization-service:3000
       RBAC_SERVICE_URL: http://rbac-service:4300
       AUTH_SERVICE_URL: http://auth-service:4001
@@ -386,6 +403,62 @@ services:
         condition: service_healthy
     restart: "no"
 
+  case-migrate:
+    build:
+      context: ./Resolve_Case_Management_Service
+      dockerfile: Dockerfile
+    command: ["npm", "run", "migrate"]
+    environment:
+      DATABASE_URL: postgresql://${CASE_POSTGRES_USER:-resolve_case}:${CASE_POSTGRES_PASSWORD:?Set CASE_POSTGRES_PASSWORD in .env}@case-db:5432/${CASE_POSTGRES_DB:-resolve_case}
+    depends_on:
+      case-db:
+        condition: service_healthy
+    restart: "no"
+
+  case-management-service:
+    build:
+      context: ./Resolve_Case_Management_Service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 3002
+      DATABASE_URL: postgresql://${CASE_POSTGRES_USER:-resolve_case}:${CASE_POSTGRES_PASSWORD:?Set CASE_POSTGRES_PASSWORD in .env}@case-db:5432/${CASE_POSTGRES_DB:-resolve_case}
+      JWT_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
+      JWT_ISSUER: resolve-authentication-service
+      REDIS_URL: redis://redis:6379
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
+      INTERNAL_JWT_ISSUER: ${INTERNAL_JWT_ISSUER:-resolve-internal-services}
+      RBAC_SERVICE_URL: http://rbac-service:4300
+      USER_TEAM_SERVICE_URL: http://user-team-service:8080
+      WORKFLOW_SERVICE_URL: ${WORKFLOW_SERVICE_URL:-}
+      AUTH_SERVICE_TIMEOUT_MS: ${CASE_AUTH_SERVICE_TIMEOUT_MS:-3000}
+      RBAC_SERVICE_TIMEOUT_MS: ${CASE_RBAC_SERVICE_TIMEOUT_MS:-3000}
+      USER_TEAM_SERVICE_TIMEOUT_MS: ${CASE_USER_TEAM_SERVICE_TIMEOUT_MS:-3000}
+      WORKFLOW_SERVICE_TIMEOUT_MS: ${CASE_WORKFLOW_SERVICE_TIMEOUT_MS:-3000}
+    ports:
+      - "127.0.0.1:3003:3002"
+    depends_on:
+      case-db:
+        condition: service_healthy
+      case-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      rbac-service:
+        condition: service_healthy
+      user-team-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
   document-service:
     build:
       context: ./Resolve_Document_Service
@@ -399,6 +472,17 @@ services:
       S3_SECRET_KEY: ${DOCUMENT_S3_SECRET_KEY:?Set DOCUMENT_S3_SECRET_KEY in .env}
       S3_BUCKET: ${DOCUMENT_S3_BUCKET:-resolve-documents}
       S3_REGION: ${DOCUMENT_S3_REGION:-us-east-1}
+      JWT_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
+      JWT_ISSUER: resolve-authentication-service
+      REDIS_URL: redis://redis:6379
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      RBAC_SERVICE_URL: http://rbac-service:4300
+      USER_TEAM_SERVICE_URL: http://user-team-service:8080
+      CASE_MANAGEMENT_SERVICE_URL: ${CASE_MANAGEMENT_SERVICE_URL:-http://case-management-service:3002}
+      AUTH_SERVICE_TIMEOUT_MS: ${DOCUMENT_AUTH_SERVICE_TIMEOUT_MS:-3000}
+      RBAC_SERVICE_TIMEOUT_MS: ${DOCUMENT_RBAC_SERVICE_TIMEOUT_MS:-3000}
+      USER_TEAM_SERVICE_TIMEOUT_MS: ${DOCUMENT_USER_TEAM_SERVICE_TIMEOUT_MS:-3000}
+      CASE_SERVICE_TIMEOUT_MS: ${DOCUMENT_CASE_SERVICE_TIMEOUT_MS:-3000}
       MAX_UPLOAD_BYTES: ${DOCUMENT_MAX_UPLOAD_BYTES:-10485760}
       BLOCKED_MIME_TYPES: application/x-msdownload,application/x-executable
       ENFORCE_SCAN_GATE: "true"
@@ -416,6 +500,14 @@ services:
         condition: service_healthy
       document-storage-init:
         condition: service_completed_successfully
+      auth-service:
+        condition: service_healthy
+      rbac-service:
+        condition: service_healthy
+      user-team-service:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
       kafka-init:
         condition: service_completed_successfully
       clamav:
@@ -482,6 +574,7 @@ volumes:
   rbac-postgres-data:
   user-team-postgres-data:
   document-postgres-data:
+  case-postgres-data:
   audit-postgres-data:
   seaweedfs-data:
   clamav-data:

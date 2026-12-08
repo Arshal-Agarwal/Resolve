@@ -33,7 +33,10 @@ migration rules.
 
 The catalog is seeded by migration
 `1700000000005_align-frontend-permissions-and-roles.js`; data-scope assignments
-are added by `1700000000006_add-role-data-scopes.js`. The catalog includes every
+are added by `1700000000006_add-role-data-scopes.js`. Case lifecycle
+permissions are additionally granted to `ORG_ADMIN` and `CASE_MANAGER` by
+`1700000000007_add-case-lifecycle-permissions-to-roles.js`; `1700000000008`
+aligns the `CASE_REOPEN` description with the lifecycle graph. The catalog includes every
 frontend permission plus backend-only operations needed by service APIs.
 The permission groups and canonical codes are:
 
@@ -148,6 +151,13 @@ the owning service must apply decisions before pagination, totals, facets,
 dashboard counts, or search ranking are calculated. A missing role grant,
 tenant mismatch, invisible parent, or non-matching scope returns `false`.
 
+Document Service uses `DOCUMENT_READ` for metadata and version listings,
+`DOCUMENT_UPLOAD` for initial uploads and new versions, and
+`DOCUMENT_DOWNLOAD` for bytes. It obtains team membership from the
+authenticated user's User & Team self-profile and passes those trusted IDs
+with the parent Case authorization snapshot. `DOCUMENT_MANAGE` is not a
+canonical permission code.
+
 Redis key format is
 `resolve:rbac:permissions:{organizationId}:{userId}` (prefix configurable).
 The configured TTL is 60 seconds by default. Assignment/revocation and role
@@ -171,6 +181,13 @@ and provisioning routes are under `/internal/v1`.
 | Read another user's effective permissions | `ROLE_MANAGE` |
 | Internal permission check / provisioning | Service authentication |
 | Internal record-level check | Service authentication and verified delegated access token; role permission and scope must match on the same role |
+| Resolve Case assignment role references | Case Management service JWT; system/current-tenant role scope is enforced |
+
+`POST /internal/v1/assignment-targets/roles/resolve` accepts an organization ID
+and role references (UUIDs or role names). It returns canonical role UUIDs only
+for global system roles and roles owned by that organization; unknown or
+ambiguous references have a null ID so Case Management can reject them without
+revealing another tenant's custom roles.
 
 Relevant errors include `AUTHZ_FORBIDDEN` (403),
 `AUTHZ_SYSTEM_ROLE_IMMUTABLE` (403), `AUTHZ_UNKNOWN_PERMISSION` (400),

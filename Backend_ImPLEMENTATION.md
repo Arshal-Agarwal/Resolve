@@ -2,17 +2,17 @@
 
 **Purpose:** exhaustive backend work required to make the current `resolve-web` prototype operate on persistent, shared, server-authoritative data without changing its UI or replacing Resolve's microservice architecture.
 
-**Evidence reviewed:** current frontend routes, state and authorization code; the backend service source/documentation; root service inventory; SRS, contracts, Kafka/event documentation and prototype progress notes. This plan describes changes only; it does not modify frontend or backend code.
+**Evidence reviewed:** current frontend routes, state and authorization code; the backend service source/documentation; root service inventory; SRS, contracts, Kafka/event documentation and prototype progress notes. This is a living contract and implementation roadmap; completed backend work is recorded in its service contract and OpenAPI specification.
 
 ## 1. Executive decision
 
-**Keep and complete the existing services; do not rewrite the platform.** Authentication, Organization, RBAC, User & Team, Document and Audit services already establish the intended stack and service boundaries. They should be hardened and contract-aligned, not replaced. The principal missing backend is the operational domain: Case Management and Workflow/Work Execution are referenced in the architecture but are not runnable services. Notification is also absent. Implement those planned services, then connect Document and Audit to them.
+**Keep and complete the existing services; do not rewrite the platform.** Authentication, Organization, RBAC, User & Team, Document, Audit, and Case Management establish the intended stack and service boundaries. They should be hardened and contract-aligned, not replaced. The Case Management service now owns persistent case CRUD, assignment, comments, and lifecycle/status history. Workflow/Work Execution and Notification remain missing runnable services; implement those planned services, then connect Document and Audit to them.
 
 This is the smallest architecture-preserving route to the prototype:
 
 1. Keep the existing service-owned databases and REST APIs. Do not combine their databases or put service credentials in the browser.
 2. Complete existing service integrations and close their explicitly documented stubs/gaps.
-3. Implement the already-planned **Case Management**, **Workflow & Work Execution**, and **Notification** domains using the repository's existing Node/Express, PostgreSQL, Redis, Kafka/outbox conventions and OpenAPI contracts.
+3. Complete the planned **Workflow & Work Execution** and **Notification** domains, and incrementally extend the implemented Case Management domain using the repository's existing Node/Express, PostgreSQL, Redis, Kafka/outbox conventions and OpenAPI contracts.
 4. Make all services enforce tenant, permission and record access at the server/data-access layer. Browser-side checks remain useful for UI visibility but are not security controls.
 5. Keep UI-facing field names and enum values compatible with `resolve-web`; map them at the API/service boundary rather than changing the prototype.
 
@@ -100,7 +100,7 @@ Prototype role inventory to map/seed: Platform Super Administrator, Organization
 
 ## 4. Missing domain services to implement
 
-There is no runnable Case Management or Workflow/Work Execution service in the repository. They are named in the SRS/Kafka contracts and service plan; documentation alone does not provide API behavior. Implement these as the planned services, with their own PostgreSQL schemas, REST/OpenAPI, JWT/RBAC middleware, tenant-scoped repositories, migrations, tests, health/readiness and outbox publishers.
+Workflow/Work Execution and Notification do not yet have runnable services. Case Management now has its own PostgreSQL schema, REST/OpenAPI, JWT/RBAC middleware, tenant-scoped repositories, migrations, tests, and health/readiness. The Workflow service remains required for stage runtime, task and approval ownership; documentation alone does not supply those runtime behaviors.
 
 ### 4.1 Case Management Service
 
@@ -113,12 +113,15 @@ GET    /api/v1/cases                         list/filter/search
 POST   /api/v1/cases                         create
 GET    /api/v1/cases/{caseId}                detail
 PATCH  /api/v1/cases/{caseId}                edit title/summary/priority
-POST   /api/v1/cases/{caseId}/assignments    assign/reassign user/team/role
-POST   /api/v1/cases/{caseId}/transitions    status change, stage advance, resolve/reopen
-GET    /api/v1/cases/{caseId}/history        status/assignment/activity history
+PUT    /api/v1/cases/{caseId}/assignments    assign/reassign user/team/role
+POST   /api/v1/cases/{caseId}/transitions    validated case lifecycle transition
+POST   /api/v1/cases/{caseId}/block          block; DELETE to unblock
+GET    /api/v1/cases/{caseId}/history        case activity history
+GET    /api/v1/cases/{caseId}/assignment-history
+GET    /api/v1/cases/{caseId}/status-history
 GET    /api/v1/cases/{caseId}/comments       chronological thread
 POST   /api/v1/cases/{caseId}/comments       add comment/reply
-GET    /api/v1/search/cases                  tenant- and record-scoped search
+POST   /api/v1/cases/{caseId}/workflow-instance/stage-advance
 ```
 
 List search/filter must cover reference, title, summary/description, status, priority, workflow, assignee/team and allowed sort fields. The UI creates a case with title, summary, workflow, priority and owner; the service supplies ID/reference, initial `open` status, creator, tenant, timestamp and initial workflow runtime link. Return enough display data to render owner/workflow labels without treating names as IDs.
@@ -129,10 +132,10 @@ List search/filter must cover reference, title, summary/description, status, pri
 - `case_status_history` and assignment history: actor, previous/new values, reason/conviction, timestamp and request/trace IDs.
 - `comments`: case, author ID, body, optional `parent_id`, create/edit timestamps and edit marker; validate parent belongs to the same case and tenant. Prototype currently adds comments and supports threaded display; mentions are not currently entered by the comment form.
 - Archive cases rather than hard-delete. Preserve audit/history and document associations. From the UI, an archived case disappears from the normal list; do not physically cascade case data.
-- Every write must be tenant-scoped, permission-checked and transactionally audited/outboxed; use idempotency for create/transition and optimistic locking (`409` on stale version).
-- Validate workflow IDs and user/team assignments through internal service contracts; do not rely on browser-supplied owner strings.
+- Every write must be tenant-scoped, permission-checked and transactionally recorded; use idempotency for create/stage-advance and optimistic locking (`409` on stale version).
+- Validate active same-tenant user/team assignments through User & Team and role references through RBAC; do not rely on browser-supplied owner strings.
 
-**Transition behavior:** implement the documented state machine only after mapping it to the UI's four status values. Add a dedicated stage-advance command carrying the required non-empty conviction note. It must check current workflow instance, pending required tasks and approval gates before committing; persist the new stage/status and history atomically within the owning boundary and return a conflict/validation error when blocked. A client-side button disable is not enforcement. The prototype currently allows previous/next stage selection and records the conviction string but has no server-side state machine.
+**Transition behavior:** the Case service implements the documented lifecycle graph and projects it to the UI's four status values. Stage progression is a separate idempotent Case-to-Workflow command requiring a conviction note; the service persists an operation ID and fails closed if Workflow is unavailable. The Workflow service must still implement runtime eligibility checks for required tasks and approval gates. A client-side button disable is not enforcement.
 
 ### 4.2 Workflow & Work Execution Service
 
@@ -278,10 +281,12 @@ Replace hard-coded `serviceStatuses` with actual readiness/monitoring data. The 
 
 ### Phase 2 — Case Management
 
-- Implement tenant-owned case schema, CRUD/list/filter/search, assignment, archive, state/status history, optimistic locking, comments and audit/outbox.
-- Implement case transition/stage-advance coordination with Workflow service; avoid client-side-only gate checks.
+- Implement tenant-owned case schema, CRUD/list/filter/search, same-tenant assignment validation, archive, state/status history, optimistic locking, threaded comments and case history.
+- Implement case transitions, blocking, authorization, and idempotent stage-advance coordination with Workflow; avoid client-side-only gate checks.
 
-**Exit:** create/edit/assign/search/archive, case details, comments and status/history are persisted and authorization-tested.
+**Status:** Case CRUD and the Task 10 lifecycle operations are implemented. PostgreSQL integration validation requires `CASE_TEST_DATABASE_URL`; Workflow runtime, task/approval eligibility gates, and actual stage advancement remain blocked on deploying the Workflow service and configuring `WORKFLOW_SERVICE_URL`.
+
+**Exit:** create/edit/assign/search/archive, case details, comments and status/history are persisted and authorization-tested; stage-advance requests fail closed until Workflow is available.
 
 ### Phase 3 — Workflow & Work Execution
 
@@ -311,7 +316,7 @@ Before calling the prototype backend-functional, verify at minimum:
 - **Authentication:** valid/invalid credentials, tenant context, refresh rotation, logout revocation, inactive user/suspended organization, MFA challenge, reset/invitation delivery state.
 - **RBAC:** each prototype action maps to a canonical permission; system-role immutability; custom-role create/edit/delete; assign/revoke; cache invalidation; last-admin recovery policy.
 - **Tenant/record access:** direct ID, list, search, dashboard count, audit and signed download all deny an unrelated tenant; assigned/related and administrator/auditor cases follow documented policy.
-- **Cases:** create returns stable reference; filter/search/sort; assignment history; status mapping; concurrent update conflict; archive retains history; transition requires conviction and enforces tasks/approval gates.
+- **Cases:** create returns stable reference; filter/search/sort; assignment history; status mapping; concurrent update conflict; archive retains history; transitions enforce lifecycle and permission rules; stage advancement requires a conviction note and delegates task/approval gates to Workflow.
 - **Workflow/tasks/approvals:** nested node and stage ordering; invalid/cyclic parents/dependencies rejected; workflow version pinning; task assignment/completion/deletion; approval expiry and one-time decisions; pending/rejected gates block advancement.
 - **Files:** actual multipart upload and checksum; idempotent retry; type/size reject; scan pending→clean/infected/failed; scan gate; all six association kinds; unlink does not delete shared files; archived document is not downloadable; version download.
 - **Audit/events:** every significant mutation yields one immutable record and outbox event; duplicate delivery is harmless; Kafka outage/retry/DLQ works; search and case timeline return correct authorized entries.

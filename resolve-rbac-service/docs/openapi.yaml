@@ -292,10 +292,50 @@ paths:
                     items: { type: boolean }
         '400': { description: Invalid context or unknown permission code }
 
+  /internal/v1/assignment-targets/roles/resolve:
+    post:
+      tags: [Roles]
+      summary: Resolve assignment role names or IDs for Case Management
+      description: Returns only global system roles and roles owned by the requested tenant. Unresolved or ambiguous references return a null ID.
+      security: [{ internalServiceJwt: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organizationId, roleReferences]
+              additionalProperties: false
+              properties:
+                organizationId: { type: string, format: uuid }
+                roleReferences: { type: array, maxItems: 100, items: { type: string, minLength: 1, maxLength: 100 } }
+      responses:
+        '200':
+          description: Role references with canonical IDs, or null ID when not resolvable
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roles]
+                properties:
+                  roles:
+                    type: array
+                    items:
+                      type: object
+                      required: [reference, id]
+                      properties:
+                        reference: { type: string }
+                        id: { type: string, format: uuid, nullable: true }
+                        name: { type: string }
+                        organizationId: { type: string, format: uuid, nullable: true }
+                        isSystemRole: { type: boolean }
+        '401': { description: Invalid internal service JWT }
+
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
     internalToken: { type: apiKey, in: header, name: X-Internal-Service-Token }
+    internalServiceJwt: { type: http, scheme: bearer, bearerFormat: HS256 service JWT }
 
   schemas:
     Error:

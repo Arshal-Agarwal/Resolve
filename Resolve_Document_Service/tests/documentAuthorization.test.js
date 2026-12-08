@@ -1,0 +1,240 @@
+require("./testEnv");
+
+const assert = require("node:assert/strict");
+const { describe, it } = require("node:test");
+const createDocumentAuthorizationService = require("../src/services/documentAuthorizationService").createDocumentAuthorizationService;
+const { createDocumentsController } = require("../src/controllers/documentsController");
+
+const userId = "11111111-1111-4111-8111-111111111111";
+const tenantId = "22222222-2222-4222-8222-222222222222";
+const caseId = "33333333-3333-4333-8333-333333333333";
+const teamId = "44444444-4444-4444-8444-444444444444";
+
+function caseContext(overrides = {}) {
+    return {
+        resourceType: "case",
+        resourceId: caseId,
+        organizationId: tenantId,
+        creatorUserId: "55555555-5555-4555-8555-555555555555",
+        ownerUserId: null,
+        assignedUserIds: [],
+        assignedTeamIds: [teamId],
+        assignedRoleIds: [],
+        relatedUserIds: [],
+        relatedRoleIds: [],
+        ...overrides
+    };
+}
+
+describe("Document Service record authorization", () => {
+    it("passes authoritative team membership and the case relationship snapshot to RBAC", async () => {
+        let recordCheck;
+        const service = createDocumentAuthorizationService({
+            checkPermission: async () => true,
+            getCaseAuthorizationContext: async () => caseContext(),
+            getCurrentTeamIds: async () => [teamId],
+            checkRecordAccess: async (input) => {
+                recordCheck = input;
+                return true;
+            }
+        });
+
+        const decision = await service.authorizeCase({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: { caseId }
+        }, "DOCUMENT_READ");
+
+        assert.deepEqual(decision, { allowed: true });
+        assert.deepEqual(recordCheck.teamIds, [teamId]);
+        assert.equal(recordCheck.recordChain[0].resourceId, caseId);
+        assert.equal(recordCheck.recordChain[0].organizationId, tenantId);
+        assert.equal(recordCheck.accessToken, "verified-token");
+    });
+
+    it("denies without looking up a case when the action permission is missing", async () => {
+        let caseLookupCalled = false;
+        const service = createDocumentAuthorizationService({
+            checkPermission: async () => false,
+            getCaseAuthorizationContext: async () => {
+                caseLookupCalled = true;
+                return caseContext();
+            },
+            getCurrentTeamIds: async () => [],
+            checkRecordAccess: async () => true
+        });
+
+        const decision = await service.authorizeCase({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: { caseId }
+        }, "DOCUMENT_DOWNLOAD");
+
+        assert.equal(decision.status, 403);
+        assert.equal(caseLookupCalled, false);
+    });
+
+    it("hides missing, cross-tenant, and unrelated cases", async () => {
+        for (const context of [
+            null,
+            caseContext({ organizationId: "66666666-6666-4666-8666-666666666666" }),
+            caseContext()
+        ]) {
+            const service = createDocumentAuthorizationService({
+                checkPermission: async () => true,
+                getCaseAuthorizationContext: async () => context,
+                getCurrentTeamIds: async () => [],
+                checkRecordAccess: async () => context === null ||
+                    context.organizationId !== tenantId ? true : false
+            });
+            const decision = await service.authorizeCase({
+                user: { userId, tenantId },
+                accessToken: "verified-token",
+                params: { caseId }
+            }, "DOCUMENT_READ");
+
+            assert.equal(decision.status, 404);
+        }
+    });
+
+    it("allows the case creator and assigned team member but hides it from an unrelated user", async () => {
+        const creatorId = "55555555-5555-4555-8555-555555555555";
+        const unrelatedTeamId = "88888888-8888-4888-8888-888888888888";
+        const actors = [
+            { userId: creatorId, token: "creator-token", teams: [], expected: true },
+            { userId: "99999999-9999-4999-8999-999999999999", token: "team-token", teams: [teamId], expected: true },
+            { userId, token: "unrelated-token", teams: [unrelatedTeamId], expected: false }
+        ];
+
+        for (const actor of actors) {
+            const service = createDocumentAuthorizationService({
+                checkPermission: async () => true,
+                getCaseAuthorizationContext: async () => caseContext({
+                    creatorUserId: creatorId,
+                    assignedTeamIds: [teamId]
+                }),
+                getCurrentTeamIds: async () => actor.teams,
+                checkRecordAccess: async ({ recordChain, teamIds, accessToken }) => {
+                    assert.equal(recordChain[0].creatorUserId, creatorId);
+                    assert.deepEqual(teamIds, actor.teams);
+                    assert.equal(accessToken, actor.token);
+                    return recordChain[0].creatorUserId === actor.userId ||
+                        recordChain[0].assignedTeamIds.some((assignedTeamId) => teamIds.includes(assignedTeamId));
+                }
+            });
+
+            const decision = await service.authorizeCase({
+                user: { userId: actor.userId, tenantId },
+                accessToken: actor.token,
+                params: { caseId }
+            }, "DOCUMENT_READ");
+
+            assert.equal(decision.allowed, actor.expected);
+            if (!actor.expected) {
+                assert.equal(decision.status, 404);
+            }
+        }
+    });
+
+    it("never looks up a document or creates a signed URL after a record denial", async () => {
+        let documentLookupCalled = false;
+        let signedUrlCalled = false;
+        const controller = createDocumentsController({
+            env: { enforceScanGate: false },
+            authorization: {
+                authorizeCase: async () => ({
+                    allowed: false,
+                    status: 404,
+                    code: "CASE_NOT_FOUND",
+                    message: "Case not found"
+                })
+            },
+            documents: {
+                getDocumentById: async () => {
+                    documentLookupCalled = true;
+                    return { storage_key: "secret", filename: "report.pdf" };
+                }
+            },
+            idempotency: {},
+            storage: {
+                getPresignedDownloadUrl: async () => {
+                    signedUrlCalled = true;
+                    return "https://signed.example/document";
+                }
+            }
+        });
+        const response = {
+            statusCode: 200,
+            body: undefined,
+            status(code) {
+                this.statusCode = code;
+                return this;
+            },
+            json(body) {
+                this.body = body;
+                return this;
+            },
+            redirect() {
+                throw new Error("Unauthorized download attempted a redirect");
+            }
+        };
+
+        await controller.downloadDocument({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: { caseId, documentId: "77777777-7777-4777-8777-777777777777" },
+            path: "/documents/id/download"
+        }, response);
+
+        assert.equal(response.statusCode, 404);
+        assert.equal(documentLookupCalled, false);
+        assert.equal(signedUrlCalled, false);
+    });
+
+    it("creates a signed URL only after the parent record check succeeds", async () => {
+        let authorizedPermission;
+        let redirectUrl;
+        const controller = createDocumentsController({
+            env: { enforceScanGate: true },
+            authorization: {
+                authorizeCase: async (req, permission) => {
+                    authorizedPermission = permission;
+                    return { allowed: true };
+                }
+            },
+            documents: {
+                getDocumentById: async () => ({
+                    storage_key: "private/document",
+                    filename: "report.pdf",
+                    scan_status: "CLEAN"
+                })
+            },
+            idempotency: {},
+            storage: {
+                getPresignedDownloadUrl: async () => "https://storage.example/signed",
+            }
+        });
+        const response = {
+            redirect(status, url) {
+                assert.equal(status, 302);
+                redirectUrl = url;
+            },
+            status() {
+                throw new Error("Authorized download unexpectedly failed");
+            },
+            json() {
+                throw new Error("Authorized download unexpectedly failed");
+            }
+        };
+
+        await controller.downloadDocument({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: { caseId, documentId: "77777777-7777-4777-8777-777777777777" },
+            path: "/documents/id/download"
+        }, response);
+
+        assert.equal(authorizedPermission, "DOCUMENT_DOWNLOAD");
+        assert.equal(redirectUrl, "https://storage.example/signed");
+    });
+});

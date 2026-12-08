@@ -1,0 +1,68 @@
+services:
+  case-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${CASE_POSTGRES_DB:-resolve_case}
+      POSTGRES_USER: ${CASE_POSTGRES_USER:-resolve_case}
+      POSTGRES_PASSWORD: ${CASE_POSTGRES_PASSWORD:?Set CASE_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5436:5432"
+    volumes:
+      - case-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  case-migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["npm", "run", "migrate"]
+    environment:
+      DATABASE_URL: postgresql://${CASE_POSTGRES_USER:-resolve_case}:${CASE_POSTGRES_PASSWORD:?Set CASE_POSTGRES_PASSWORD in .env}@case-postgres:5432/${CASE_POSTGRES_DB:-resolve_case}
+    depends_on:
+      case-postgres:
+        condition: service_healthy
+    restart: "no"
+
+  case-management-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 3002
+      DATABASE_URL: postgresql://${CASE_POSTGRES_USER:-resolve_case}:${CASE_POSTGRES_PASSWORD:?Set CASE_POSTGRES_PASSWORD in .env}@case-postgres:5432/${CASE_POSTGRES_DB:-resolve_case}
+      JWT_JWKS_URL: ${CASE_JWT_JWKS_URL:-http://host.docker.internal:4001/.well-known/jwks.json}
+      JWT_ISSUER: ${JWT_ISSUER:-resolve-authentication-service}
+      REDIS_URL: ${CASE_REDIS_URL:-redis://host.docker.internal:6379}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
+      INTERNAL_JWT_ISSUER: ${INTERNAL_JWT_ISSUER:-resolve-internal-services}
+      RBAC_SERVICE_URL: ${CASE_RBAC_SERVICE_URL:-http://host.docker.internal:4300}
+      USER_TEAM_SERVICE_URL: ${CASE_USER_TEAM_SERVICE_URL:-http://host.docker.internal:8080}
+      WORKFLOW_SERVICE_URL: ${CASE_WORKFLOW_SERVICE_URL:-}
+      AUTH_SERVICE_TIMEOUT_MS: ${CASE_AUTH_SERVICE_TIMEOUT_MS:-3000}
+      RBAC_SERVICE_TIMEOUT_MS: ${CASE_RBAC_SERVICE_TIMEOUT_MS:-3000}
+      USER_TEAM_SERVICE_TIMEOUT_MS: ${CASE_USER_TEAM_SERVICE_TIMEOUT_MS:-3000}
+      WORKFLOW_SERVICE_TIMEOUT_MS: ${CASE_WORKFLOW_SERVICE_TIMEOUT_MS:-3000}
+    ports:
+      - "127.0.0.1:3003:3002"
+    depends_on:
+      case-postgres:
+        condition: service_healthy
+      case-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  case-postgres-data:
