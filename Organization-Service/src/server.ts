@@ -9,12 +9,16 @@ import { createRedisClient, checkRedisHealth } from './infrastructure/redis/clie
 import { createRedisRevocationChecker } from './infrastructure/redis/revocation.js';
 import { createLogger } from './shared/logger.js';
 import { createJwtVerifier, createJwksJwtVerifier } from './security/jwt.js';
-import { createConfiguredAuthorizationService } from './security/authorization.js';
+import { createRbacAuthorizationService } from './security/authorization.js';
 import {
   createHmacInternalAuthService,
   createServiceJwtInternalAuthService,
 } from './security/internal-auth.js';
 import { createRedisIdempotencyStore } from './infrastructure/redis/idempotency.js';
+import { createOrganizationIntegrations } from './modules/organization/organization.integrations.js';
+import { createTenantAccessStore } from './infrastructure/redis/tenant-access.js';
+import { Kafka } from 'kafkajs';
+import { createAuditOutboxRelay } from './infrastructure/kafka/audit-outbox.js';
 
 const config = loadConfig();
 const logger = createLogger(config);
@@ -45,6 +49,9 @@ if (config.NODE_ENV === 'production' && config.INTERNAL_AUTH_MODE !== 'service-j
       'the HMAC scheme is a local development fallback.',
   );
 }
+if (config.NODE_ENV === 'production' && !config.KAFKA_ENABLED) {
+  throw new Error('Production requires KAFKA_ENABLED=true so organization audit events are delivered');
+}
 if (
   config.INTERNAL_AUTH_MODE === 'service-jwt' &&
   !config.INTERNAL_JWT_JWKS_URL &&
@@ -58,25 +65,38 @@ if (config.INTERNAL_AUTH_MODE === 'hmac' && !config.INTERNAL_AUTH_SECRET) {
   throw new Error('INTERNAL_AUTH_SECRET is required when INTERNAL_AUTH_MODE=hmac');
 }
 
-// Canonical RBAC (System Administrator resolution) lives in the RBAC Service
-// (Task 5); its contract is not available in this workspace. Until it is
-// integrated, the static SYSTEM_ADMIN_USER_IDS list is the documented local
-// fallback — production is told explicitly that this is the current state.
-if (config.NODE_ENV === 'production') {
-  if (config.SYSTEM_ADMIN_USER_IDS.length === 0) {
-    throw new Error(
-      'Production requires SYSTEM_ADMIN_USER_IDS until the canonical RBAC contract is integrated',
-    );
-  }
-  logger.warn(
-    { adminCount: config.SYSTEM_ADMIN_USER_IDS.length },
-    'WARNING: System Administrator authorization uses the static SYSTEM_ADMIN_USER_IDS fallback; ' +
-      'the canonical RBAC integration is unresolved (see docs/adr/0002-*.md).',
-  );
+const serviceUrls = [
+  config.USER_TEAM_SERVICE_URL,
+  config.AUTHENTICATION_SERVICE_URL,
+  config.RBAC_SERVICE_URL,
+];
+const hasServiceUrls = serviceUrls.every((value) => Boolean(value));
+if (config.NODE_ENV === 'production' && !hasServiceUrls) {
+  throw new Error('User & Team, Authentication, and RBAC service URLs are required in production');
+}
+if (config.NODE_ENV === 'production' && !config.INTERNAL_AUTH_SECRET) {
+  throw new Error('INTERNAL_AUTH_SECRET is required for service authentication');
+}
+const rbacServiceUrl = config.RBAC_SERVICE_URL;
+if (config.KAFKA_ENABLED && config.KAFKA_BOOTSTRAP_SERVERS.length === 0) {
+  throw new Error('KAFKA_BOOTSTRAP_SERVERS is required when KAFKA_ENABLED=true');
 }
 
 const redis = createRedisClient(config);
 const revocationChecker = createRedisRevocationChecker(redis);
+const tenantAccess = createTenantAccessStore(redis);
+const auditOutboxRelay = config.KAFKA_ENABLED
+  ? createAuditOutboxRelay(
+      prisma,
+      new Kafka({
+        clientId: config.KAFKA_CLIENT_ID,
+        brokers: config.KAFKA_BOOTSTRAP_SERVERS,
+      }).producer(),
+      logger,
+      config.OUTBOX_POLL_INTERVAL_MS,
+    )
+  : undefined;
+auditOutboxRelay?.start();
 
 const jwtVerifier =
   config.JWT_ALGORITHM === 'rs256'
@@ -110,10 +130,22 @@ const internalAuthService =
 const app = createApp(config, {
   checkDatabase: () => checkDatabaseHealth(prisma),
   checkRedis: () => checkRedisHealth(redis),
+  ...(auditOutboxRelay ? { checkKafka: () => auditOutboxRelay.checkReady() } : {}),
   jwtVerifier,
-  authorizationService: createConfiguredAuthorizationService(config.SYSTEM_ADMIN_USER_IDS),
+  ...(rbacServiceUrl
+    ? { authorizationService: createRbacAuthorizationService({ baseUrl: rbacServiceUrl }) }
+    : {}),
   internalAuthService,
   idempotencyStore: createRedisIdempotencyStore(redis),
+  tenantAccess,
+  ...(hasServiceUrls
+    ? {
+        organizationIntegrations: {
+          ...createOrganizationIntegrations(config),
+          tenantAccess,
+        },
+      }
+    : {}),
 });
 
 const server = app.listen(config.PORT, () => {
@@ -123,6 +155,7 @@ const server = app.listen(config.PORT, () => {
 async function shutdown(signal: string): Promise<void> {
   logger.info({ signal }, 'Shutting down');
   server.close(async () => {
+    await auditOutboxRelay?.stop();
     await redis.quit();
     await disconnectDatabase();
     process.exit(0);

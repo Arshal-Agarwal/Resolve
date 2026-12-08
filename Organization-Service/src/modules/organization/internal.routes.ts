@@ -2,7 +2,11 @@ import { Router } from 'express';
 import type { InternalAuthService } from '../../security/auth.types.js';
 import { authenticateInternalService } from '../../middleware/internal-authentication.js';
 import { validateRequest } from '../../middleware/validate.js';
-import { organizationIdParamsSchema, slugParamSchema } from './organization.schemas.js';
+import {
+  organizationIdParamsSchema,
+  organizationMembershipParamsSchema,
+  slugParamSchema,
+} from './organization.schemas.js';
 import type { OrganizationRepository } from './organization.repository.js';
 import { createInternalOrganizationController } from './organization.internal.controller.js';
 import { InternalOrganizationService } from './organization.service.js';
@@ -25,6 +29,16 @@ export function createInternalOrganizationRouter(
   const controller = createInternalOrganizationController(service);
   router.use(authenticateInternalService(internalAuth));
   router.get('/by-slug/:slug', validateRequest('params', slugParamSchema), controller.getBySlug);
+  router.get(
+    '/memberships/:principalUserId',
+    validateRequest('params', organizationMembershipParamsSchema.pick({ principalUserId: true })),
+    controller.listMemberships,
+  );
+  router.get(
+    '/:id/memberships/:principalUserId',
+    validateRequest('params', organizationMembershipParamsSchema),
+    controller.getMembership,
+  );
   router.get('/:id', validateRequest('params', organizationIdParamsSchema), controller.getById);
   return router;
 }

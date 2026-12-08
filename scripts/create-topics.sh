@@ -1,8 +1,8 @@
 #!/bin/sh
 # Idempotent topic provisioning for the Resolve Kafka pipeline.
 #
-# Creates 10 main domain-event topics (6 partitions each) and 10
-# dead-letter-queue topics (1 partition each) per the contract in
+# Creates the documented main domain-event topics (6 partitions each) and
+# matching dead-letter-queue topics (1 partition each) per the contract in
 # Resolve_Documentation/Contracts/kafka.md.
 #
 # Safe to re-run: existing topics are skipped.
@@ -30,6 +30,23 @@ echo ""
 echo "--- Main topics ($PARTITIONS partitions each) ---"
 
 MAIN_TOPICS="
+  resolve.organization.created
+  resolve.organization.updated
+  resolve.organization.statuschanged
+  resolve.organization.provisioningfailed
+  resolve.organization.membershipgranted
+  resolve.organization.membershiprevoked
+  resolve.user.created
+  resolve.user.updated
+  resolve.user.statuschanged
+  resolve.user.invitationrequested
+  resolve.user.roleassigned
+  resolve.user.rolerevoked
+  resolve.team.created
+  resolve.team.updated
+  resolve.team.archived
+  resolve.team.memberadded
+  resolve.team.memberremoved
   resolve.case.created
   resolve.case.assigned
   resolve.case.statuschanged
@@ -66,6 +83,23 @@ echo ""
 echo "--- DLQ topics (1 partition each) ---"
 
 DLQ_TOPICS="
+  resolve.organization.created.dlq
+  resolve.organization.updated.dlq
+  resolve.organization.statuschanged.dlq
+  resolve.organization.provisioningfailed.dlq
+  resolve.organization.membershipgranted.dlq
+  resolve.organization.membershiprevoked.dlq
+  resolve.user.created.dlq
+  resolve.user.updated.dlq
+  resolve.user.statuschanged.dlq
+  resolve.user.invitationrequested.dlq
+  resolve.user.roleassigned.dlq
+  resolve.user.rolerevoked.dlq
+  resolve.team.created.dlq
+  resolve.team.updated.dlq
+  resolve.team.archived.dlq
+  resolve.team.memberadded.dlq
+  resolve.team.memberremoved.dlq
   resolve.case.created.dlq
   resolve.case.assigned.dlq
   resolve.case.statuschanged.dlq

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { OrganizationStatus } from './organization.types.js';
 
 const nameSchema = z.string().trim().min(1).max(255);
+const emailSchema = z.string().trim().email().transform((value) => value.toLowerCase());
 const slugSchema = z
   .string()
   .min(1)
@@ -12,6 +13,7 @@ const statusSchema = z.enum([OrganizationStatus.ACTIVE, OrganizationStatus.SUSPE
 export const createOrganizationRequestSchema = z.object({
   name: nameSchema,
   slug: slugSchema,
+  initialAdministratorEmail: emailSchema,
 });
 
 export const updateOrganizationRequestSchema = z
@@ -29,6 +31,16 @@ export const updateOrganizationStatusRequestSchema = z.object({
 
 export const organizationIdParamsSchema = z.object({
   id: z.string().uuid(),
+});
+
+export const organizationMembershipParamsSchema = z.object({
+  id: z.string().uuid(),
+  principalUserId: z.string().uuid(),
+});
+
+export const createOrganizationMembershipRequestSchema = z.object({
+  principalUserId: z.string().uuid(),
+  profileUserId: z.string().uuid(),
 });
 
 export const slugParamSchema = z.object({
@@ -62,4 +74,8 @@ export type CreateOrganizationRequest = z.infer<typeof createOrganizationRequest
 export type UpdateOrganizationRequest = z.infer<typeof updateOrganizationRequestSchema>;
 export type UpdateOrganizationStatusRequest = z.infer<typeof updateOrganizationStatusRequestSchema>;
 export type OrganizationIdParams = z.infer<typeof organizationIdParamsSchema>;
+export type OrganizationMembershipParams = z.infer<typeof organizationMembershipParamsSchema>;
+export type CreateOrganizationMembershipRequest = z.infer<
+  typeof createOrganizationMembershipRequestSchema
+>;
 export type ListOrganizationsQuery = z.infer<typeof listOrganizationsQuerySchema>;

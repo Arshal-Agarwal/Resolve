@@ -8,15 +8,52 @@ datasource db {
 }
 
 model Organization {
-  id        String   @id @default(uuid()) @db.Char(36)
-  name      String   @db.VarChar(255)
-  slug      String   @unique @db.VarChar(100)
-  status    String   @default("ACTIVE") @db.VarChar(20)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(0)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
+  id                 String                    @id @default(uuid()) @db.Char(36)
+  name               String                    @db.VarChar(255)
+  slug               String                    @unique @db.VarChar(100)
+  status             String                    @default("ACTIVE") @db.VarChar(20)
+  provisioningStatus String                    @default("COMPLETE") @map("provisioning_status") @db.VarChar(20)
+  initialAdminEmail  String?                   @map("initial_admin_email") @db.VarChar(255)
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt          DateTime                  @default(now()) @updatedAt @map("updated_at") @db.Timestamp(0)
+  memberships        OrganizationMembership[]
 
   @@index([status], map: "idx_organizations_status")
   @@index([createdAt], map: "idx_organizations_created_at")
   @@index([name], map: "idx_organizations_name")
   @@map("organizations")
+}
+
+model OrganizationMembership {
+  principalUserId String       @map("principal_user_id") @db.Char(36)
+  organizationId  String       @map("organization_id") @db.Char(36)
+  profileUserId   String       @map("profile_user_id") @db.Char(36)
+  grantedAt       DateTime     @default(now()) @map("granted_at") @db.Timestamp(0)
+  revokedAt       DateTime?    @map("revoked_at") @db.Timestamp(0)
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@id([principalUserId, organizationId])
+  @@unique([organizationId, profileUserId], map: "organization_memberships_org_profile_key")
+  @@index([principalUserId, revokedAt], map: "idx_organization_memberships_principal")
+  @@map("organization_memberships")
+}
+
+model AuditOutbox {
+  id            BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  organizationId String   @map("organization_id") @db.Char(36)
+  topic         String    @db.VarChar(255)
+  aggregateType String    @map("aggregate_type") @db.VarChar(50)
+  aggregateId   String    @map("aggregate_id") @db.Char(36)
+  eventType     String    @map("event_type") @db.VarChar(100)
+  payload       Json
+  status        String    @default("PENDING") @db.VarChar(20)
+  retryCount    Int       @default(0) @map("retry_count")
+  availableAt   DateTime  @default(now()) @map("available_at") @db.Timestamp(0)
+  claimedAt     DateTime? @map("claimed_at") @db.Timestamp(0)
+  publishedAt   DateTime? @map("published_at") @db.Timestamp(0)
+  lastError     String?   @map("last_error") @db.Text
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
+
+  @@index([status, availableAt, createdAt], map: "idx_organization_audit_outbox_pending")
+  @@map("audit_outbox")
 }

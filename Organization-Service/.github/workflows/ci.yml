@@ -42,7 +42,6 @@ jobs:
       JWT_ISSUER: resolve-authentication
       INTERNAL_AUTH_SECRET: ci-internal-secret-at-least-32-characters
       INTERNAL_ALLOWED_SERVICES: authentication-service,user-service
-      SYSTEM_ADMIN_USER_IDS: system-admin
       RUN_DB_TESTS: 'true'
     steps:
       - uses: actions/checkout@v4

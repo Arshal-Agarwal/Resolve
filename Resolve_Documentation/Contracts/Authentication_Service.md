@@ -1,7 +1,7 @@
 # Authentication Service — Exhaustive API & Contract Reference
 
 **Source of truth:** `Resolve_Documentation/General/{SRS.md, Features_Phases.md, Schemas_High_Level.md}` · `Resolve_Documentation/tasks.md` (Task 4) · `Resolve_Documentation/kafka.md`
-**Service nature:** Synchronous REST only. **No Kafka producer, no Kafka consumer** — confirmed explicitly in `kafka.md`: *"RBAC, Auth, Organization, User, Case (as a consumer) — none of them touch Kafka at all. They're purely synchronous."*
+**Service nature:** Synchronous REST only. Authentication does not produce or consume Kafka events; User & Team and RBAC publish administrative audit events as documented in `kafka.md`.
 **Owned database table:** none. `users.password_hash` physically lives in User & Team Service's database; this service never connects to it directly (ownership decision below). Authentication's only persisted state is in Redis.
 **Depends on:** Task 3 (User & Team Service) — needs the `users` table/service to exist and expose its internal credential endpoints.
 **Depended on by:** every other service, indirectly — each validates the JWT this service issues, locally, without calling back here per request.
@@ -43,6 +43,7 @@ This is the single most important contract in the document — every other servi
 {
   "sub": "9e1071ea-9a3b-4a2f-9e2e-1a2b3c4d5e6f",
   "tenantId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "principalId": "9e1071ea-9a3b-4a2f-9e2e-1a2b3c4d5e6f",
   "email": "jane.doe@acmebank.com",
   "tokenId": "8b2c1e4a-6f3d-4b2a-8c1d-abcdef123456",
   "type": "access",
@@ -59,6 +60,7 @@ This is the single most important contract in the document — every other servi
 | `tenantId` | UUID | FR-TEN-04 — present and validated on every authenticated request by every service. |
 | `email` | string | Convenience claim; not authoritative (a service needing the current email should still read from User Service if freshness matters). |
 | `tokenId` | UUID | Unique per issued token. Used as the revocation key: `session:revoked:{tokenId}` in Redis. Every verifying service must check this key even after signature verification succeeds — FR-IAM-06 requires rejecting a token that is "valid, non-expired, **non-revoked**." |
+| `principalId` | UUID, optional | Stable identity used only for an explicitly authorized organization switch. `sub` remains the tenant-local User & Team profile ID. Services check membership revocation using `principalId`, falling back to `sub`. |
 | `type` | `"access"` \| `"refresh"` | Refresh tokens are opaque Redis-backed values, not JWTs, in this design (see §5) — this claim exists for forward-compatibility if that ever changes; access tokens are always `"access"`. |
 | `iat` / `exp` | Unix timestamp | Standard JWT claims. |
 | `iss` | string | Fixed issuer string, lets a service confirm it isn't accepting a token forged by a different signer. |
@@ -85,12 +87,16 @@ This is the single most important contract in the document — every other servi
 | `GET` | `/.well-known/jwks.json` | 2 (Must) | supports FR-IAM-02/06 | No |
 | `POST` | `/api/v1/auth/login` | 2 (Must) | FR-IAM-02 | No |
 | `POST` | `/api/v1/auth/logout` | 2 (Must) | FR-IAM-04 | Yes |
+| `GET` | `/api/v1/auth/session` | 3 (Should) | Session bootstrap | Yes |
+| `POST` | `/api/v1/auth/organizations/switch` | 3 (Should) | Authorized tenant switching | Yes |
+| `POST` | `/api/v1/auth/invitations` | 3 (Should) | Password setup | Yes (`USER_CREATE`) |
+| `POST` | `/api/v1/auth/invitations/accept` | 3 (Should) | Password setup | No |
 | `POST` | `/api/v1/auth/mfa/disable` | 4 (Could) | FR-IAM-10 | Yes |
 | `POST` | `/api/v1/auth/mfa/enroll` | 4 (Could) | FR-IAM-10 | Yes |
 | `POST` | `/api/v1/auth/mfa/verify` | 4 (Could) | FR-IAM-10 | No* (see §9) |
 | `POST` | `/api/v1/auth/password-reset/confirm` | 3 (Should) | FR-IAM-07 | No |
 | `POST` | `/api/v1/auth/password-reset/request` | 3 (Should) | FR-IAM-07 | No |
-| `POST` | `/api/v1/auth/refresh` | 2 (Must, per SRS §8 initial API surface)** | FR-IAM-03 | No (refresh token in body) |
+| `POST` | `/api/v1/auth/refresh` | 2 (Must, per SRS §8 initial API surface)** | FR-IAM-03 | No (refresh cookie for web; body token for server clients) |
 | `GET` | `/api/v1/auth/token-settings` | 4 (Could) | FR-IAM-09 | Yes (Org Admin) |
 | `PATCH` | `/api/v1/auth/token-settings` | 4 (Could) | FR-IAM-09 | Yes (Org Admin) |
 
@@ -250,7 +256,7 @@ Standard shape, `code: "AUTH_INVALID_TOKEN"` — logging out with an already-inv
 ```json
 { "message": "If an account with that email exists, a reset link has been sent." }
 ```
-**Side effect:** generates a single-use reset token, stores `passwordreset:{resetToken}` → `{ userId, expiresAt }` in Redis (TTL ~30 min), and hands off delivery. Note: this service has no email-sending capability and no Kafka producer per `kafka.md` — delivery must happen via a direct synchronous call to a notification/email capability, which is a gap worth flagging explicitly in Task 0 if Notification Service's design (consumer-only) doesn't already expose a synchronous "send transactional email" endpoint for exactly this case.
+**Side effect:** generates a single-use reset token, stores `passwordreset:{resetToken}` → `{ userId, organizationId, expiresAt }` in Redis (TTL ~30 min), and sends the reset link using the configured SMTP transport. Delivery failures are logged internally; the endpoint still returns the same generic 202 response to avoid leaking whether an account exists.
 
 ### `POST /api/v1/auth/password-reset/confirm`
 **Request**
@@ -412,12 +418,69 @@ These are owned/documented by User & Team Service, listed here because Authentic
 
 | Key Pattern | Value | TTL | Used By |
 |---|---|---|---|
-| `session:revoked:{tokenId}` | `"1"` | Remaining access-token life | Logout (§7); checked by every service during JWT verification (§3) |
-| `refresh:{refreshTokenId}` | JSON `{ userId, tenantId, issuedAt, expiresAt }` | Refresh-token lifetime | Login (§5), Refresh (§6) |
+| `session:revoked:{tokenId}` | `"1"` | Remaining access-token life | Logout, refresh-family replay, password reset; checked by every service during JWT verification (§3) |
+| `refresh:session:{refreshTokenId}` | JSON user/session record | Refresh-token lifetime | Login (§5), Refresh (§6) |
+| `refresh:family:{familyId}` | Set of refresh token IDs | Refresh-token lifetime | Refresh-family replay detection |
 | `mfa:otp:{userId}` | Hashed 6-digit code | ~5 min | MFA verify (§9) — matches `Schemas_High_Level.md` §4.1 exactly |
 | `mfachallenge:{mfaChallengeToken}` | `{ userId }` | ~5 min | Binds a login's `202` response to the follow-up `/mfa/verify` call |
-| `passwordreset:{resetToken}` | `{ userId, expiresAt }` | ~30 min | Password reset confirm (§8) |
+| `passwordreset:{resetToken}` | `{ userId, organizationId, expiresAt }` | ~30 min | Password reset confirm (§8) |
 | `ratelimit:login:{email}:{window}` / `ratelimit:login:{ip}:{window}` | Integer counter | Matches window | Brute-force protection on `/auth/login` (recommended, not explicitly required by SRS — flag as a team decision) |
+
+---
+
+## Browser session, invitation, and bootstrap contract
+
+This section defines the implemented web-client behavior and takes precedence over earlier body-token examples where they differ.
+
+### Browser refresh credential
+
+- The web client sends `Origin` and `X-Resolve-Client: web` on Auth requests and uses credentialed CORS.
+- On login, MFA completion, invitation acceptance, and refresh, the browser receives the opaque refresh token only as an `HttpOnly` cookie scoped to `/api/v1/auth`. The JSON response omits `refreshToken` and `refreshTokenTtlSeconds`.
+- Cookie attributes are controlled by `REFRESH_COOKIE_NAME`, `REFRESH_COOKIE_SECURE`, and `REFRESH_COOKIE_SAME_SITE`. Production startup requires `Secure`; `SameSite=None` also requires `Secure`.
+- Non-browser clients remain compatible with the JSON refresh-token request/response contract.
+- Access JWTs remain in frontend memory only. Logout revokes the access token, deletes the submitted refresh session when it belongs to that user, and clears the browser cookie.
+- When a token represents a tenant-local profile different from the principal, it includes `principalId`; the claim is not a permission and never substitutes for Organization Service membership lookup.
+- Allowed browser origins are an exact allowlist from `WEB_ORIGINS`; unsafe browser requests must include the web-client marker. The frontend must never store either access or refresh credentials in persistent browser storage.
+
+### `GET /api/v1/auth/session`
+
+Requires a valid access token. Revalidates that the user and organization are active, then returns the identity and current effective permissions resolved from RBAC using the caller's bearer token:
+
+```json
+{
+  "user": {
+    "id": "9e1071ea-9a3b-4a2f-9e2e-1a2b3c4d5e6f",
+    "organizationId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "email": "jane.doe@acmebank.com",
+    "fullName": "Jane Doe",
+    "permissions": ["CASE_READ"]
+  },
+  "organizations": [
+    { "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6", "name": "Acme Bank", "slug": "acme-bank", "status": "ACTIVE" }
+  ],
+  "expiresAt": "2026-09-01T12:00:00.000Z"
+}
+```
+
+Permissions are not embedded in JWTs. Failure to resolve the required User & Team, Organization, or RBAC data fails the session request explicitly; it must not return a success-shaped empty-permissions fallback.
+
+### `POST /api/v1/auth/organizations/switch`
+
+Requires a valid access token and `{ "organizationId": "<uuid>" }`. Authentication resolves the stable principal (`principalId` or the current `sub`) through Organization Service's explicit membership mapping, confirms that the organization and target User & Team profile are active, and verifies that the profile email matches the authenticated identity. Only then does it issue a fresh tenant-scoped token pair. The new JWT `sub` is the target tenant profile ID and `principalId` preserves the stable identity when it differs. The browser never supplies a trusted tenant claim.
+
+An unrecognized, suspended, or unassociated target is rejected. Membership can only be created or revoked by an authorized target-tenant administrator through Organization Service; each change is persisted and audited. Matching email strings are an additional consistency check, not proof of mailbox ownership or a substitute for administrator authorization. Refresh validation rechecks switched-profile membership, while every service rejects requests if `organization:suspended:{tenantId}` or `organization:membership-revoked:{principalId}:{tenantId}` exists in shared Redis.
+
+### Invitation password setup
+
+- `POST /api/v1/auth/invitations` is for an already-provisioned user in the caller's organization. It requires canonical `USER_CREATE`; it does not create the user record. User & Team owns provisioning and lifecycle.
+- The service issues a one-time invitation token, sends a `/set-password?token=...` link by SMTP, and returns delivery status. Tokens are Redis-backed and expire according to `INVITATION_TOKEN_TTL_SECONDS`.
+- `POST /api/v1/auth/invitations/accept` atomically consumes a valid invitation, verifies the user and organization remain active, delegates password hashing to User & Team, and issues a session. The invitation token is never returned in a response.
+
+### Email and signing configuration
+
+- SMTP uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, optional `SMTP_USER`/`SMTP_PASSWORD`, and `EMAIL_FROM`. Production requires TLS email transport.
+- Production signing keys are injected as `JWT_PRIVATE_KEY_PEM` and `JWT_PUBLIC_KEY_PEM` from a secret manager; local development may generate and persist a key pair at the configured key paths.
+- `INTERNAL_JWT_SECRET` signs short-lived Auth-to-service JWTs. It must be shared only by trusted services and be distinct from JWT signing keys and the RBAC internal service token.
 
 ---
 

@@ -14,19 +14,17 @@ export interface AuthContext {
   /** The caller's tenant id — equals `organizations.id` (FR-TEN-04). */
   tenantId: string;
   tokenId: string;
+  accessToken?: string;
+  requestId?: string;
+  traceId?: string;
 }
 
 /**
- * Centralized authorization boundary (FR-AUZ-02). The Organization Service does
- * not own RBAC data. The canonical System Administrator resolution lives in the
- * RBAC Service (Task 5); no RBAC contract document is present in this workspace,
- * so this adapter currently resolves System Administrator membership from a
- * static configuration list (`SYSTEM_ADMIN_USER_IDS`) as a documented local
- * fallback. Production integration MUST replace this adapter with the canonical
- * RBAC contract before it can be considered production-ready authorization.
+ * Centralized authorization boundary (FR-AUZ-02). The Organization Service
+ * does not own RBAC data; permission decisions come from the RBAC Service.
  */
 export interface AuthorizationService {
-  isSystemAdministrator(userId: string): Promise<boolean>;
+  hasPermission(actor: AuthContext, permission: string): Promise<boolean>;
 }
 
 export interface InternalAuthContext {
@@ -62,4 +60,6 @@ export interface InternalAuthService {
  */
 export interface TokenRevocationChecker {
   isRevoked(tokenId: string): Promise<boolean>;
+  isTenantSuspended(tenantId: string): Promise<boolean>;
+  isMembershipRevoked(principalId: string, tenantId: string): Promise<boolean>;
 }

@@ -9,6 +9,7 @@ const swaggerUi = require('swagger-ui-express');
 const YAML = require('yamljs');
 const cors = require('cors');
 const { pool } = require('./db/pool');
+const { checkRevocationStore } = require('./security/revocation');
 const app = express();
 const swaggerDocument = YAML.load(path.join(__dirname, '..', 'openapi.yaml'));
 app.use(cors());
@@ -23,12 +24,23 @@ const liveness = (req, res) => res.status(200).json({ status: 'ok', service: 'us
 app.get('/health/live', liveness);
 app.get('/health', liveness);
 app.get('/health/ready', async (req, res) => {
+  const checks = { database: 'up', redis: 'up' };
   try {
     await pool.query('SELECT 1');
-    return res.status(200).json({ status: 'ready', service: 'user-team-service', checks: { database: 'up' } });
   } catch {
-    return res.status(503).json({ status: 'not_ready', service: 'user-team-service', checks: { database: 'down' } });
+    checks.database = 'down';
   }
+  try {
+    await checkRevocationStore();
+  } catch {
+    checks.redis = 'down';
+  }
+  const ready = Object.values(checks).every((status) => status === 'up');
+  return res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    service: 'user-team-service',
+    checks,
+  });
 });
 app.use('/api/v1/users', usersRoutes);
 app.use('/api/v1/teams', teamsRoutes);

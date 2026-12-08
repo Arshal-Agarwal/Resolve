@@ -38,9 +38,13 @@ function collectReferences(node: unknown, found: string[] = []): string[] {
 }
 
 const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
-const components = document.components as Record<string, Record<string, unknown>>;
-const schemas = components.schemas;
-const responses = components.responses;
+const components = document.components as {
+  schemas?: Record<string, unknown>;
+  responses?: Record<string, unknown>;
+  securitySchemes?: Record<string, unknown>;
+};
+const schemas = components.schemas ?? {};
+const responses = components.responses ?? {};
 
 function responseCodes(path: string, method: string): string[] {
   const entry = paths[path]?.[method] as { responses?: Record<string, unknown> } | undefined;
@@ -99,11 +103,10 @@ describe('OpenAPI contract', () => {
     expect(page.schema).toMatchObject({ minimum: 0, default: 0 });
     expect(size.schema).toMatchObject({ minimum: 1, maximum: 100, default: 20 });
 
-    const sort = (
-      paths['/api/v1/organizations']?.get as {
-        parameters: Array<{ name: string; schema: { pattern: string } }>;
-      }
-    ).parameters.find((parameter) => parameter.name === 'sort');
+    const operation = paths['/api/v1/organizations']?.get as
+      | { parameters?: Array<{ name: string; schema: { pattern: string } }> }
+      | undefined;
+    const sort = operation?.parameters?.find((parameter) => parameter.name === 'sort');
     expect(sort?.schema.pattern).toContain('createdAt');
   });
 
@@ -116,12 +119,16 @@ describe('OpenAPI contract', () => {
       expect(responseCodes(endpoint, 'get')).toEqual(
         expect.arrayContaining(['200', '400', '401', '404']),
       );
-      const schema = (
-        paths[endpoint]?.get as {
-          responses: Record<string, { content: Record<string, { schema: { $ref: string } }> }>;
-        }
-      ).responses['200'].content['application/json'].schema;
-      expect(schema.$ref).toBe('#/components/schemas/OrganizationSummary');
+      const operation = paths[endpoint]?.get as
+        | {
+            responses?: Record<
+              string,
+              { content?: Record<string, { schema?: { $ref?: string } }> } | undefined
+            >;
+          }
+        | undefined;
+      const schema = operation?.responses?.['200']?.content?.['application/json']?.schema;
+      expect(schema?.$ref).toBe('#/components/schemas/OrganizationSummary');
     }
   });
 
@@ -132,6 +139,7 @@ describe('OpenAPI contract', () => {
       'createdAt',
       'id',
       'name',
+      'provisioningStatus',
       'slug',
       'status',
       'updatedAt',
@@ -157,21 +165,21 @@ describe('OpenAPI contract', () => {
       const response = responses[name] as {
         content: Record<string, { schema: { $ref: string } }>;
       };
-      expect(response.content['application/json'].schema.$ref).toBe(
+      expect(response.content['application/json']?.schema.$ref).toBe(
         '#/components/schemas/ErrorResponse',
       );
     }
   });
 
   it('documents both internal authentication mechanisms and the health endpoints', () => {
-    const securitySchemes = components.securitySchemes as Record<
+    const securitySchemes = (components.securitySchemes ?? {}) as Record<
       string,
       { type: string; scheme?: string }
     >;
 
     expect(securitySchemes.bearerAuth).toMatchObject({ type: 'http', scheme: 'bearer' });
     expect(securitySchemes.internalServiceJwt).toMatchObject({ type: 'http', scheme: 'bearer' });
-    expect(securitySchemes.internalServiceAuth.type).toBe('apiKey');
+    expect(securitySchemes.internalServiceAuth?.type).toBe('apiKey');
     expect(Object.keys(paths)).toEqual(expect.arrayContaining(['/health', '/health/ready']));
   });
 });

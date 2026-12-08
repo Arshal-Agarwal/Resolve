@@ -12,6 +12,12 @@ Topic creation (partition counts, DLQ config) is a one-time Task 1 job. Once a t
 
 | Topic | Producer | Consumer(s) | Why |
 |---|---|---|---|
+| `resolve.organization.created` | Organization | Audit | Organization lifecycle trail |
+| `resolve.organization.updated` | Organization | Audit | Organization profile-change trail |
+| `resolve.organization.statuschanged` | Organization | Audit | Suspension/reactivation and provisioning-completion trail |
+| `resolve.organization.provisioningfailed` | Organization | Audit | Initial administrator provisioning failure trail |
+| `resolve.organization.membershipgranted` | Organization | Audit | Explicit cross-tenant membership grant trail |
+| `resolve.organization.membershiprevoked` | Organization | Audit | Explicit cross-tenant membership revocation trail |
 | `resolve.case.created` | Case Management | Audit, Search Indexer | Audit trail; search projection (FR-SRCH-03) |
 | `resolve.case.assigned` | Case Management | Workflow, Notification, Audit | Rule triggers; "case assigned" alert (FR-NOT-01); trail |
 | `resolve.case.statuschanged` | Case Management | Workflow, **Notification (filtered)**, Audit, Search Indexer | Workflow's main rule trigger; **Notification alerts only when `newStatus == REJECTED`** (FR-NOT-02); trail; search projection |
@@ -22,14 +28,25 @@ Topic creation (partition counts, DLQ config) is a one-time Task 1 job. Once a t
 | `resolve.document.scanned` *(new — see §4.10)* | Document *(publishes on the Virus Scanner Worker's behalf)* | Audit | Gives the system an actual event for the scan result, instead of only a DB column flip |
 | `resolve.approval.requested` | Workflow | Notification, Audit | "Approval needed" alert (FR-NOT-02); trail |
 | `resolve.approval.completed` | Workflow | Audit | Left audit-only — see §7 item 6 for why this stays as-is |
+| `resolve.user.created` | User & Team | Audit | Provisioning trail |
+| `resolve.user.updated` | User & Team | Audit | Profile-change trail |
+| `resolve.user.statuschanged` | User & Team | Audit | Activation/deactivation trail |
+| `resolve.user.invitationrequested` | User & Team | Audit | Explicit invitation request trail |
+| `resolve.user.roleassigned` | RBAC | Audit | Role assignment trail |
+| `resolve.user.rolerevoked` | RBAC | Audit | Role revocation and primary-role promotion trail |
+| `resolve.team.created` | User & Team | Audit | Team provisioning trail |
+| `resolve.team.updated` | User & Team | Audit | Team name/description change trail |
+| `resolve.team.archived` | User & Team | Audit | Soft-archive and membership preservation trail |
+| `resolve.team.memberadded` | User & Team | Audit | Team membership addition trail |
+| `resolve.team.memberremoved` | User & Team | Audit | Membership end and primary-team promotion trail |
 
 **The pattern:**
-- **Producers** — Case Management, Workflow, Document: the 3 services owning a lifecycle-bearing entity.
+- **Producers** — Organization, Case Management, Workflow, Document, User & Team, and RBAC. Administrative identity changes use service-local transactional audit outboxes.
 - **Audit** — universal subscriber.
 - **Notification** — subscribes only to what a human needs to know about, including the `statuschanged→REJECTED` filter above.
 - **Workflow** — both producer (task/approval events) and consumer (`case.*`).
 - **Search Indexer, OCR Worker, Metadata Processor, Virus Scanner Worker** — decoupled background workers, not among the 9 numbered service tasks; fold each into its owning service (Document/Case Management) or run as its own small consumer — team's choice, but the consumer relationship itself is real per `SRS.md` §1.2 and must be accounted for in Task 1's consumer-group list.
-- **RBAC, Authentication, Organization, User & Team** — no Kafka involvement at all.
+- **Authentication** — no Kafka involvement. Organization, User & Team, and RBAC publish administrative audit events.
 
 ### Consumer group naming
 One group per consuming service (not per topic), so multi-topic consumers stay coordinated:
@@ -50,7 +67,7 @@ resolve-metadata-processor
 
 Business write + `outbox_events` row commit in **one** DB transaction (FR-EVT-02); a background Outbox Publisher relays `PENDING` rows to Kafka with retry (FR-EVT-03), marking `PUBLISHED` on ack.
 
-**`outbox_events`** (owned by the producing service — Case Management, Workflow, Document):
+**`outbox_events`** (owned by Case Management, Workflow, and Document). User & Team and RBAC use service-local `audit_outbox` tables with equivalent transactional delivery; their organizations are managed by another service, so those tables do not use a cross-service database foreign key.
 
 | Column | Type | Constraints | Description |
 |---|---|---|---|
@@ -110,7 +127,7 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
     "eventVersion": { "type": "integer", "minimum": 1 },
     "tenantId": { "type": "string", "format": "uuid" },
     "actorId": { "type": ["string", "null"], "format": "uuid" },
-    "resourceType": { "type": "string", "enum": ["CASE", "TASK", "DOCUMENT", "APPROVAL"] },
+    "resourceType": { "type": "string", "enum": ["USER", "TEAM", "CASE", "TASK", "DOCUMENT", "APPROVAL"] },
     "resourceId": { "type": "string", "format": "uuid" },
     "timestamp": { "type": "string", "format": "date-time" },
     "metadata": { "type": "object" }
@@ -456,6 +473,38 @@ This closes a real gap: previously `documents.scan_status` was updated out-of-ba
 }
 ```
 
+### 4.11 Administrative identity events
+
+Organization, User & Team, and RBAC persist administrative mutations and their
+audit-outbox rows in the same service-database transaction, then relay to Kafka.
+Organization uses MySQL; User & Team and RBAC use PostgreSQL. Their outboxes
+use the common envelope and aggregate UUID as the Kafka key. They do not write
+directly to the Audit Service database.
+
+| Topic | Event | Resource | Required metadata |
+| --- | --- | --- | --- |
+| `resolve.organization.created` | `OrganizationCreated` | `ORGANIZATION` | `organizationId`, `name`, `slug` |
+| `resolve.organization.updated` | `OrganizationUpdated` | `ORGANIZATION` | `organizationId`, non-empty `changedFields` |
+| `resolve.organization.statuschanged` | `OrganizationStatusChanged` | `ORGANIZATION` | `organizationId`, `previousStatus`, `newStatus` |
+| `resolve.organization.provisioningfailed` | `OrganizationProvisioningFailed` | `ORGANIZATION` | `organizationId` |
+| `resolve.organization.membershipgranted` | `OrganizationMembershipGranted` | `ORGANIZATION` | `organizationId`, `principalUserId`, `profileUserId` |
+| `resolve.organization.membershiprevoked` | `OrganizationMembershipRevoked` | `ORGANIZATION` | `organizationId`, `principalUserId` |
+| `resolve.user.created` | `UserCreated` | `USER` | `userId`, canonical `status` |
+| `resolve.user.updated` | `UserUpdated` | `USER` | `userId`, non-empty `changedFields` |
+| `resolve.user.statuschanged` | `UserStatusChanged` | `USER` | `userId`, `previousStatus`, `newStatus` |
+| `resolve.user.invitationrequested` | `UserInvitationRequested` | `USER` | `userId`, `deliveryStatus` |
+| `resolve.user.roleassigned` | `UserRoleAssigned` | `USER` | `userId`, `roleId`, `isPrimary` |
+| `resolve.user.rolerevoked` | `UserRoleRevoked` | `USER` | `userId`, `roleId`, `wasPrimary`, nullable `promotedRoleId` |
+| `resolve.team.created` | `TeamCreated` | `TEAM` | `teamId`, `name` |
+| `resolve.team.updated` | `TeamUpdated` | `TEAM` | `teamId`, non-empty `changedFields` |
+| `resolve.team.archived` | `TeamArchived` | `TEAM` | `teamId`, `name`, `memberCount` |
+| `resolve.team.memberadded` | `TeamMemberAdded` | `TEAM` | `teamId`, `userId`, `isPrimary` |
+| `resolve.team.memberremoved` | `TeamMemberRemoved` | `TEAM` | `teamId`, `userId`, `wasPrimary` |
+
+User statuses in these events are the canonical `ACTIVE`, `INACTIVE`, or
+`SUSPENDED` values. Team archival sets status to `INACTIVE` and ends current
+memberships without deleting team, user, role, or historical membership IDs.
+
 ---
 
 ## 5. Delivery Semantics & Reliability
@@ -465,7 +514,7 @@ This closes a real gap: previously `documents.scan_status` was updated out-of-ba
 - **Ordering (resolved — §7 item 2):** partition key is `aggregate_id`/`resourceId`, never `outbox_events.id`.
 - **Retry/backoff (resolved — was unspecified):** base delay 1s, ×2 multiplier, capped at 5 minutes, **5 attempts** before DLQ.
 - **DLQ naming (resolved):** `{topic}.dlq`, e.g. `resolve.case.assigned.dlq`.
-- **Core-path independence:** none of Case Management's, Workflow's, or Document's synchronous write paths depend on Kafka being reachable (FR-EVT-09/NFR-REL-01) — an outage delays outbox publishing, not the underlying transaction.
+- **Core-path independence:** synchronous writes in Case Management, Workflow, Document, User & Team, and RBAC do not depend on Kafka being reachable (FR-EVT-09/NFR-REL-01) — an outage delays outbox publishing, not the underlying transaction.
 
 ---
 

@@ -7,8 +7,8 @@ const loginSchema = z.object({
 });
 
 const refreshSchema = z.object({
-  refreshToken: z.string().min(1),
-});
+  refreshToken: z.string().min(1).optional(),
+}).optional();
 
 const logoutSchema = z
   .object({
@@ -27,6 +27,15 @@ const passwordResetConfirmSchema = z.object({
   // flagging in case the team wants a shared password-policy source of truth instead.
   newPassword: z.string().min(8, 'Password must be at least 8 characters.'),
 });
+
+const createInvitationSchema = z.object({ userId: z.string().uuid() });
+const acceptInvitationSchema = z.object({
+  invitationToken: z.string().min(1),
+  newPassword: z.string().min(8, 'Password must be at least 8 characters.'),
+});
+const switchOrganizationSchema = z.object({
+  organizationId: z.string().uuid(),
+}).strict();
 
 const totpCodeSchema = z.string().regex(/^\d{6}$/, 'Code must be six digits.');
 const mfaVerifySchema = z.object({
@@ -49,6 +58,9 @@ module.exports = {
   logoutSchema,
   passwordResetRequestSchema,
   passwordResetConfirmSchema,
+  createInvitationSchema,
+  acceptInvitationSchema,
+  switchOrganizationSchema,
   updateTokenSettingsSchema,
   mfaVerifySchema,
   mfaConfirmSchema,

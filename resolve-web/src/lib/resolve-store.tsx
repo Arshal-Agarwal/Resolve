@@ -131,7 +131,7 @@ export interface User {
   email: string;
   organizationId?: string;
   department?: string;
-  role: "Administrator" | "Manager" | "Investigator" | "Reviewer";
+  role: "Administrator" | "Manager" | "Investigator" | "Reviewer" | "Unassigned";
   status: "active" | "disabled";
   teamId: string | null;
 }

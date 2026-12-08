@@ -4,6 +4,7 @@ const { pool } = require('../src/db/pool');
 const { runMigrations } = require('../src/db/migrate');
 const { resetIdempotencyStore } = require('../src/middleware/idempotency');
 const bcrypt = require('bcryptjs');
+const authClient = require('../src/clients/authClient');
 
 const ORG_A = '11111111-1111-1111-1111-111111111111';
 const ORG_B = '22222222-2222-2222-2222-222222222222';
@@ -28,6 +29,7 @@ async function createTeam(overrides = {}, defaultOrg = ORG_A) {
 
 beforeAll(async () => { await runMigrations(pool); });
 afterEach(async () => {
+  jest.restoreAllMocks();
   resetIdempotencyStore();
   await pool.query('DELETE FROM team_members');
   await pool.query('DELETE FROM teams');
@@ -46,6 +48,20 @@ describe('public user API', () => {
     expect(response.body).toMatchObject({ organizationId: ORG_A, email: 'jane@resolve.test', status: 'ACTIVE' });
     expect(response.body).not.toHaveProperty('passwordHash');
     expect(response.body).not.toHaveProperty('password_hash');
+  });
+  test('provisions prototype user fields and maps frontend disabled status', async () => {
+    const response = await tenant(request(app).post('/api/v1/users').set('Idempotency-Key', key('prototype-user')), ORG_A)
+      .send({ email: 'Frontend.User@resolve.test', fullName: 'Frontend User', status: 'disabled' });
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({
+      email: 'frontend.user@resolve.test',
+      fullName: 'Frontend User',
+      status: 'INACTIVE',
+      displayStatus: 'disabled',
+      teamId: null,
+      teamIds: [],
+    });
+    expect(response.body.username).toMatch(/^usr_[a-f0-9]{24}$/);
   });
   test('rejects password fields on public provisioning', async () => {
     const response = await tenant(request(app).post('/api/v1/users').set('Idempotency-Key', key('credential')), ORG_A).send({ email: 'pw@resolve.test', username: 'pw', fullName: 'Password User', passwordHash: 'nope' });
@@ -84,13 +100,29 @@ describe('public user API', () => {
     expect(otherTenant.status).toBe(404);
     expect(otherTenant.body.code).toBe('USER_NOT_FOUND');
   });
-  test('allows self fullName edit, but rejects self status edit without manage permission', async () => {
+  test('uses USER_UPDATE and USER_ARCHIVE for profile and status changes', async () => {
     const user = await createUser();
-    const self = () => tenant(request(app).patch(`/api/v1/users/${user.id}`).set('x-test-user-id', user.id).set('x-test-permissions', 'IAM_USER_VIEW'), ORG_A);
-    expect((await self().send({ fullName: 'Updated Name' })).status).toBe(200);
-    const forbidden = await self().send({ status: 'SUSPENDED' });
-    expect(forbidden.status).toBe(403);
-    expect(forbidden.body.code).toBe('USER_FORBIDDEN');
+    const self = (permissions) => tenant(
+      request(app).patch(`/api/v1/users/${user.id}`)
+        .set('x-test-user-id', user.id)
+        .set('x-test-permissions', permissions),
+      ORG_A,
+    );
+    expect((await self('USER_READ').send({ fullName: 'Updated Name' })).status).toBe(200);
+    expect((await self('USER_READ').send({ email: 'blocked@resolve.test' })).status).toBe(403);
+    expect((await self('USER_UPDATE').send({ email: 'updated@resolve.test' })).status).toBe(200);
+    expect((await self('USER_READ').send({ status: 'SUSPENDED' })).status).toBe(403);
+    expect((await self('USER_ARCHIVE').send({ status: 'SUSPENDED' })).status).toBe(200);
+  });
+  test('returns active and disabled status projections and filters disabled users', async () => {
+    const user = await createUser({ email: 'disabled-filter@resolve.test', username: 'disabled-filter' });
+    const disabled = await tenant(request(app).patch(`/api/v1/users/${user.id}`), ORG_A)
+      .send({ status: 'disabled' });
+    expect(disabled.status).toBe(200);
+    expect(disabled.body).toMatchObject({ status: 'INACTIVE', displayStatus: 'disabled' });
+    const response = await tenant(request(app).get('/api/v1/users?status=disabled'), ORG_A);
+    expect(response.status).toBe(200);
+    expect(response.body.content.map((item) => item.id)).toContain(user.id);
   });
   test('returns a validation error for an invalid status before database update', async () => {
     const user = await createUser();
@@ -105,23 +137,90 @@ describe('public user API', () => {
     expect(duplicate.status).toBe(409);
     expect(duplicate.body.code).toBe('USER_EMAIL_TAKEN');
   });
+  test('requests invitations explicitly through Authentication and audits the delivery status', async () => {
+    const user = await createUser({ email: 'invite@resolve.test', username: 'invite' });
+    const invitation = jest.spyOn(authClient, 'createInvitation').mockResolvedValue({
+      status: 'SENT',
+      expiresIn: 3600,
+    });
+
+    const response = await tenant(request(app).post(`/api/v1/users/${user.id}/invitations`)
+      .set('Authorization', 'Bearer test-access-token')
+      .set('Origin', 'http://localhost:5173')
+      .set('x-resolve-client', 'browser'), ORG_A);
+
+    expect(response.status).toBe(202);
+    expect(response.body).toEqual({ userId: user.id, status: 'SENT', expiresIn: 3600 });
+    expect(invitation).toHaveBeenCalledWith(
+      'test-access-token',
+      user.id,
+      expect.objectContaining({ origin: 'http://localhost:5173', client: 'browser' }),
+    );
+    const audit = await pool.query(
+      `SELECT event_type, payload
+       FROM audit_outbox
+       WHERE event_type = 'UserInvitationRequested' AND aggregate_id = $1
+       ORDER BY created_at DESC LIMIT 1`,
+      [user.id],
+    );
+    expect(audit.rows[0].payload.metadata).toEqual({ userId: user.id, deliveryStatus: 'SENT' });
+  });
 });
 
 describe('public team and membership API', () => {
   test('creates/lists/renames/deletes teams within tenant scope', async () => {
-    const team = await createTeam({ name: 'Investigations' });
+    const team = await createTeam({ name: 'Investigations', description: 'Case review team' });
+    const user = await createUser({ email: 'archived-member@resolve.test', username: 'archived-member' });
+    expect(team.description).toBe('Case review team');
     expect((await tenant(request(app).get('/api/v1/teams'), ORG_A)).body.totalElements).toBe(1);
-    expect((await tenant(request(app).patch(`/api/v1/teams/${team.id}`), ORG_A).send({ name: 'Investigations 2' })).status).toBe(200);
+    const updated = await tenant(request(app).patch(`/api/v1/teams/${team.id}`), ORG_A)
+      .send({ name: 'Investigations 2', description: 'Updated purpose' });
+    expect(updated.status).toBe(200);
+    expect(updated.body).toMatchObject({ name: 'Investigations 2', description: 'Updated purpose' });
+    expect((await tenant(request(app).post(`/api/v1/teams/${team.id}/members`)
+      .set('Idempotency-Key', key('archive-member')), ORG_A).send({ userId: user.id })).status).toBe(201);
     expect((await tenant(request(app).delete(`/api/v1/teams/${team.id}`), ORG_A)).status).toBe(204);
+    expect((await tenant(request(app).get(`/api/v1/teams/${team.id}`), ORG_A)).status).toBe(404);
+    const archived = await pool.query('SELECT status FROM teams WHERE id=$1', [team.id]);
+    expect(archived.rows[0].status).toBe('INACTIVE');
+    const membership = await pool.query(
+      'SELECT left_at FROM team_members WHERE team_id=$1 AND user_id=$2',
+      [team.id, user.id],
+    );
+    expect(membership.rowCount).toBe(1);
+    expect(membership.rows[0].left_at).not.toBeNull();
+    expect((await tenant(request(app).get(`/api/v1/users/${user.id}`), ORG_A)).body.teamId).toBeNull();
   });
   test('adds, lists, and removes same-tenant memberships', async () => {
     const user = await createUser({ email: 'member@resolve.test', username: 'member' });
     const team = await createTeam({ name: 'Members' });
     const added = await tenant(request(app).post(`/api/v1/teams/${team.id}/members`).set('Idempotency-Key', key('add')), ORG_A).send({ userId: user.id });
     expect(added.status).toBe(201);
+    const projected = await tenant(request(app).get(`/api/v1/users/${user.id}`), ORG_A);
+    expect(projected.body).toMatchObject({ teamId: team.id, teamIds: [team.id] });
     const listed = await tenant(request(app).get(`/api/v1/teams/${team.id}/members`), ORG_A);
     expect(listed.body.content[0]).toMatchObject({ userId: user.id, email: 'member@resolve.test' });
     expect((await tenant(request(app).delete(`/api/v1/teams/${team.id}/members/${user.id}`), ORG_A)).status).toBe(204);
+    const historical = await pool.query(
+      'SELECT left_at FROM team_members WHERE team_id=$1 AND user_id=$2',
+      [team.id, user.id],
+    );
+    expect(historical.rowCount).toBe(1);
+    expect(historical.rows[0].left_at).not.toBeNull();
+    expect((await tenant(request(app).get(`/api/v1/users/${user.id}`), ORG_A)).body.teamId).toBeNull();
+    const readded = await tenant(request(app).post(`/api/v1/teams/${team.id}/members`)
+      .set('Idempotency-Key', key('readd')), ORG_A).send({ userId: user.id });
+    expect(readded.status).toBe(201);
+    const memberships = await pool.query(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE left_at IS NULL)::int AS active,
+              COUNT(*) FILTER (WHERE left_at IS NOT NULL)::int AS historical
+       FROM team_members
+       WHERE team_id=$1 AND user_id=$2
+      `,
+      [team.id, user.id],
+    );
+    expect(memberships.rows[0]).toEqual({ total: 2, active: 1, historical: 1 });
   });
   test('returns 404 for cross-organization user references', async () => {
     const foreignUser = await createUser({ email: 'foreign@resolve.test', username: 'foreign' }, ORG_B);

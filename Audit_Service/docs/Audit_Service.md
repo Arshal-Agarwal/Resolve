@@ -37,7 +37,7 @@ query parameters:
 | `resourceId`   | Resource UUID                                                                                                            |
 | `actorId`      | Actor UUID                                                                                                               |
 | `eventType`    | Original PascalCase event type                                                                                           |
-| `resourceType` | `CASE`, `TASK`, `DOCUMENT`, or `APPROVAL`                                                                                |
+| `resourceType` | `ORGANIZATION`, `USER`, `TEAM`, `CASE`, `TASK`, `DOCUMENT`, or `APPROVAL`                                                |
 | `from`, `to`   | Inclusive ISO-8601 timestamp bounds                                                                                      |
 | `page`, `size` | Zero-based page and page size (1–100)                                                                                    |
 | `sort`         | `<field>,<direction>`; fields: `timestamp`, `createdAt`, `action`, `resourceType`, `actorId`; direction: `asc` or `desc` |
@@ -69,16 +69,33 @@ There are no update or delete API operations for audit history.
 The consumer group is `resolve-audit-service`. It subscribes to exactly these
 contract topics:
 
-| Topic                        | Event type          |
-| ---------------------------- | ------------------- |
-| `resolve.case.created`       | `CaseCreated`       |
-| `resolve.case.assigned`      | `CaseAssigned`      |
+| Topic | Event type |
+| --- | --- |
+| `resolve.organization.created` | `OrganizationCreated` |
+| `resolve.organization.updated` | `OrganizationUpdated` |
+| `resolve.organization.statuschanged` | `OrganizationStatusChanged` |
+| `resolve.organization.provisioningfailed` | `OrganizationProvisioningFailed` |
+| `resolve.organization.membershipgranted` | `OrganizationMembershipGranted` |
+| `resolve.organization.membershiprevoked` | `OrganizationMembershipRevoked` |
+| `resolve.user.created` | `UserCreated` |
+| `resolve.user.updated` | `UserUpdated` |
+| `resolve.user.statuschanged` | `UserStatusChanged` |
+| `resolve.user.invitationrequested` | `UserInvitationRequested` |
+| `resolve.user.roleassigned` | `UserRoleAssigned` |
+| `resolve.user.rolerevoked` | `UserRoleRevoked` |
+| `resolve.team.created` | `TeamCreated` |
+| `resolve.team.updated` | `TeamUpdated` |
+| `resolve.team.archived` | `TeamArchived` |
+| `resolve.team.memberadded` | `TeamMemberAdded` |
+| `resolve.team.memberremoved` | `TeamMemberRemoved` |
+| `resolve.case.created` | `CaseCreated` |
+| `resolve.case.assigned` | `CaseAssigned` |
 | `resolve.case.statuschanged` | `CaseStatusChanged` |
-| `resolve.case.resolved`      | `CaseResolved`      |
-| `resolve.task.created`       | `TaskCreated`       |
-| `resolve.task.completed`     | `TaskCompleted`     |
-| `resolve.document.uploaded`  | `DocumentUploaded`  |
-| `resolve.document.scanned`   | `DocumentScanned`   |
+| `resolve.case.resolved` | `CaseResolved` |
+| `resolve.task.created` | `TaskCreated` |
+| `resolve.task.completed` | `TaskCompleted` |
+| `resolve.document.uploaded` | `DocumentUploaded` |
+| `resolve.document.scanned` | `DocumentScanned` |
 | `resolve.approval.requested` | `ApprovalRequested` |
 | `resolve.approval.completed` | `ApprovalCompleted` |
 
@@ -278,7 +295,7 @@ test path.
 
 ## End-to-end verification and current limits
 
-The full target path requires an already-running Kafka broker with all ten
+The full target path requires an already-running Kafka broker with all documented
 topics, the Audit consumer, a migrated PostgreSQL database, and a working
 authorized API identity. API reads currently fail closed because the
 Audit-view permission/RBAC adapter contract has not been supplied. Therefore,
@@ -286,7 +303,7 @@ database and consumer verification can be performed independently, but the
 complete Kafka-to-REST acceptance flow cannot pass until that authorization
 dependency is integrated. Do not treat unit mocks as broker-level validation.
 
-Before production integration, verify all ten topic subscriptions, event and
+Before production integration, verify all documented topic subscriptions, event and
 payload preservation, tenant/actor/resource IDs, old/new field mapping,
 correlation headers, persisted processing statuses, duplicate delivery,
 database-down replay, consumer restarts, invalid-message quarantine, and

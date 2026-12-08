@@ -1,14 +1,45 @@
 # Resolve — User & Team Service: Exhaustive API Contract Reference
 
-**Service:** User & Team Service — Task 3
+**Service:** User & Team Service — Task 5 implementation contract
 **Owns:** `users` (profile fields — `password_hash` is written here but owned/managed by Authentication), `teams`, `team_members`
 **Depends on:** Task 2 (Organization Service) — a user cannot exist without a valid `organization_id`.
-**Nature:** Synchronous REST only. Publishes no Kafka events in the initial scope.
+**Nature:** Synchronous REST for commands and reads; administrative audit events are written to a transactional outbox and relayed to Kafka.
 **Sources used:** `General/SRS.md` (§1, §2.3, §2.4, §5, §7, §8), `General/Schemas_High_Level.md` (§2.2 users, §2.3 teams, §2.4 team_members), `tasks.md` (Task 3), and the frozen `Organization Service` contract (for the shared conventions and the cross-service coupling it flags at its §3.4).
 
 **How this document is organized:** Section 2 covers the endpoints `tasks.md` already names explicitly (`GET/POST /users`, `PATCH /users/{id}`) — treated as the closest thing to a frozen baseline this service has, since `tasks.md` states them directly rather than leaving them fully open. Section 3 covers everything `tasks.md` defers to Task 0 ("team CRUD endpoints — define exact paths in Task 0") plus internal endpoints other services structurally require — each flagged as a **proposal**, not an already-agreed contract. Section 4 documents what's deliberately excluded, so the surface is bounded by decision rather than omission.
 
 ---
+
+## Task 5 implementation amendments
+
+This addendum supersedes conflicting legacy proposals and "out of scope" notes
+below. The service's [OpenAPI contract](../../Resolve-User_Team_Service/openapi.yaml)
+and this addendum describe the implemented Task 5 behavior.
+
+- Provisioning accepts `email` and `fullName`; `username` is optional and is
+  generated server-side when omitted. `teamId` is optional and creates the
+  user's first/primary membership. Credentials are never accepted or returned.
+- Canonical user states remain `ACTIVE`, `INACTIVE`, and `SUSPENDED`.
+  Prototypes may submit `active|disabled`; `active` maps to `ACTIVE`, and
+  `disabled` maps to `INACTIVE`. The response retains canonical `status` and
+  includes `displayStatus` (`active|disabled`).
+- `teamId` is the primary active team projection; `teamIds` lists all current
+  active memberships. Adding the first team establishes the primary
+  membership. Removing or archiving a primary team promotes the oldest
+  remaining active membership deterministically.
+- Teams have `description` and canonical `ACTIVE|INACTIVE` status. `DELETE
+  /api/v1/teams/{id}` archives the team; it does not delete the team or
+  assignments. Current memberships are ended and retained as history. A user
+  can rejoin later without overwriting the earlier membership record.
+- Invitations are explicit: `POST /api/v1/users/{id}/invitations` delegates
+  delivery and password setup to Authentication Service. Provisioning alone
+  sends no invitation. Role assignments remain RBAC-owned; User & Team exposes
+  tenant-checked GET/POST/DELETE role proxy routes under `/api/v1/users/{id}/roles`.
+- User, team, membership, invitation-request, and role-assignment changes are
+  audited with transactional local outboxes. User & Team and RBAC publish
+  versioned events to the topics documented in
+  [kafka.md](./kafka.md); Audit Service consumes them. Kafka delivery is
+  asynchronous and does not participate in the business transaction.
 
 ## 1. Shared Conventions (apply to every endpoint below)
 
@@ -49,7 +80,7 @@ Response:
 { "status": 409, "code": "IDEMPOTENCY_KEY_REUSED", "message": "Idempotency-Key was already used with a different request body" }
 ```
 
-**Authorization model note:** most endpoints below are gated on an `IAM_USER_MANAGE` / `IAM_TEAM_MANAGE`-style permission code (resolved via RBAC), scoped to the caller's own organization — not a hardcoded role name. A user with sufficient permission may manage users/teams within their own org only; no endpoint here grants cross-tenant access regardless of permission level. `GET` endpoints for a user's own profile are the one exception, additionally allowed for the resource owner themself (a user can always read their own record).
+**Authorization model note:** permission checks use canonical RBAC codes, scoped to the caller's own organization — not hardcoded role names or JWT permission claims. User operations use `USER_CREATE`, `USER_READ`, `USER_UPDATE`, and `USER_ARCHIVE`; team operations use `TEAM_MANAGE` and `TEAM_READ`. `GET` endpoints for a user's own profile and team membership may also be available to the resource owner/member as specified below.
 
 **Events:** none. No `UserCreated` / `TeamCreated` events exist in the SRS's domain-event catalog (`FR-EVT-01` lists only Case/Task/Document/Approval events) — consistent with this service being purely synchronous. If a future requirement needs other services to react to user/team changes, that's a new FR, not something silently already covered.
 
@@ -60,7 +91,7 @@ Response:
 ### 2.1 `POST /api/v1/users`
 Provisions a new user within the caller's tenant (`FR-ORG-02`, `FR-IAM-01`).
 
-**Auth:** `IAM_USER_MANAGE` permission. **Idempotency-Key:** required.
+**Auth:** `USER_CREATE` permission. **Idempotency-Key:** required.
 
 **Request**
 ```json
@@ -121,7 +152,7 @@ Note: `password_hash` is never accepted or returned by this endpoint — it is w
 ### 2.2 `GET /api/v1/users`
 Lists users within the caller's tenant (`FR-ORG-02`).
 
-**Auth:** `IAM_USER_MANAGE` permission, or `IAM_USER_VIEW` for read-only listing.
+**Auth:** `USER_READ` permission.
 
 **Request:** `?email=&username=&status=&teamId=&page=0&size=20&sort=createdAt,desc`
 
@@ -152,7 +183,7 @@ Lists users within the caller's tenant (`FR-ORG-02`).
 ### 2.3 `GET /api/v1/users/{id}`
 Retrieves a single user's profile. *(Implied by the SRS's per-resource read pattern; not explicitly listed in `tasks.md` alongside the list endpoint, but every other frozen contract in this project pairs a list endpoint with a get-by-id endpoint — flagged here rather than silently assumed.)*
 
-**Auth:** `IAM_USER_VIEW` permission, or the resource owner reading their own record.
+**Auth:** `USER_READ` permission, or the resource owner reading their own record.
 
 **200 OK** — same shape as §2.1's `201` body.
 
@@ -176,7 +207,7 @@ Retrieves a single user's profile. *(Implied by the SRS's per-resource read patt
 ### 2.4 `PATCH /api/v1/users/{id}`
 Updates a user's profile fields, including status changes (`FR-ORG-02`).
 
-**Auth:** `IAM_USER_MANAGE` permission. The resource owner may update a limited subset of their own fields (`fullName`); only a permission-holder may change `status` or `email`.
+**Auth:** `USER_UPDATE` permission for profile fields and activating a user; `USER_ARCHIVE` permission for deactivating/suspending a user. The resource owner may update only their own `fullName`.
 
 **Request** (partial update — send only fields to change)
 ```json
@@ -239,7 +270,7 @@ Updates a user's profile fields, including status changes (`FR-ORG-02`).
 ### 3.1 `POST /api/v1/teams` — create a team
 **Why:** `FR-ORG-03` requires team creation; no endpoint exists yet.
 
-**Auth:** `IAM_TEAM_MANAGE` permission. **Idempotency-Key:** required.
+**Auth:** `TEAM_MANAGE` permission. **Idempotency-Key:** required.
 
 **Request**
 ```json
@@ -287,7 +318,7 @@ Updates a user's profile fields, including status changes (`FR-ORG-02`).
 ### 3.2 `GET /api/v1/teams` — list teams
 **Why:** pairs with §3.1 the same way `GET /users` pairs with `POST /users`; other services (e.g. Workflow, when assigning work to a team) need a way to enumerate teams.
 
-**Auth:** `IAM_TEAM_VIEW` permission.
+**Auth:** `TEAM_READ` or `TEAM_MANAGE` permission.
 
 **Request:** `?name=&page=0&size=20&sort=createdAt,desc`
 
@@ -317,7 +348,7 @@ Updates a user's profile fields, including status changes (`FR-ORG-02`).
 ### 3.3 `GET /api/v1/teams/{id}` — retrieve a single team
 **Why:** standard get-by-id pairing, consistent with every other resource in this contract and the Organization Service's own pattern.
 
-**Auth:** `IAM_TEAM_VIEW` permission, or membership on the team itself.
+**Auth:** `TEAM_READ` or `TEAM_MANAGE` permission, or membership on the team itself.
 
 **200 OK** — same shape as §3.1's `201` body, plus a `members` count or summary is a reasonable future extension (not included here to keep the contract minimal; propose separately if needed).
 
@@ -341,7 +372,7 @@ Updates a user's profile fields, including status changes (`FR-ORG-02`).
 ### 3.4 `PATCH /api/v1/teams/{id}` — rename a team
 **Why:** mirrors `PATCH /users/{id}`; a team name typo at creation time otherwise has no correction path other than direct DB access, which conflicts with `FR-QA-05` (migrations-only schema changes — data fixes must go through the API).
 
-**Auth:** `IAM_TEAM_MANAGE` permission.
+**Auth:** `TEAM_MANAGE` permission.
 
 **Request**
 ```json
@@ -390,7 +421,7 @@ Updates a user's profile fields, including status changes (`FR-ORG-02`).
 ### 3.5 `DELETE /api/v1/teams/{id}` — delete a team
 **Why:** the schema's `team_members` foreign keys cascade on team deletion (`Schemas_High_Level.md` §2.4), implying deletion is a supported operation; without this endpoint an empty/disbanded team can never be removed.
 
-**Auth:** `IAM_TEAM_MANAGE` permission.
+**Auth:** `TEAM_MANAGE` permission.
 
 **204 No Content** — empty body.
 
@@ -414,7 +445,7 @@ Updates a user's profile fields, including status changes (`FR-ORG-02`).
 ### 3.6 `POST /api/v1/teams/{id}/members` — add a member
 **Why:** `FR-ORG-03` requires team membership management; this is the core operation the whole table exists for.
 
-**Auth:** `IAM_TEAM_MANAGE` permission. **Idempotency-Key:** required.
+**Auth:** `TEAM_MANAGE` permission. **Idempotency-Key:** required.
 
 **Request**
 ```json
@@ -464,7 +495,7 @@ Updates a user's profile fields, including status changes (`FR-ORG-02`).
 ### 3.7 `GET /api/v1/teams/{id}/members` — list a team's members
 **Why:** without this, there's no way to see who's on a team short of listing every user and cross-referencing manually.
 
-**Auth:** `IAM_TEAM_VIEW` permission, or membership on the team itself.
+**Auth:** `TEAM_READ` or `TEAM_MANAGE` permission, or membership on the team itself.
 
 **Request:** `?page=0&size=20`
 
@@ -498,7 +529,7 @@ Updates a user's profile fields, including status changes (`FR-ORG-02`).
 ### 3.8 `DELETE /api/v1/teams/{id}/members/{userId}` — remove a member
 **Why:** membership management is incomplete without a removal path; symmetric with §3.6.
 
-**Auth:** `IAM_TEAM_MANAGE` permission.
+**Auth:** `TEAM_MANAGE` permission.
 
 **204 No Content** — empty body.
 
@@ -571,7 +602,7 @@ Called out so the surface is bounded by decision, not by oversight:
 |---|---|
 | `DELETE /api/v1/users/{id}` (hard delete) | Users are deactivated via `status: INACTIVE`/`SUSPENDED`, never hard-deleted — consistent with the audit trail requirement (`FR-AUD-*`) that historical actor references must remain resolvable. |
 | Password set/change endpoints on this service | `password_hash`, while physically stored in this service's `users` table, is exclusively written by the Authentication Service — see §5's shared-table note. This service never accepts a password in any request body. |
-| Self-service signup (unauthenticated `POST /users`) | Mirrors the Organization Service's own exclusion — user provisioning is an administrative action gated on `IAM_USER_MANAGE`, not open registration. |
+| Self-service signup (unauthenticated `POST /users`) | Mirrors the Organization Service's own exclusion — user provisioning is an administrative action gated on `USER_CREATE`, not open registration. |
 | Bulk import/CSV upload of users | No FR describes bulk provisioning; out of scope unless a future requirement adds it. |
 | Nested/hierarchical teams (sub-teams, team-of-teams) | The schema (`teams`, `team_members`) models a flat structure only — no `parent_team_id` column exists. |
 | Cross-organization team membership | `team_members` only ever links a user and team within the same organization; the FK constraints don't support cross-tenant membership, and no FR asks for it. |

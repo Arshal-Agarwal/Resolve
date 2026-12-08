@@ -40,27 +40,30 @@ const environmentSchema = z.object({
   // local development fallback and is refused when NODE_ENV=production.
   INTERNAL_AUTH_MODE: z.enum(['hmac', 'service-jwt']).default('hmac'),
   INTERNAL_AUTH_SECRET: z.string().min(32).optional(),
-  INTERNAL_JWT_ISSUER: z.string().min(1).default('resolve-authentication-service'),
+  INTERNAL_JWT_ISSUER: z.string().min(1).default('resolve-internal-services'),
   INTERNAL_JWT_JWKS_URL: optionalValue(z.string().url('INTERNAL_JWT_JWKS_URL must be a valid URL')),
+  USER_TEAM_SERVICE_URL: optionalValue(z.string().url('USER_TEAM_SERVICE_URL must be a valid URL')),
+  AUTHENTICATION_SERVICE_URL: optionalValue(
+    z.string().url('AUTHENTICATION_SERVICE_URL must be a valid URL'),
+  ),
+  RBAC_SERVICE_URL: optionalValue(z.string().url('RBAC_SERVICE_URL must be a valid URL')),
+  KAFKA_BOOTSTRAP_SERVERS: z
+    .string()
+    .default('localhost:9092')
+    .transform((value) => value.split(',').map((item) => item.trim()).filter(Boolean)),
+  KAFKA_CLIENT_ID: z.string().min(1).default('organization-service'),
+  OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().min(100).default(5000),
+  KAFKA_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   INTERNAL_ALLOWED_SERVICES: z
     .string()
-    .default('authentication-service,user-service')
+    .default('authentication-service,user-team-service,rbac-service')
     .transform((value) =>
       value
         .split(',')
         .map((service) => service.trim())
-        .filter(Boolean),
-    ),
-  // Local authorization fallback until the canonical RBAC Service contract is
-  // integrated (see docs/adr). Production deployments must resolve System
-  // Administrator membership through the canonical RBAC boundary.
-  SYSTEM_ADMIN_USER_IDS: z
-    .string()
-    .default('')
-    .transform((value) =>
-      value
-        .split(',')
-        .map((userId) => userId.trim())
         .filter(Boolean),
     ),
 });

@@ -6,12 +6,12 @@ The User & Team Service owns the `users`, `teams`, and `team_members` tables. It
 
 - Organization Service is the upstream tenant authority. This service checks that an organization exists and is `ACTIVE` before creating a user or team.
 - Authentication calls only the protected internal lookup, credential verification, and password update endpoints. Password hashes stay in this service's database and are never returned.
-- RBAC permissions arrive as JWT permission claims. This service does not depend on a role name.
+- Effective permissions are owned by RBAC and retrieved from `RBAC_SERVICE_URL` using the caller's access bearer token. Permission claims in JWTs are not trusted. RBAC unavailability fails closed with 503; this lookup is request-time only and is not a startup/readiness dependency.
 - Work assignment and workflow services can use the internal user-by-id lookup to check user status.
 
 ## Public request behavior
 
-Public API paths begin `/api/v1`; all require an access JWT. Its `tenantId` claim is the only tenant source, mapped to `organization_id`. Query/body organization IDs are ignored for scope. Cross-tenant IDs are indistinguishable from missing resources (404). Resource writes require relevant `IAM_USER_MANAGE` or `IAM_TEAM_MANAGE` claims. Read-only list operations allow view/manage claims. Owners may view their own profile and edit only their `fullName`; team members may read their team's details and member roster.
+Public API paths begin `/api/v1`; all require an access JWT. Its `tenantId` claim is the only tenant source, mapped to `organization_id`. Query/body organization IDs are ignored for scope. Cross-tenant IDs are indistinguishable from missing resources (404). User operations use `USER_CREATE`, `USER_READ`, `USER_UPDATE`, and `USER_ARCHIVE`; team operations use `TEAM_MANAGE` and `TEAM_READ`. Owners may view their own profile and edit only their `fullName`; team members may read their team's details and member roster.
 
 All resource-creating POST requests require `Idempotency-Key`. The included in-process idempotency store is for single-instance development; production horizontal scaling requires shared durable storage.
 

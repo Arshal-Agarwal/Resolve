@@ -23,7 +23,7 @@ async function listRoles(req, res, next) {
 
 async function createRole(req, res, next) {
   try {
-    const role = await roleService.createRole(req.auth.tenantId, req.body);
+    const role = await roleService.createRole(req.auth.tenantId, req.body, req.auth.sub);
     res.status(201).json(role);
   } catch (err) {
     next(err);
@@ -41,7 +41,7 @@ async function getRole(req, res, next) {
 
 async function updateRole(req, res, next) {
   try {
-    const role = await roleService.updateRole(req.auth.tenantId, req.params.id, req.body);
+    const role = await roleService.updateRole(req.auth.tenantId, req.params.id, req.body, req.auth.sub);
     res.status(200).json(role);
   } catch (err) {
     next(err);
@@ -73,6 +73,9 @@ async function assignUserRole(req, res, next) {
       req.params.userId,
       req.body.roleId,
       req.auth.sub,
+      req.body.isPrimary,
+      req.requestId,
+      req.traceId,
     );
     res.status(201).json(assignment);
   } catch (err) {
@@ -82,7 +85,14 @@ async function assignUserRole(req, res, next) {
 
 async function revokeUserRole(req, res, next) {
   try {
-    await userRoleService.revokeRole(req.auth.tenantId, req.params.userId, req.params.roleId);
+    await userRoleService.revokeRole(
+      req.auth.tenantId,
+      req.params.userId,
+      req.params.roleId,
+      req.auth.sub,
+      req.requestId,
+      req.traceId,
+    );
     res.status(204).send();
   } catch (err) {
     next(err);

@@ -1,6 +1,6 @@
 import type { AuditEventType } from './audit-event.schema.js';
 
-export type AuditResourceType = 'CASE' | 'TASK' | 'DOCUMENT' | 'APPROVAL';
+export type AuditResourceType = 'ORGANIZATION' | 'USER' | 'TEAM' | 'CASE' | 'TASK' | 'DOCUMENT' | 'APPROVAL';
 export type AuditSortField = 'timestamp' | 'createdAt' | 'action' | 'resourceType' | 'actorId';
 export type SortDirection = 'asc' | 'desc';
 

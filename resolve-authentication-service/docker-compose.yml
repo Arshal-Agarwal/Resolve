@@ -21,6 +21,12 @@ services:
       - '4200:4200'
       - '4300:4300'
 
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - '127.0.0.1:1025:1025'
+      - '127.0.0.1:8025:8025'
+
   auth-service:
     build:
       context: .
@@ -36,18 +42,36 @@ services:
       - ORGANIZATION_SERVICE_URL=http://mocks:4200
       - RBAC_SERVICE_URL=http://mocks:4300
       - INTERNAL_SERVICE_TOKEN=${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      - INTERNAL_JWT_SECRET=${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
+      - INTERNAL_JWT_ISSUER=${INTERNAL_JWT_ISSUER:-resolve-internal-services}
       - JWT_KID=${JWT_KID:-resolve-local-key-1}
       - JWT_ISSUER=${JWT_ISSUER:-resolve-authentication-service}
       - JWT_PRIVATE_KEY_PATH=${JWT_PRIVATE_KEY_PATH:-src/keys/private.pem}
       - JWT_PUBLIC_KEY_PATH=${JWT_PUBLIC_KEY_PATH:-src/keys/public.pem}
       - MFA_ENCRYPTION_KEY=${MFA_ENCRYPTION_KEY:?Set MFA_ENCRYPTION_KEY in .env}
       - MFA_ISSUER=${MFA_ISSUER:-Resolve}
+      - WEB_ORIGINS=${WEB_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      - WEB_BASE_URL=${WEB_BASE_URL:-http://localhost:5173}
+      - REFRESH_COOKIE_SECURE=${REFRESH_COOKIE_SECURE:-false}
+      - SMTP_HOST=mailpit
+      - SMTP_PORT=1025
+      - SMTP_SECURE=false
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - EMAIL_FROM=${EMAIL_FROM:-Resolve <no-reply@resolve.local>}
+      - INVITATION_TOKEN_TTL_SECONDS=${INVITATION_TOKEN_TTL_SECONDS:-259200}
     depends_on:
       redis:
         condition: service_healthy
       mocks:
         condition: service_started
+      mailpit:
+        condition: service_started
+    volumes:
+      - auth_signing_keys:/usr/src/app/src/keys
 
 volumes:
   auth_redis_data:
     name: resolve_auth_redis_data
+  auth_signing_keys:
+    name: resolve_auth_signing_keys

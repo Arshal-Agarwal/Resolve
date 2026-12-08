@@ -9,6 +9,7 @@ import {
   OrganizationStatus,
   type Organization,
 } from '../../src/modules/organization/organization.types.js';
+import type { OrganizationMembershipView } from '../../src/modules/organization/organization.types.js';
 import type { AuthContext, AuthorizationService } from '../../src/security/auth.types.js';
 import type { JwtVerifier } from '../../src/security/jwt.js';
 import { createHmacInternalAuthService } from '../../src/security/internal-auth.js';
@@ -32,6 +33,7 @@ class Repository implements OrganizationRepository {
       id: randomUUID(),
       ...input,
       status: OrganizationStatus.ACTIVE,
+      provisioningStatus: 'COMPLETE' as const,
       createdAt: now,
       updatedAt: now,
     };
@@ -85,6 +87,23 @@ class Repository implements OrganizationRepository {
       size: input.size,
     };
   }
+
+  async getInitialAdministratorEmail(): Promise<string | null> { return null; }
+  async getProvisioningStatus(): Promise<'COMPLETE'> { return 'COMPLETE'; }
+  async markProvisioningFailed(): Promise<void> {}
+  async completeProvisioning(id: string) {
+    const organization = this.values.get(id);
+    if (!organization) throw new Error('not found');
+    return organization;
+  }
+  async upsertMembership(input: {
+    principalUserId: string; organizationId: string; profileUserId: string;
+  }) {
+    return { ...input, grantedAt: new Date() };
+  }
+  async revokeMembership(): Promise<boolean> { return false; }
+  async findMembership(): Promise<null> { return null; }
+  async listMemberships(): Promise<OrganizationMembershipView[]> { return []; }
 }
 
 const contexts: Record<string, AuthContext> = {
@@ -98,7 +117,19 @@ function createSecurityApp(repository = new Repository()) {
     verify: async (token) => contexts[token] ?? Promise.reject(new Error('invalid')),
   };
   const authorizationService: AuthorizationService = {
-    isSystemAdministrator: async (userId) => userId === 'admin',
+    hasPermission: async (actor) => actor.userId === 'admin',
+  };
+  const organizationIntegrations = {
+    provisioner: { async provisionInitialAdmin() { return { profileUserId: randomUUID() }; } },
+    identities: { async getUser() { return null; } },
+    tenantAccess: {
+      async isOrganizationSuspended() { return false; },
+      async isMembershipRevoked() { return false; },
+      async markOrganizationSuspended() {},
+      async clearOrganizationSuspended() {},
+      async markMembershipRevoked() {},
+      async clearMembershipRevoked() {},
+    },
   };
   const internalAuthService = createHmacInternalAuthService({
     secret: 'internal-secret',
@@ -113,6 +144,7 @@ function createSecurityApp(repository = new Repository()) {
     authorizationService,
     internalAuthService,
     idempotencyStore: createMemoryIdempotencyStore(),
+    organizationIntegrations,
   });
 }
 
@@ -130,7 +162,7 @@ describe('tenant authorization', () => {
     const app = createSecurityApp();
     const created = await authenticated(app, 'admin', 'post', '/api/v1/organizations')
       .set('idempotency-key', 'create-tenant-a')
-      .send({ name: 'Tenant A', slug: 'tenant-a' });
+      .send({ name: 'Tenant A', slug: 'tenant-a', initialAdministratorEmail: 'admin@example.com' });
     const id = created.body.id;
     const userA = contexts['user-a'];
     if (!userA) throw new Error('test user is not configured');
@@ -186,7 +218,11 @@ describe('internal organization APIs', () => {
     const app = createSecurityApp();
     const created = await authenticated(app, 'admin', 'post', '/api/v1/organizations')
       .set('idempotency-key', 'internal-create')
-      .send({ name: 'Internal Org', slug: 'internal-org' });
+      .send({
+        name: 'Internal Org',
+        slug: 'internal-org',
+        initialAdministratorEmail: 'admin@example.com',
+      });
     const timestamp = '1700000000';
     const sign = (path: string) =>
       createHmac('sha256', 'internal-secret')

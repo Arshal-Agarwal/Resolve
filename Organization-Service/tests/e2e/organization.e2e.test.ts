@@ -36,6 +36,7 @@ class E2ERepository implements OrganizationRepository {
       id: randomUUID(),
       ...input,
       status: OrganizationStatus.ACTIVE,
+      provisioningStatus: 'COMPLETE',
       createdAt: now,
       updatedAt: now,
     };
@@ -100,6 +101,23 @@ class E2ERepository implements OrganizationRepository {
       size: input.size,
     };
   }
+
+  async getInitialAdministratorEmail(): Promise<string | null> { return null; }
+  async getProvisioningStatus(): Promise<'COMPLETE'> { return 'COMPLETE'; }
+  async markProvisioningFailed(): Promise<void> {}
+  async completeProvisioning(id: string) {
+    const organization = this.organizations.get(id);
+    if (!organization) throw new Error('organization not found');
+    return organization;
+  }
+  async upsertMembership(input: {
+    principalUserId: string; organizationId: string; profileUserId: string;
+  }) {
+    return { ...input, grantedAt: new Date() };
+  }
+  async revokeMembership(): Promise<boolean> { return false; }
+  async findMembership(): Promise<null> { return null; }
+  async listMemberships() { return []; }
 }
 
 function createE2EApp() {
@@ -111,7 +129,19 @@ function createE2EApp() {
     verify: async (token) => contexts[token] ?? Promise.reject(new Error('invalid')),
   };
   const authorization: AuthorizationService = {
-    isSystemAdministrator: async (userId) => userId === 'admin',
+    hasPermission: async (actor) => actor.userId === 'admin',
+  };
+  const organizationIntegrations = {
+    provisioner: { async provisionInitialAdmin() { return { profileUserId: randomUUID() }; } },
+    identities: { async getUser() { return null; } },
+    tenantAccess: {
+      async isOrganizationSuspended() { return false; },
+      async isMembershipRevoked() { return false; },
+      async markOrganizationSuspended() {},
+      async clearOrganizationSuspended() {},
+      async markMembershipRevoked() {},
+      async clearMembershipRevoked() {},
+    },
   };
 
   return createApp(config, {
@@ -121,6 +151,7 @@ function createE2EApp() {
     jwtVerifier,
     authorizationService: authorization,
     idempotencyStore: createMemoryIdempotencyStore(),
+    organizationIntegrations,
   });
 }
 
@@ -141,6 +172,7 @@ describe('organization lifecycle e2e', () => {
     const created = await adminRequest(app, 'post', '/api/v1/organizations').send({
       name: 'Lifecycle Organization',
       slug: 'lifecycle-organization',
+      initialAdministratorEmail: 'admin@example.com',
     });
     const id = created.body.id as string;
 
@@ -172,17 +204,17 @@ describe('organization lifecycle e2e', () => {
       .post('/api/v1/organizations')
       .set('authorization', 'Bearer admin')
       .set('idempotency-key', key)
-      .send({ name: 'Idempotent Organization', slug: 'idempotent-organization' });
+      .send({ name: 'Idempotent Organization', slug: 'idempotent-organization', initialAdministratorEmail: 'admin@example.com' });
     const retry = await request(app)
       .post('/api/v1/organizations')
       .set('authorization', 'Bearer admin')
       .set('idempotency-key', key)
-      .send({ name: 'Idempotent Organization', slug: 'idempotent-organization' });
+      .send({ name: 'Idempotent Organization', slug: 'idempotent-organization', initialAdministratorEmail: 'admin@example.com' });
     const conflict = await request(app)
       .post('/api/v1/organizations')
       .set('authorization', 'Bearer admin')
       .set('idempotency-key', key)
-      .send({ name: 'Different Organization', slug: 'different-organization' });
+      .send({ name: 'Different Organization', slug: 'different-organization', initialAdministratorEmail: 'other@example.com' });
 
     expect(first.status).toBe(201);
     expect(retry.status).toBe(201);

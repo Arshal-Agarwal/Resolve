@@ -8,6 +8,18 @@ async function lookupUser(req, res) {
   if (!user) throw userNotFoundError();
   return res.status(200).json({ userId: user.id, status: user.status });
 }
+async function provisionInitialAdmin(req, res) {
+  if (req.serviceName !== 'organization-service') {
+    throw new HttpError(403, 'INTERNAL_AUTH_FORBIDDEN', 'Only Organization Service may provision tenant administrators');
+  }
+  const { organizationId, email, fullName } = req.validatedBody;
+  const user = await usersRepository.provisionInitialAdmin({
+    organizationId,
+    email,
+    fullName: fullName || email.split('@')[0],
+  });
+  return res.status(user.created ? 201 : 200).json(user.profile);
+}
 async function verifyCredentials(req, res) {
   const user = await usersRepository.findCredentialRecordById(req.params.id);
   if (!user) throw userNotFoundError();
@@ -24,4 +36,4 @@ async function getInternalUser(req, res) {
   if (!user) throw userNotFoundError();
   return res.status(200).json(user);
 }
-module.exports = { lookupUser, verifyCredentials, patchPasswordHash, getInternalUser };
+module.exports = { lookupUser, provisionInitialAdmin, verifyCredentials, patchPasswordHash, getInternalUser };

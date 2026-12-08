@@ -16,6 +16,7 @@ export interface JwtVerifier {
 interface ResolveJwtPayload extends JWTPayload {
   tenantId?: unknown;
   tokenId?: unknown;
+  principalId?: unknown;
   type?: unknown;
 }
 
@@ -38,7 +39,10 @@ async function toAuthContext(
     typeof payload.sub !== 'string' ||
     typeof payload.tenantId !== 'string' ||
     typeof payload.tokenId !== 'string' ||
-    payload.type !== 'access'
+    typeof payload.iat !== 'number' ||
+    typeof payload.exp !== 'number' ||
+    payload.type !== 'access' ||
+    (payload.principalId !== undefined && typeof payload.principalId !== 'string')
   ) {
     throw TOKEN_VERIFICATION_ERROR;
   }
@@ -54,6 +58,22 @@ async function toAuthContext(
     }
     if (revoked) {
       throw TOKEN_VERIFICATION_ERROR;
+    }
+    try {
+      if (await revocationChecker.isTenantSuspended(payload.tenantId)) {
+        throw new AppError(409, 'ORGANIZATION_INACTIVE', 'Organization is not active');
+      }
+      if (
+        await revocationChecker.isMembershipRevoked(
+          typeof payload.principalId === 'string' ? payload.principalId : payload.sub,
+          payload.tenantId,
+        )
+      ) {
+        throw new AppError(403, 'ORG_MEMBERSHIP_REVOKED', 'Organization membership is no longer active');
+      }
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError(503, 'AUTH_STATE_UNAVAILABLE', 'Authentication state could not be verified');
     }
   }
 
@@ -87,7 +107,8 @@ export function createJwtVerifier(options: {
           algorithms: ['HS256'],
         });
         return await toAuthContext(result.payload, options.revocationChecker);
-      } catch {
+      } catch (error) {
+        if (error instanceof AppError) throw error;
         throw TOKEN_VERIFICATION_ERROR;
       }
     },
@@ -118,7 +139,8 @@ export function createJwksJwtVerifier(options: {
           algorithms: ['RS256'],
         });
         return await toAuthContext(result.payload, options.revocationChecker);
-      } catch {
+      } catch (error) {
+        if (error instanceof AppError) throw error;
         throw TOKEN_VERIFICATION_ERROR;
       }
     },
@@ -146,7 +168,8 @@ export function createLocalJwksJwtVerifier(options: {
           algorithms: ['RS256'],
         });
         return await toAuthContext(result.payload, options.revocationChecker);
-      } catch {
+      } catch (error) {
+        if (error instanceof AppError) throw error;
         throw TOKEN_VERIFICATION_ERROR;
       }
     },

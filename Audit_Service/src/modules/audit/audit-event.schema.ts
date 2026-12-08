@@ -14,6 +14,81 @@ const status = z.enum([
 ]);
 
 const metadataSchemas = {
+  OrganizationCreated: z.object({
+    organizationId: uuid,
+    name: z.string(),
+    slug: z.string(),
+  }),
+  OrganizationUpdated: z.object({
+    organizationId: uuid,
+    changedFields: z.array(z.enum(["name", "slug"])).min(1),
+  }),
+  OrganizationStatusChanged: z.object({
+    organizationId: uuid,
+    previousStatus: z.enum(["ACTIVE", "SUSPENDED"]),
+    newStatus: z.enum(["ACTIVE", "SUSPENDED"]),
+  }),
+  OrganizationProvisioningFailed: z.object({ organizationId: uuid }),
+  OrganizationMembershipGranted: z.object({
+    organizationId: uuid,
+    principalUserId: uuid,
+    profileUserId: uuid,
+  }),
+  OrganizationMembershipRevoked: z.object({
+    organizationId: uuid,
+    principalUserId: uuid,
+  }),
+  UserCreated: z.object({
+    userId: uuid,
+    status: z.enum(["ACTIVE", "INACTIVE", "SUSPENDED"]),
+  }),
+  UserUpdated: z.object({
+    userId: uuid,
+    changedFields: z.array(z.enum(["email", "username", "fullName"])).min(1),
+  }),
+  UserStatusChanged: z.object({
+    userId: uuid,
+    previousStatus: z.enum(["ACTIVE", "INACTIVE", "SUSPENDED"]),
+    newStatus: z.enum(["ACTIVE", "INACTIVE", "SUSPENDED"]),
+  }),
+  UserInvitationRequested: z.object({
+    userId: uuid,
+    deliveryStatus: z.string().min(1),
+  }),
+  UserRoleAssigned: z.object({
+    userId: uuid,
+    roleId: uuid,
+    isPrimary: z.boolean(),
+  }),
+  UserRoleRevoked: z.object({
+    userId: uuid,
+    roleId: uuid,
+    wasPrimary: z.boolean(),
+    promotedRoleId: nullableUuid,
+  }),
+  TeamCreated: z.object({
+    teamId: uuid,
+    name: z.string(),
+  }),
+  TeamUpdated: z.object({
+    teamId: uuid,
+    changedFields: z.array(z.enum(["name", "description"])).min(1),
+  }),
+  TeamArchived: z.object({
+    teamId: uuid,
+    name: z.string(),
+    memberCount: z.number().int().nonnegative(),
+  }),
+  TeamMemberAdded: z.object({
+    teamId: uuid,
+    userId: uuid,
+    isPrimary: z.boolean(),
+  }),
+  TeamMemberRemoved: z.object({
+    teamId: uuid,
+    userId: uuid,
+    wasPrimary: z.boolean(),
+  }),
   CaseCreated: z.object({ caseId: uuid }),
   CaseAssigned: z.object({
     caseId: uuid,
@@ -62,6 +137,23 @@ const metadataSchemas = {
 export type AuditEventType = keyof typeof metadataSchemas;
 
 export const auditEventTopics = {
+  OrganizationCreated: "resolve.organization.created",
+  OrganizationUpdated: "resolve.organization.updated",
+  OrganizationStatusChanged: "resolve.organization.statuschanged",
+  OrganizationProvisioningFailed: "resolve.organization.provisioningfailed",
+  OrganizationMembershipGranted: "resolve.organization.membershipgranted",
+  OrganizationMembershipRevoked: "resolve.organization.membershiprevoked",
+  UserCreated: "resolve.user.created",
+  UserUpdated: "resolve.user.updated",
+  UserStatusChanged: "resolve.user.statuschanged",
+  UserInvitationRequested: "resolve.user.invitationrequested",
+  UserRoleAssigned: "resolve.user.roleassigned",
+  UserRoleRevoked: "resolve.user.rolerevoked",
+  TeamCreated: "resolve.team.created",
+  TeamUpdated: "resolve.team.updated",
+  TeamArchived: "resolve.team.archived",
+  TeamMemberAdded: "resolve.team.memberadded",
+  TeamMemberRemoved: "resolve.team.memberremoved",
   CaseCreated: "resolve.case.created",
   CaseAssigned: "resolve.case.assigned",
   CaseStatusChanged: "resolve.case.statuschanged",
@@ -77,6 +169,23 @@ export const auditEventTopics = {
 export const auditKafkaTopics = Object.values(auditEventTopics);
 
 const expectedResourceTypes: Record<AuditEventType, string> = {
+  OrganizationCreated: "ORGANIZATION",
+  OrganizationUpdated: "ORGANIZATION",
+  OrganizationStatusChanged: "ORGANIZATION",
+  OrganizationProvisioningFailed: "ORGANIZATION",
+  OrganizationMembershipGranted: "ORGANIZATION",
+  OrganizationMembershipRevoked: "ORGANIZATION",
+  UserCreated: "USER",
+  UserUpdated: "USER",
+  UserStatusChanged: "USER",
+  UserInvitationRequested: "USER",
+  UserRoleAssigned: "USER",
+  UserRoleRevoked: "USER",
+  TeamCreated: "TEAM",
+  TeamUpdated: "TEAM",
+  TeamArchived: "TEAM",
+  TeamMemberAdded: "TEAM",
+  TeamMemberRemoved: "TEAM",
   CaseCreated: "CASE",
   CaseAssigned: "CASE",
   CaseStatusChanged: "CASE",
@@ -96,7 +205,7 @@ const envelopeSchema = z
     eventVersion: z.number().int().positive(),
     tenantId: uuid,
     actorId: nullableUuid.optional(),
-    resourceType: z.enum(["CASE", "TASK", "DOCUMENT", "APPROVAL"]),
+    resourceType: z.enum(["ORGANIZATION", "USER", "TEAM", "CASE", "TASK", "DOCUMENT", "APPROVAL"]),
     resourceId: uuid,
     timestamp: z.string().datetime({ offset: true }),
     metadata: z.record(z.unknown()),

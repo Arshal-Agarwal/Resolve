@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import {
   useResolve,
   type ApprovalRequest,
@@ -14,13 +14,11 @@ import {
 } from "@/auth/services/authorizationService";
 import type { AuthorizationSnapshot } from "@/auth/policies/accessPolicies";
 import type { Permission, RoleId } from "@/auth/types/auth.types";
-
-export const DEMO_CURRENT_USER_KEY = "resolve-rbac-current-user";
+import { useAuth } from "@/lib/auth-context";
 
 interface AuthContextValue {
   currentUser: User | null;
   authorization: AuthorizationContext;
-  switchUser: (userId: string) => boolean;
   hasPermission: (permission: Permission) => boolean;
   hasRole: (roleId: RoleId) => boolean;
   canAccessCase: (caseId: string) => boolean;
@@ -46,24 +44,20 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthorizationProvider({ children }: { children: ReactNode }) {
   const state = useResolve();
-  const { ready } = state;
-  const [currentUserId, setCurrentUserId] = useState(() =>
-    typeof window === "undefined"
-      ? "u-ananya"
-      : (window.sessionStorage.getItem(DEMO_CURRENT_USER_KEY) ?? "u-ananya"),
-  );
-
-  useEffect(() => {
-    if (!ready) return;
-    if (!state.users.some((user) => user.id === currentUserId && user.status === "active")) {
-      setCurrentUserId("u-ananya");
-      window.sessionStorage.setItem(DEMO_CURRENT_USER_KEY, "u-ananya");
-    }
-  }, [ready, state.users, currentUserId]);
+  const { user: authenticatedUser } = useAuth();
 
   const value = useMemo<AuthContextValue>(() => {
-    const currentUser =
-      state.users.find((user) => user.id === currentUserId && user.status === "active") ?? null;
+    const currentUser = authenticatedUser
+      ? {
+          id: authenticatedUser.id,
+          name: authenticatedUser.fullName || authenticatedUser.email,
+          email: authenticatedUser.email,
+          organizationId: authenticatedUser.organizationId,
+          role: "Unassigned" as const,
+          status: "active" as const,
+          teamId: null,
+        }
+      : null;
     const snapshot: AuthorizationSnapshot = {
       users: state.users,
       roles: state.roles,
@@ -82,13 +76,6 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
     return {
       currentUser,
       authorization,
-      switchUser: (userId: string) => {
-        const user = state.users.find((item) => item.id === userId && item.status === "active");
-        if (!user) return false;
-        setCurrentUserId(userId);
-        window.sessionStorage.setItem(DEMO_CURRENT_USER_KEY, userId);
-        return true;
-      },
       hasPermission: (permission) => service.hasPermission(authorization, permission),
       hasRole: (roleId) => service.hasRole(authorization, roleId),
       canAccessCase: (caseId) => {
@@ -123,7 +110,7 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
         ),
       service,
     };
-  }, [state, currentUserId]);
+  }, [state, authenticatedUser]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

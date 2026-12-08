@@ -9,8 +9,10 @@ import { prisma, checkDatabaseHealth } from '../../src/infrastructure/database/p
 import { checkRedisHealth } from '../../src/infrastructure/redis/client.js';
 import { createRedisIdempotencyStore } from '../../src/infrastructure/redis/idempotency.js';
 import { createRedisRevocationChecker } from '../../src/infrastructure/redis/revocation.js';
+import { createTenantAccessStore } from '../../src/infrastructure/redis/tenant-access.js';
 import { createOrganizationRepository } from '../../src/modules/organization/organization.repository.js';
-import { createConfiguredAuthorizationService } from '../../src/security/authorization.js';
+import type { AuthorizationService } from '../../src/security/auth.types.js';
+import type { OrganizationServiceIntegrations } from '../../src/modules/organization/organization.service.js';
 import { createHmacInternalAuthService } from '../../src/security/internal-auth.js';
 import { createJwtVerifier } from '../../src/security/jwt.js';
 
@@ -39,6 +41,26 @@ const config = loadConfig({
 });
 
 const redis = new Redis(config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
+const authorizationService: AuthorizationService = {
+  async hasPermission(actor) {
+    return actor.userId === adminUserId;
+  },
+};
+const provisionedProfiles = new Map<string, string>();
+const organizationIntegrations: OrganizationServiceIntegrations = {
+  provisioner: {
+    async provisionInitialAdmin({ organizationId }) {
+      let profileUserId = provisionedProfiles.get(organizationId);
+      if (!profileUserId) {
+        profileUserId = randomUUID();
+        provisionedProfiles.set(organizationId, profileUserId);
+      }
+      return { profileUserId };
+    },
+  },
+  identities: { async getUser() { return null; } },
+  tenantAccess: createTenantAccessStore(redis),
+};
 
 const app = createApp(config, {
   checkDatabase: () => checkDatabaseHealth(prisma),
@@ -49,12 +71,13 @@ const app = createApp(config, {
     issuer: jwtIssuer,
     revocationChecker: createRedisRevocationChecker(redis),
   }),
-  authorizationService: createConfiguredAuthorizationService([adminUserId]),
+  authorizationService,
   internalAuthService: createHmacInternalAuthService({
     secret: internalSecret,
     allowedServices: ['user-service'],
   }),
   idempotencyStore: createRedisIdempotencyStore(redis),
+  organizationIntegrations,
 });
 
 /** Canonical access token: sub, tenantId, email, tokenId, type, iat, exp, iss. */
@@ -112,6 +135,14 @@ function uniqueSlug(label: string): string {
   return slug;
 }
 
+function organizationBody(name: string, slug: string) {
+  return {
+    name,
+    slug,
+    initialAdministratorEmail: `admin+${slug}@example.com`,
+  };
+}
+
 describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and Redis', () => {
   beforeAll(async () => {
     await redis.connect();
@@ -140,7 +171,7 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
     const slug = uniqueSlug('lifecycle');
     const created = await adminRequest('post', '/api/v1/organizations')
       .set('idempotency-key', randomUUID())
-      .send({ name: 'Lifecycle Live Organization', slug });
+      .send(organizationBody('Lifecycle Live Organization', slug));
 
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     expect(created.body).toMatchObject({
@@ -182,10 +213,10 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
     const slug = uniqueSlug('duplicate');
     const first = await adminRequest('post', '/api/v1/organizations')
       .set('idempotency-key', randomUUID())
-      .send({ name: 'Duplicate A', slug });
+      .send(organizationBody('Duplicate A', slug));
     const second = await adminRequest('post', '/api/v1/organizations')
       .set('idempotency-key', randomUUID())
-      .send({ name: 'Duplicate B', slug });
+      .send(organizationBody('Duplicate B', slug));
 
     expect(first.status).toBe(201);
     expect(second.status).toBe(409);
@@ -198,7 +229,7 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
       Array.from({ length: 4 }, (_, index) =>
         adminRequest('post', '/api/v1/organizations')
           .set('idempotency-key', randomUUID())
-          .send({ name: `Concurrent ${index}`, slug }),
+          .send(organizationBody(`Concurrent ${index}`, slug)),
       ),
     );
     const created = attempts.filter((response) => response.status === 201);
@@ -215,7 +246,7 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
   it('replays an idempotent create and rejects a reused key with a different body', async () => {
     const idempotencyKey = `live-idempotency-${randomUUID()}`;
     const slug = uniqueSlug('idempotent');
-    const body = { name: 'Idempotent Live Organization', slug };
+    const body = organizationBody('Idempotent Live Organization', slug);
 
     const first = await adminRequest('post', '/api/v1/organizations')
       .set('idempotency-key', idempotencyKey)
@@ -225,7 +256,7 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
       .send(body);
     const conflict = await adminRequest('post', '/api/v1/organizations')
       .set('idempotency-key', idempotencyKey)
-      .send({ name: 'Different Live Organization', slug: uniqueSlug('idempotent-other') });
+      .send(organizationBody('Different Live Organization', uniqueSlug('idempotent-other')));
 
     expect(first.status).toBe(201);
     expect(retry.status).toBe(201);
@@ -251,7 +282,7 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
     const slug = uniqueSlug('isolation');
     const created = await adminRequest('post', '/api/v1/organizations')
       .set('idempotency-key', randomUUID())
-      .send({ name: 'Isolation Live Organization', slug });
+      .send(organizationBody('Isolation Live Organization', slug));
     const id = created.body.id as string;
 
     const ownRead = await userRequest(await tenantToken(id), 'get', `/api/v1/organizations/${id}`);
@@ -282,14 +313,14 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
     const unauthenticated = await request(app)
       .post('/api/v1/organizations')
       .set('idempotency-key', randomUUID())
-      .send({ name: 'Unauthenticated Organization', slug });
+      .send(organizationBody('Unauthenticated Organization', slug));
     const nonAdminCreate = await userRequest(
       await tenantToken(randomUUID()),
       'post',
       '/api/v1/organizations',
     )
       .set('idempotency-key', randomUUID())
-      .send({ name: 'Non Admin Organization', slug: uniqueSlug('non-admin') });
+      .send(organizationBody('Non Admin Organization', uniqueSlug('non-admin')));
 
     expect(unauthenticated.status).toBe(401);
     expect(unauthenticated.body.code).toBe('AUTH_MISSING_TOKEN');
@@ -304,7 +335,7 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
       createdSlugs.push(slug);
       const created = await adminRequest('post', '/api/v1/organizations')
         .set('idempotency-key', randomUUID())
-        .send({ name: `${prefix} ${name}`, slug });
+        .send(organizationBody(`${prefix} ${name}`, slug));
       expect(created.status, JSON.stringify(created.body)).toBe(201);
       if (index === 1) {
         await adminRequest('patch', `/api/v1/organizations/${created.body.id}/status`).send({
@@ -369,7 +400,7 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
     const slug = uniqueSlug('internal');
     const created = await adminRequest('post', '/api/v1/organizations')
       .set('idempotency-key', randomUUID())
-      .send({ name: 'Internal Live Organization', slug });
+      .send(organizationBody('Internal Live Organization', slug));
     const id = created.body.id as string;
 
     const byId = await internalRequest('get', `/internal/v1/organizations/${id}`);
@@ -386,7 +417,7 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
     const slug = uniqueSlug('internal-suspended');
     const created = await adminRequest('post', '/api/v1/organizations')
       .set('idempotency-key', randomUUID())
-      .send({ name: 'Suspended Internal Organization', slug });
+      .send(organizationBody('Suspended Internal Organization', slug));
     await adminRequest('patch', `/api/v1/organizations/${created.body.id}/status`).send({
       status: 'SUSPENDED',
     });
@@ -401,7 +432,7 @@ describe.skipIf(!runLiveTests)('organization HTTP flows against real MySQL and R
     const slug = uniqueSlug('internal-negative');
     const created = await adminRequest('post', '/api/v1/organizations')
       .set('idempotency-key', randomUUID())
-      .send({ name: 'Internal Negative Organization', slug });
+      .send(organizationBody('Internal Negative Organization', slug));
     const id = created.body.id as string;
     const path = `/internal/v1/organizations/${id}`;
 

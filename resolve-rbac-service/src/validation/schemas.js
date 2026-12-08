@@ -16,6 +16,7 @@ const updateRoleSchema = z
 
 const assignRoleSchema = z.object({
   roleId: z.string().uuid(),
+  isPrimary: z.boolean().optional(),
 });
 
 const authzCheckSchema = z.object({
@@ -30,10 +31,16 @@ const authzCheckBulkSchema = z.object({
   permissions: z.array(z.string().min(1)).min(1),
 });
 
+const provisionOrganizationAdminSchema = z.object({
+  userId: z.string().uuid(),
+  organizationId: z.string().uuid(),
+});
+
 module.exports = {
   createRoleSchema,
   updateRoleSchema,
   assignRoleSchema,
   authzCheckSchema,
   authzCheckBulkSchema,
+  provisionOrganizationAdminSchema,
 };

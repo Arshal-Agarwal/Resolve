@@ -22,8 +22,12 @@ components:
         organizationId: { type: string, format: uuid }
         email: { type: string, format: email }
         username: { type: string }
+        name: { type: string, description: Prototype display-name projection of fullName }
         fullName: { type: string }
         status: { type: string, enum: [ACTIVE, INACTIVE, SUSPENDED] }
+        displayStatus: { type: string, enum: [active, disabled] }
+        teamId: { type: string, format: uuid, nullable: true, description: Primary active team projection }
+        teamIds: { type: array, items: { type: string, format: uuid }, description: All active team memberships }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     Team:
@@ -32,6 +36,8 @@ components:
         id: { type: string, format: uuid }
         organizationId: { type: string, format: uuid }
         name: { type: string }
+        description: { type: string }
+        status: { type: string, enum: [ACTIVE, INACTIVE] }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     Page:
@@ -69,32 +75,33 @@ paths:
           application/json:
             schema:
               type: object
-              required: [email, username, fullName]
+              required: [email, fullName]
               properties:
                 email: { type: string, format: email }
                 username: { type: string, maxLength: 100 }
                 fullName: { type: string, maxLength: 255 }
-                status: { type: string, enum: [ACTIVE, INACTIVE, SUSPENDED] }
+                status: { type: string, enum: [ACTIVE, INACTIVE, SUSPENDED, active, disabled] }
+                teamId: { type: string, format: uuid, nullable: true }
       responses:
         '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
         '400': { description: Validation error }
         '401': { description: Missing or invalid JWT }
-        '403': { description: IAM_USER_MANAGE required }
+        '403': { description: USER_CREATE required }
         '409': { description: Duplicate email or username }
     get:
       parameters:
         - { name: email, in: query, schema: { type: string } }
         - { name: username, in: query, schema: { type: string } }
-        - { name: status, in: query, schema: { type: string, enum: [ACTIVE, INACTIVE, SUSPENDED] } }
+        - { name: status, in: query, schema: { type: string, enum: [ACTIVE, INACTIVE, SUSPENDED, active, disabled] } }
         - { name: teamId, in: query, schema: { type: string, format: uuid } }
         - { name: page, in: query, schema: { type: integer, default: 0 } }
         - { name: size, in: query, schema: { type: integer, default: 20, maximum: 100 } }
         - { name: sort, in: query, schema: { type: string, default: 'createdAt,desc' } }
-      responses: { '200': { description: Paginated users, content: { application/json: { schema: { $ref: '#/components/schemas/Page' } } } }, '401': { description: Unauthorized }, '403': { description: IAM_USER_VIEW or IAM_USER_MANAGE required } }
+      responses: { '200': { description: Paginated users, content: { application/json: { schema: { $ref: '#/components/schemas/Page' } } } }, '401': { description: Unauthorized }, '403': { description: USER_READ required } }
   /api/v1/users/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
     get:
-      responses: { '200': { description: User profile }, '403': { description: Forbidden }, '404': { description: Not found in tenant } }
+      responses: { '200': { description: User profile }, '403': { description: USER_READ required unless reading own profile }, '404': { description: Not found in tenant } }
     patch:
       requestBody:
         required: true
@@ -107,8 +114,39 @@ paths:
                 email: { type: string, format: email }
                 username: { type: string, maxLength: 100 }
                 fullName: { type: string, maxLength: 255 }
-                status: { type: string, enum: [ACTIVE, INACTIVE, SUSPENDED] }
-      responses: { '200': { description: Updated user }, '400': { description: Invalid fields }, '403': { description: Forbidden }, '404': { description: Not found in tenant }, '409': { description: Duplicate email or username } }
+                status: { type: string, enum: [ACTIVE, INACTIVE, SUSPENDED, active, disabled] }
+      responses: { '200': { description: Updated user }, '400': { description: Invalid fields }, '403': { description: USER_UPDATE required, USER_ARCHIVE required for deactivation, or own fullName update only }, '404': { description: Not found in tenant }, '409': { description: Duplicate email or username } }
+  /api/v1/users/{id}/invitations:
+    post:
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '202': { description: Invitation delegated to Authentication Service, content: { application/json: { schema: { type: object, required: [userId, status, expiresIn], properties: { userId: { type: string, format: uuid }, status: { type: string }, expiresIn: { type: integer } } } } } }
+        '403': { description: USER_CREATE required }
+        '404': { description: User not found in tenant }
+        '409': { description: User is inactive }
+  /api/v1/users/{id}/roles:
+    get:
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: RBAC-owned role assignments with primary role marker }, '403': { description: USER_READ or ROLE_MANAGE required }, '404': { description: User not found in tenant } }
+    post:
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [roleId]
+              properties:
+                roleId: { type: string, format: uuid }
+                isPrimary: { type: boolean }
+      responses: { '201': { description: Assigned role }, '403': { description: ROLE_MANAGE required }, '404': { description: User or role not found }, '409': { description: Role already assigned } }
+  /api/v1/users/{id}/roles/{roleId}:
+    delete:
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: roleId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { '204': { description: Revoked role; RBAC promotes another role if needed }, '403': { description: ROLE_MANAGE required }, '404': { description: User or role assignment not found } }
   /api/v1/teams:
     post:
       parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
@@ -116,15 +154,15 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [name], properties: { name: { type: string, maxLength: 255 } } }
-      responses: { '201': { description: Created team }, '400': { description: Validation error }, '401': { description: Unauthorized }, '403': { description: IAM_TEAM_MANAGE required }, '409': { description: Duplicate team name } }
+            schema: { type: object, required: [name], properties: { name: { type: string, maxLength: 255 }, description: { type: string, maxLength: 2000 } } }
+      responses: { '201': { description: Created team }, '400': { description: Validation error }, '401': { description: Unauthorized }, '403': { description: TEAM_MANAGE required }, '409': { description: Duplicate team name } }
     get:
       parameters:
         - { name: name, in: query, schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, default: 0 } }
         - { name: size, in: query, schema: { type: integer, default: 20, maximum: 100 } }
         - { name: sort, in: query, schema: { type: string, default: 'createdAt,desc' } }
-      responses: { '200': { description: Paginated teams }, '403': { description: IAM_TEAM_VIEW or IAM_TEAM_MANAGE required } }
+      responses: { '200': { description: Paginated teams }, '403': { description: TEAM_READ or TEAM_MANAGE required } }
   /api/v1/teams/{id}:
     parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
     get:
@@ -134,10 +172,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [name], properties: { name: { type: string, maxLength: 255 } } }
+            schema: { type: object, minProperties: 1, properties: { name: { type: string, maxLength: 255 }, description: { type: string, maxLength: 2000 } } }
       responses: { '200': { description: Updated team }, '403': { description: Forbidden }, '404': { description: Not found in tenant }, '409': { description: Duplicate name } }
     delete:
-      responses: { '204': { description: Team deleted; memberships cascade }, '403': { description: Forbidden }, '404': { description: Not found in tenant } }
+      responses: { '204': { description: Team archived; historical memberships and external references are preserved }, '403': { description: Forbidden }, '404': { description: Not found in tenant } }
   /api/v1/teams/{id}/members:
     parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
     post:
@@ -158,7 +196,7 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
         - { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
-      responses: { '204': { description: Member removed }, '403': { description: Forbidden }, '404': { description: Team or membership not found } }
+      responses: { '204': { description: Membership ended; historical membership record is preserved }, '403': { description: Forbidden }, '404': { description: Team or membership not found } }
   /internal/v1/users/lookup:
     get:
       security: [{ serviceAuth: [] }]

@@ -20,7 +20,7 @@ async function login({ email, password, organizationSlug }, requestIp) {
 
   // Step 1 — resolve tenant (Contract §5 Step 1 / §14.0)
   const org = await organizationClient.findOrganizationBySlug(organizationSlug);
-  if (!org || org.status === 'SUSPENDED') {
+  if (!org || org.status !== 'ACTIVE') {
     throw fromCode('AUTH_INVALID_CREDENTIALS', 'Email or password is incorrect.');
   }
 
@@ -64,12 +64,29 @@ async function login({ email, password, organizationSlug }, requestIp) {
   return tokenService.issueTokenPair({ userId: userLookup.userId, organizationId: org.id, email });
 }
 
+async function isActiveIdentity(userId, organizationId) {
+  const [user, organization] = await Promise.all([
+    userTeamClient.getUser(userId),
+    organizationClient.findOrganizationById(organizationId),
+  ]);
+  return Boolean(
+    user &&
+      organization &&
+      user.organizationId === organizationId &&
+      user.status === 'ACTIVE' &&
+      organization.status === 'ACTIVE',
+  );
+}
+
 /**
  * POST /api/v1/auth/refresh — Contract §6. Rotation: old token invalidated,
  * new pair issued on every use.
  */
 async function verifyMfa({ mfaChallengeToken, code }) {
   const identity = await mfaService.verifyChallenge({ token: mfaChallengeToken, code });
+  if (!(await isActiveIdentity(identity.userId, identity.tenantId))) {
+    throw fromCode('AUTH_ACCOUNT_DISABLED', 'This account has been disabled. Contact your organization administrator.');
+  }
   return tokenService.issueTokenPair({
     userId: identity.userId,
     organizationId: identity.tenantId,
@@ -78,11 +95,63 @@ async function verifyMfa({ mfaChallengeToken, code }) {
 }
 
 async function refresh({ refreshToken }) {
-  const pair = await tokenService.rotateRefreshToken(refreshToken);
+  const pair = await tokenService.rotateRefreshToken(
+    refreshToken,
+    async ({ userId, organizationId, principalId }) => {
+      if (!(await isActiveIdentity(userId, organizationId))) return false;
+      if (principalId && principalId !== userId) {
+        const membership = await organizationClient.findMembership(principalId, organizationId);
+        return membership?.profileUserId === userId;
+      }
+      return true;
+    },
+  );
   if (!pair) {
     throw fromCode('AUTH_INVALID_REFRESH_TOKEN', 'Refresh token is invalid, expired, or already used.');
   }
   return pair;
+}
+
+async function switchOrganization({
+  userId,
+  principalId,
+  currentTenantId,
+  currentEmail,
+  organizationId,
+}) {
+  const identityId = principalId || userId;
+  if (organizationId === currentTenantId && identityId === userId) {
+    if (!(await isActiveIdentity(userId, organizationId))) {
+      throw fromCode('AUTH_ACCOUNT_DISABLED', 'This account has been disabled. Contact your organization administrator.');
+    }
+    return tokenService.issueTokenPair({ userId, organizationId, email: currentEmail });
+  }
+
+  const [organization, membership] = await Promise.all([
+    organizationClient.findOrganizationById(organizationId),
+    organizationClient.findMembership(identityId, organizationId),
+  ]);
+  if (!organization || organization.status !== 'ACTIVE' || !membership) {
+    throw fromCode('AUTH_ORGANIZATION_FORBIDDEN', 'You are not authorized to access this organization.');
+  }
+
+  const targetUser = await userTeamClient.getUser(membership.profileUserId);
+  if (
+    !targetUser ||
+    targetUser.organizationId !== organizationId ||
+    targetUser.status !== 'ACTIVE' ||
+    typeof targetUser.email !== 'string' ||
+    targetUser.email.toLowerCase() !== currentEmail.toLowerCase()
+  ) {
+    throw fromCode('AUTH_ORGANIZATION_FORBIDDEN', 'You are not authorized to access this organization.');
+  }
+
+  return tokenService.issueTokenPair({
+    userId: targetUser.id,
+    organizationId,
+    email: targetUser.email,
+    principalId: identityId,
+  });
 }
 
 /**
@@ -90,10 +159,10 @@ async function refresh({ refreshToken }) {
  * authenticate middleware (already signature/exp/revocation-verified).
  */
 async function logout(tokenClaims, refreshToken) {
-  await tokenService.revokeAccessToken(tokenClaims.tokenId, tokenClaims.exp);
+  await tokenService.revokeAccessToken(tokenClaims.tokenId, tokenClaims.exp, tokenClaims.sub);
   if (refreshToken) {
     await tokenService.deleteRefreshToken(refreshToken, tokenClaims.sub);
   }
 }
 
-module.exports = { login, verifyMfa, refresh, logout };
+module.exports = { login, verifyMfa, refresh, switchOrganization, logout, isActiveIdentity };

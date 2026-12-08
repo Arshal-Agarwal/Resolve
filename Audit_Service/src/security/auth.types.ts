@@ -2,6 +2,7 @@ export interface AuthContext {
   userId: string;
   tenantId: string;
   tokenId: string;
+  principalId?: string;
 }
 
 export interface JwtVerifier {
@@ -10,6 +11,8 @@ export interface JwtVerifier {
 
 export interface TokenRevocationChecker {
   isRevoked(tokenId: string): Promise<boolean>;
+  isTenantSuspended(tenantId: string): Promise<boolean>;
+  isMembershipRevoked(principalId: string, tenantId: string): Promise<boolean>;
 }
 
 export interface AuditAuthorizationService {

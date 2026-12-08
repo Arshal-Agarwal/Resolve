@@ -59,6 +59,11 @@ services:
       USE_MOCK_JWKS: ${USE_MOCK_JWKS:-true}
       AUTHENTICATION_SERVICE_URL: http://jwks-mock:4400
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
+      INTERNAL_JWT_ISSUER: ${INTERNAL_JWT_ISSUER:-resolve-internal-services}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-host.docker.internal:9092}
+      KAFKA_CLIENT_ID: rbac-service
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
     depends_on:
       rbac-postgres:
         condition: service_healthy

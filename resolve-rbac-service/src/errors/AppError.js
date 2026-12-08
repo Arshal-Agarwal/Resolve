@@ -11,6 +11,8 @@ class AppError extends Error {
 // Error code catalog — Contracts/RBAC_Service.md §8.
 const ErrorCodes = Object.freeze({
   AUTHZ_INVALID_TOKEN: { status: 401 },
+  ORGANIZATION_INACTIVE: { status: 409 },
+  ORG_MEMBERSHIP_REVOKED: { status: 403 },
   AUTHZ_FORBIDDEN: { status: 403 },
   AUTHZ_SYSTEM_ROLE_IMMUTABLE: { status: 403 },
   AUTHZ_UNKNOWN_PERMISSION: { status: 400 },

@@ -12,7 +12,11 @@ type SigningKey = Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 
 describe('Resolve JWT verifier', () => {
   async function verifierFor(
-    revocationChecker = { isRevoked: jest.fn().mockResolvedValue(false) },
+    revocationChecker = {
+      isRevoked: jest.fn().mockResolvedValue(false),
+      isTenantSuspended: jest.fn().mockResolvedValue(false),
+      isMembershipRevoked: jest.fn().mockResolvedValue(false),
+    },
   ) {
     const { publicKey, privateKey } = await generateKeyPair('RS256');
     const jwk = await exportJWK(publicKey);
@@ -42,6 +46,7 @@ describe('Resolve JWT verifier', () => {
       .setProtectedHeader({ alg: 'RS256', kid: 'audit-test-key' })
       .setIssuer(issuer)
       .setSubject(userId)
+      .setIssuedAt()
       .setExpirationTime(expiration)
       .sign(privateKey);
   }
@@ -83,6 +88,8 @@ describe('Resolve JWT verifier', () => {
   it('rejects revoked tokens', async () => {
     const { verifier, privateKey } = await verifierFor({
       isRevoked: jest.fn().mockResolvedValue(true),
+      isTenantSuspended: jest.fn().mockResolvedValue(false),
+      isMembershipRevoked: jest.fn().mockResolvedValue(false),
     });
     const token = await sign(privateKey);
 
@@ -94,6 +101,8 @@ describe('Resolve JWT verifier', () => {
   it('surfaces revocation-store outages as unavailable instead of treating them as valid', async () => {
     const { verifier, privateKey } = await verifierFor({
       isRevoked: jest.fn().mockRejectedValue(new Error('Redis unavailable')),
+      isTenantSuspended: jest.fn().mockResolvedValue(false),
+      isMembershipRevoked: jest.fn().mockResolvedValue(false),
     });
     const token = await sign(privateKey);
 
@@ -108,7 +117,11 @@ describe('Resolve JWT verifier', () => {
     const verifier = createJwksJwtVerifier({
       jwksUrl: 'http://127.0.0.1:1/.well-known/jwks.json',
       issuer,
-      revocationChecker: { isRevoked: jest.fn().mockResolvedValue(false) },
+      revocationChecker: {
+        isRevoked: jest.fn().mockResolvedValue(false),
+        isTenantSuspended: jest.fn().mockResolvedValue(false),
+        isMembershipRevoked: jest.fn().mockResolvedValue(false),
+      },
     });
     const token = await sign(privateKey);
 

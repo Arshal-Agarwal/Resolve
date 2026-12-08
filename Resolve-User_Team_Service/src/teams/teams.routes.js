@@ -7,7 +7,7 @@ const controller = require('./teams.controller');
 const { validateCreateTeam, validatePatchTeam, validateAddMember, validateTeamIdParam, validateMemberUserIdParam } = require('./teams.validation');
 const router = express.Router();
 router.post('/', authenticate, authorizeTeamManage, validateCreateTeam, idempotencyMiddleware, asyncHandler(controller.createTeam));
-router.get('/', authenticate, authorize('IAM_TEAM_MANAGE', 'IAM_TEAM_VIEW'), asyncHandler(controller.listTeams));
+router.get('/', authenticate, authorize('TEAM_MANAGE', 'TEAM_READ'), asyncHandler(controller.listTeams));
 router.get('/:id', authenticate, validateTeamIdParam, asyncHandler(controller.getTeamById));
 router.patch('/:id', authenticate, authorizeTeamManage, validateTeamIdParam, validatePatchTeam, asyncHandler(controller.patchTeam));
 router.delete('/:id', authenticate, authorizeTeamManage, validateTeamIdParam, asyncHandler(controller.deleteTeam));

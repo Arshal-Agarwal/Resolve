@@ -41,7 +41,7 @@ This discovery document is structured to help a frontend generator build a reali
 | Organization Service | Implemented and operational | README, Prisma schema, OpenAPI, Docker Compose, CI, health endpoints |
 | Authentication Service | Implemented and operational | README states Phase 2/3 complete; docs and tests confirm login, refresh, logout, reset, MFA, JWKS |
 | RBAC Service | Implemented and operational | README documents verified end-to-end permission checks and cache invalidation |
-| User & Team Service | Implemented but partially complete | CRUD and team membership endpoints exist; synchronous REST only; no Kafka events |
+| User & Team Service | Implemented and operational | User/team CRUD, primary/multiple membership projections, archival history, RBAC delegation, invitation delegation, and transactional audit outbox |
 | Document Service | Implemented and operational | README calls it standalone complete; upload, versioning, Kafka outbox all documented |
 | Audit Service | Implemented but partially complete | Owns DB and Kafka consumption; retrieval endpoint exists but default auth adapter denies reads |
 | Case Management Service | Documentation only / planned | Referenced in task docs and Kafka documentation; code absent |

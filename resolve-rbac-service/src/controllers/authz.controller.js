@@ -1,4 +1,5 @@
 const permissionService = require('../services/permissionService');
+const userRoleService = require('../services/userRoleService');
 
 async function check(req, res, next) {
   try {
@@ -18,4 +19,18 @@ async function checkBulk(req, res, next) {
   }
 }
 
-module.exports = { check, checkBulk };
+async function provisionOrganizationAdmin(req, res, next) {
+  try {
+    const assignment = await userRoleService.ensureOrganizationAdminRole(
+      req.body.organizationId,
+      req.body.userId,
+      req.requestId,
+      req.traceId,
+    );
+    res.status(200).json(assignment);
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = { check, checkBulk, provisionOrganizationAdmin };

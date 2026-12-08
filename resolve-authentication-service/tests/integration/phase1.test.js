@@ -24,7 +24,7 @@ describe('Phase 1 integration: JWKS, health/ready, Swagger', () => {
   it('GET /health/ready returns 200 with ioredis-mock standing in for Redis', async () => {
     const res = await request(app).get('/health/ready');
     expect(res.status).toBe(200);
-    expect(res.body.checks.redis).toBe('ok');
+    expect(res.body.checks.redis).toBe('up');
   });
 
   it('GET /.well-known/jwks.json returns a valid JWKS document, no auth required', async () => {

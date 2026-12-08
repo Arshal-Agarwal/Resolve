@@ -34,6 +34,16 @@ const unusedRepository: OrganizationRepository = {
     throw new Error('not used in this test');
   },
   list: async () => ({ items: [], total: 0, page: 0, size: 20 }),
+  getInitialAdministratorEmail: async () => null,
+  getProvisioningStatus: async () => 'COMPLETE',
+  markProvisioningFailed: async () => undefined,
+  completeProvisioning: async () => {
+    throw new Error('not used in this test');
+  },
+  upsertMembership: async (input) => ({ ...input, grantedAt: new Date() }),
+  revokeMembership: async () => false,
+  findMembership: async () => null,
+  listMemberships: async () => [],
 };
 
 describe('dependency failure behavior', () => {
@@ -42,7 +52,7 @@ describe('dependency failure behavior', () => {
       verify: async () => ({ userId: 'user', tenantId: 'tenant', tokenId: 'token' }),
     };
     const authorization: AuthorizationService = {
-      isSystemAdministrator: async () => {
+      hasPermission: async () => {
         throw new Error('authorization service unavailable');
       },
     };
@@ -105,7 +115,7 @@ describe('dependency failure behavior', () => {
     const jwtVerifier: JwtVerifier = {
       verify: async () => ({ userId: 'admin', tenantId: 'system', tokenId: 'token' }),
     };
-    const authorization: AuthorizationService = { isSystemAdministrator: async () => true };
+    const authorization: AuthorizationService = { hasPermission: async () => true };
     const app = createApp(config, {
       checkDatabase: async () => undefined,
       checkRedis: async () => undefined,

@@ -9,18 +9,31 @@
     "migrate": "node src/db/migrate.js",
     "test": "jest --runInBand"
   },
-  "engines": { "node": ">=20" },
-  "jest": { "testEnvironment": "node", "testTimeout": 15000, "setupFiles": ["<rootDir>/tests/test-setup.js"] },
+  "engines": {
+    "node": ">=20"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testTimeout": 15000,
+    "setupFiles": [
+      "<rootDir>/tests/test-setup.js"
+    ]
+  },
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "ioredis": "^6.1.1",
+    "kafkajs": "^2.2.4",
     "jose": "^6.2.12",
     "pg": "^8.13.1",
     "swagger-ui-express": "^5.0.1",
     "yamljs": "^0.3.0",
     "zod": "^3.24.2"
   },
-  "devDependencies": { "jest": "^29.7.0", "supertest": "^7.0.0" }
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "supertest": "^7.0.0"
+  }
 }

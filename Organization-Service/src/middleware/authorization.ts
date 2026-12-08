@@ -8,7 +8,10 @@ import type { AuthorizationService } from '../security/auth.types.js';
  * the requested org; every other public endpoint is System Administrator only.
  * Canonical error code: `ORG_FORBIDDEN`.
  */
-export function requireSystemAdministrator(authorization: AuthorizationService): RequestHandler {
+export function requireOrganizationPermission(
+  authorization: AuthorizationService,
+  permission: string,
+): RequestHandler {
   return async (_request, response, next) => {
     const auth = response.locals.auth;
     if (!auth) {
@@ -17,12 +20,12 @@ export function requireSystemAdministrator(authorization: AuthorizationService):
     }
 
     try {
-      if (!(await authorization.isSystemAdministrator(auth.userId))) {
+      if (!(await authorization.hasPermission(auth, permission))) {
         next(
           new AppError(
             403,
             'ORG_FORBIDDEN',
-            'Only System Administrators may perform this operation',
+            `Missing required permission: ${permission}`,
           ),
         );
         return;

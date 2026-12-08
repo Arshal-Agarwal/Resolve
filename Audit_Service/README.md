@@ -11,7 +11,7 @@ defined, the runtime authorization adapter denies reads by default.
 
 - Node.js 20 or newer and npm
 - A running PostgreSQL database owned by this service
-- Access to Kafka with the ten Resolve topics provisioned when testing ingestion
+- Access to Kafka with all documented Resolve topics provisioned when testing ingestion
 - Resolve Authentication JWKS and Redis revocation-state access for authenticated
   API requests; an approved RBAC adapter is additionally required to enable
   audit reads
@@ -34,9 +34,9 @@ containers.
 ## Environment configuration
 
 See [.env.example](.env.example). Configuration is validated with Zod at
-startup. Kafka is disabled by default for local development because no shared
-Resolve broker deployment is included in this repository. Production startup
-requires Kafka to be enabled.
+startup. Kafka is disabled by default for standalone local development. The
+root Compose stack provides Redpanda and provisions the documented topics.
+Production startup requires Kafka to be enabled.
 
 ## Run locally
 
@@ -79,9 +79,10 @@ and `RUN_DB_TESTS=true`. It is skipped otherwise.
 
 ## Dummy Kafka event producer
 
-The TypeScript utility publishes synthetic events to all ten actual Resolve
-topics. It generates valid UUIDs, ISO timestamps, related case/task/document/
-approval resources, multiple tenants and actors, and request/trace headers.
+The TypeScript utility publishes synthetic events to all documented Resolve
+topics. It generates valid UUIDs, ISO timestamps, related user/team/role and
+case/task/document/approval resources, multiple tenants and actors, and
+request/trace headers.
 Normal valid-event publishing is separate from deliberately malformed
 quarantine scenarios.
 
@@ -96,9 +97,8 @@ npm run events:type -- CaseCreated --count 10
 npm run events:duplicates -- --type CaseCreated --count 2
 ```
 
-`events:type` supports `CaseCreated`, `CaseAssigned`, `CaseStatusChanged`,
-`CaseResolved`, `TaskCreated`, `TaskCompleted`, `DocumentUploaded`,
-`DocumentScanned`, `ApprovalRequested`, and `ApprovalCompleted`. The duplicate
+`events:type` supports all case, task, document, approval, user, team, and role
+event types defined in `kafka.md`. The duplicate
 command republishes one identical event ID and payload at distinct Kafka
 offsets.
 

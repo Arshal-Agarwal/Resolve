@@ -1,7 +1,11 @@
 import type { RequestHandler } from 'express';
 import type { InternalOrganizationService } from './organization.service.js';
 import type { Organization } from './organization.types.js';
-import type { OrganizationIdParams } from './organization.schemas.js';
+import { AppError } from '../../shared/errors.js';
+import type {
+  OrganizationIdParams,
+  OrganizationMembershipParams,
+} from './organization.schemas.js';
 
 /**
  * Internal lookups return the canonical summary shape `{ id, name, slug,
@@ -25,6 +29,8 @@ function toInternalResponse(organization: Organization) {
 export function createInternalOrganizationController(service: InternalOrganizationService): {
   getById: RequestHandler;
   getBySlug: RequestHandler;
+  getMembership: RequestHandler;
+  listMemberships: RequestHandler;
 } {
   return {
     getById: async (_request, response) => {
@@ -36,6 +42,30 @@ export function createInternalOrganizationController(service: InternalOrganizati
       const { slug } = response.locals.validated.params as { slug: string };
       const organization = await service.getBySlug(slug);
       response.status(200).json(toInternalResponse(organization));
+    },
+    getMembership: async (_request, response) => {
+      const { id, principalUserId } = response.locals.validated.params as OrganizationMembershipParams;
+      const membership = await service.getMembership(principalUserId, id);
+      if (!membership) {
+        throw new AppError(404, 'ORG_MEMBERSHIP_NOT_FOUND', 'Organization membership not found');
+      }
+      response.status(200).json({
+        profileUserId: membership.profileUserId,
+        organization: toInternalResponse(membership.organization),
+      });
+    },
+    listMemberships: async (_request, response) => {
+      const { principalUserId } = response.locals.validated.params as Pick<
+        OrganizationMembershipParams,
+        'principalUserId'
+      >;
+      const memberships = await service.listMemberships(principalUserId);
+      response.status(200).json({
+        memberships: memberships.map((membership) => ({
+          profileUserId: membership.profileUserId,
+          organization: toInternalResponse(membership.organization),
+        })),
+      });
     },
   };
 }

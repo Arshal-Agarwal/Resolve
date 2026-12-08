@@ -61,7 +61,8 @@ Required runtime values include:
 - `REDIS_URL`
 - `JWT_SECRET` and `JWT_ISSUER` for access-token verification
 - `INTERNAL_AUTH_SECRET` and `INTERNAL_ALLOWED_SERVICES` for local internal service authentication
-- `SYSTEM_ADMIN_USER_IDS`, the temporary authorization adapter configuration until the canonical RBAC contract is integrated
+- `RBAC_SERVICE_URL`, used for server-authoritative permission checks
+- `USER_TEAM_SERVICE_URL` and `AUTHENTICATION_SERVICE_URL`, used for tenant-administrator provisioning and invitations
 
 Do not commit `.env` or real secrets. Production secrets must come from the deployment secret manager. Compose values are development placeholders only.
 

@@ -12,6 +12,7 @@ const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
 const healthRoutes = require('./routes/health.routes');
 const rbacRoutes = require('./routes/rbac.routes');
 const authzRoutes = require('./routes/authz.routes');
+const provisioningRoutes = require('./routes/provisioning.routes');
 
 function createApp() {
   const app = express();
@@ -35,6 +36,7 @@ function createApp() {
   app.use(healthRoutes);
   app.use('/api/v1/rbac', rbacRoutes);
   app.use('/internal/v1/authz', authzRoutes);
+  app.use('/internal/v1/provisioning', provisioningRoutes);
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(openapiSpec));
   app.get('/docs.json', (req, res) => res.json(openapiSpec));
 

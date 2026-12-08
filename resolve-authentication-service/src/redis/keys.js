@@ -15,7 +15,11 @@ const PREFIX = config.redis.keyPrefix; // 'resolve:auth:'
 
 const keys = {
   refreshSession: (refreshTokenId) => `${PREFIX}refresh:${refreshTokenId}`,
-  revokedAccessToken: (tokenId) => `${PREFIX}session:revoked:${tokenId}`,
+  refreshReplay: (refreshTokenId) => `${PREFIX}refresh:used:${refreshTokenId}`,
+  refreshFamily: (familyId) => `${PREFIX}refresh:family:${familyId}`,
+  refreshFamilyAccessTokens: (familyId) => `${PREFIX}refresh:family-access:${familyId}`,
+  refreshFamilyRevoked: (familyId) => `${PREFIX}refresh:family-revoked:${familyId}`,
+  revokedAccessToken: (tokenId) => `session:revoked:${tokenId}`,
   mfaOtp: (userId) => `${PREFIX}mfa:otp:${userId}`,
   mfaAccount: (userTenantId) => `${PREFIX}mfa:account:${userTenantId}`,
   mfaEnrollment: (userTenantId) => `${PREFIX}mfa:enrollment:${userTenantId}`,
@@ -24,6 +28,8 @@ const keys = {
   mfaReplay: (tenantId, userId, counter) => `${PREFIX}mfa:replay:${tenantId}:${userId}:${counter}`,
   mfaChallenge: (challengeToken) => `${PREFIX}mfa:challenge:${challengeToken}`,
   passwordResetToken: (resetToken) => `${PREFIX}password-reset:${resetToken}`,
+  invitationToken: (token) => `${PREFIX}invitation:${token}`,
+  invitationForUser: (userId) => `${PREFIX}invitation:user:${userId}`,
   loginRateLimitByEmail: (normalizedEmail, window) =>
     `${PREFIX}ratelimit:login:email:${normalizedEmail}:${window}`,
   loginRateLimitByIp: (ip, window) => `${PREFIX}ratelimit:login:ip:${ip}:${window}`,
@@ -37,6 +43,7 @@ const keys = {
   // active session for a user, not just the one refresh token it happens to
   // know about at the time.
   userSessions: (userId) => `${PREFIX}user-sessions:${userId}`,
+  userAccessTokens: (userId) => `${PREFIX}user-access-tokens:${userId}`,
   // Per-tenant token TTL override (Contract §10). Not specified anywhere in
   // the contract WHERE this should be stored - Auth Service owns no
   // Postgres table (§1's ownership recap), so Redis is the only option

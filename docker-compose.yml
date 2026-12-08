@@ -55,6 +55,13 @@ services:
       retries: 10
     restart: unless-stopped
 
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    restart: unless-stopped
+
   organization-db:
     image: mysql:8.4
     environment:
@@ -175,16 +182,6 @@ services:
           aws --endpoint-url http://seaweedfs:8333 s3api create-bucket --bucket "$$S3_BUCKET"
     restart: "no"
 
-  auth-mocks:
-    build:
-      context: ./resolve-authentication-service
-      dockerfile: Dockerfile
-    command: ["node", "mocks/server.js"]
-    expose:
-      - "4100"
-      - "4200"
-    restart: unless-stopped
-
   organization-service:
     build:
       context: ./Organization-Service
@@ -196,14 +193,19 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: mysql://${ORGANIZATION_MYSQL_USER:-resolve_user}:${ORGANIZATION_MYSQL_PASSWORD:?Set ORGANIZATION_MYSQL_PASSWORD in .env}@organization-db:3306/${ORGANIZATION_MYSQL_DATABASE:-resolve_organization}
       REDIS_URL: redis://redis:6379
-      JWT_ALGORITHM: hs256
-      JWT_SECRET: ${ORGANIZATION_JWT_SECRET:?Set ORGANIZATION_JWT_SECRET in .env}
+      JWT_ALGORITHM: rs256
+      JWT_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
       JWT_ISSUER: resolve-authentication-service
       INTERNAL_AUTH_MODE: service-jwt
       INTERNAL_AUTH_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
       INTERNAL_JWT_ISSUER: resolve-internal-services
-      INTERNAL_ALLOWED_SERVICES: user-service,authentication-service
-      SYSTEM_ADMIN_USER_IDS: ${SYSTEM_ADMIN_USER_IDS:-}
+      INTERNAL_ALLOWED_SERVICES: authentication-service,user-team-service,rbac-service
+      USER_TEAM_SERVICE_URL: http://user-team-service:8080
+      AUTHENTICATION_SERVICE_URL: http://auth-service:4001
+      RBAC_SERVICE_URL: http://rbac-service:4300
+      KAFKA_ENABLED: "true"
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      KAFKA_CLIENT_ID: organization-service
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
@@ -211,6 +213,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      redpanda:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
@@ -228,17 +234,29 @@ services:
       PORT: 4001
       LOG_LEVEL: ${LOG_LEVEL:-info}
       REDIS_URL: redis://redis:6379
-      USE_MOCKS: "true"
-      USER_TEAM_SERVICE_URL: http://auth-mocks:4100
-      ORGANIZATION_SERVICE_URL: http://auth-mocks:4200
+      USE_MOCKS: "false"
+      USER_TEAM_SERVICE_URL: http://user-team-service:8080
+      ORGANIZATION_SERVICE_URL: http://organization-service:3000
       RBAC_SERVICE_URL: http://rbac-service:4300
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
+      INTERNAL_JWT_ISSUER: ${INTERNAL_JWT_ISSUER:-resolve-internal-services}
       JWT_KID: ${JWT_KID:-resolve-local-key-1}
       JWT_ISSUER: resolve-authentication-service
       JWT_PRIVATE_KEY_PATH: src/keys/private.pem
       JWT_PUBLIC_KEY_PATH: src/keys/public.pem
       MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Set MFA_ENCRYPTION_KEY in .env}
       MFA_ISSUER: Resolve
+      WEB_ORIGINS: ${WEB_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      WEB_BASE_URL: ${WEB_BASE_URL:-http://localhost:5173}
+      REFRESH_COOKIE_SECURE: ${REFRESH_COOKIE_SECURE:-false}
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_SECURE: "false"
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      EMAIL_FROM: ${EMAIL_FROM:-Resolve <no-reply@resolve.local>}
+      INVITATION_TOKEN_TTL_SECONDS: ${INVITATION_TOKEN_TTL_SECONDS:-259200}
       LOGIN_RATE_LIMIT_MAX_ATTEMPTS: 10
       LOGIN_RATE_LIMIT_WINDOW_SECONDS: 900
       PASSWORD_RESET_RATE_LIMIT_MAX_ATTEMPTS: 5
@@ -251,7 +269,11 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      auth-mocks:
+      organization-service:
+        condition: service_healthy
+      user-team-service:
+        condition: service_healthy
+      mailpit:
         condition: service_started
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4001/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
@@ -283,12 +305,15 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: postgres://${RBAC_POSTGRES_USER:-resolve_rbac}:${RBAC_POSTGRES_PASSWORD:?Set RBAC_POSTGRES_PASSWORD in .env}@rbac-db:5432/${RBAC_POSTGRES_DB:-resolve_rbac}
       REDIS_URL: redis://redis:6379
-      REDIS_KEY_PREFIX: resolve:rbac:
+      REDIS_KEY_PREFIX: "resolve:rbac:"
       PERMISSION_CACHE_TTL_SECONDS: 60
       USE_MOCK_JWKS: "false"
       AUTHENTICATION_SERVICE_URL: http://auth-service:4001
       AUTH_ISSUER: resolve-authentication-service
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      KAFKA_CLIENT_ID: rbac-service
+      OUTBOX_POLL_INTERVAL_MS: 5000
     ports:
       - "127.0.0.1:4300:4300"
     depends_on:
@@ -296,6 +321,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
       rbac-migrate:
         condition: service_completed_successfully
       auth-service:
@@ -316,11 +343,18 @@ services:
       NODE_ENV: development
       PORT: 8080
       DATABASE_URL: postgres://${USER_TEAM_POSTGRES_USER:-resolve_user_team}:${USER_TEAM_POSTGRES_PASSWORD:?Set USER_TEAM_POSTGRES_PASSWORD in .env}@user-team-db:5432/${USER_TEAM_POSTGRES_DB:-resolve_user_team}
-      JWT_SECRET: ${USER_TEAM_JWT_SECRET:?Set USER_TEAM_JWT_SECRET in .env}
+      REDIS_URL: redis://redis:6379
+      JWT_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
       JWT_ISSUER: resolve-authentication-service
       INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
       INTERNAL_JWT_ISSUER: resolve-internal-services
+      INTERNAL_ALLOWED_SERVICES: authentication-service,organization-service
       ORGANIZATION_SERVICE_URL: http://organization-service:3000
+      RBAC_SERVICE_URL: http://rbac-service:4300
+      AUTH_SERVICE_URL: http://auth-service:4001
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      KAFKA_CLIENT_ID: user-team-service
+      OUTBOX_POLL_INTERVAL_MS: 5000
       ORGANIZATION_SERVICE_TOKEN: ${USER_TEAM_ORGANIZATION_SERVICE_TOKEN:?Generate USER_TEAM_ORGANIZATION_SERVICE_TOKEN using Resolve-User_Team_Service/generate-internal-token.js}
       ORGANIZATION_SERVICE_TIMEOUT_MS: 3000
     ports:
@@ -330,6 +364,8 @@ services:
         condition: service_healthy
       organization-service:
         condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s

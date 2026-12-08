@@ -16,7 +16,7 @@ const { getTokenSettings } = require('./tokenSettingsService');
  * endpoint only has real effect if issuance actually reads this, rather
  * than always using the flat config value regardless of what's stored.
  */
-async function issueTokenPair({ userId, organizationId, email }) {
+async function issueTokenPair({ userId, organizationId, email, tokenFamilyId, principalId }) {
   const privateKey = await getSigningKey();
   const { accessTokenTtlSeconds, refreshTokenTtlSeconds } = await getTokenSettings(organizationId);
   const tokenId = randomUUID();
@@ -29,6 +29,7 @@ async function issueTokenPair({ userId, organizationId, email }) {
     email,
     tokenId,
     type: 'access',
+    ...(principalId && principalId !== userId ? { principalId } : {}),
   })
     .setProtectedHeader({ alg: 'RS256', kid: config.jwt.kid })
     .setIssuedAt(now)
@@ -46,10 +47,11 @@ async function issueTokenPair({ userId, organizationId, email }) {
     JSON.stringify({
       userId,
       organizationId,
+      ...(principalId && principalId !== userId ? { principalId } : {}),
       email,
       issuedAt,
       expiresAt,
-      tokenFamilyId: refreshTokenId, // first token in its family; rotation preserves this
+      tokenFamilyId: tokenFamilyId || refreshTokenId,
       status: 'ACTIVE',
       rotatedFrom: null,
     }),
@@ -65,12 +67,24 @@ async function issueTokenPair({ userId, organizationId, email }) {
   // longest-lived member by much.
   await redis.sadd(redisKeys.userSessions(userId), refreshTokenId);
   await redis.expire(redisKeys.userSessions(userId), refreshTokenTtlSeconds);
+  const familyId = tokenFamilyId || refreshTokenId;
+  await redis.sadd(redisKeys.refreshFamily(familyId), refreshTokenId);
+  await redis.expire(redisKeys.refreshFamily(familyId), refreshTokenTtlSeconds);
+  const familyAccessTokens = redisKeys.refreshFamilyAccessTokens(familyId);
+  await redis.hset(familyAccessTokens, tokenId, String(exp));
+  await redis.expire(familyAccessTokens, refreshTokenTtlSeconds);
+  const accessTokenIds = redisKeys.userAccessTokens(userId);
+  await redis.hset(accessTokenIds, tokenId, String(exp));
+  const currentAccessIndexTtl = await redis.ttl(accessTokenIds);
+  await redis.expire(accessTokenIds, Math.max(currentAccessIndexTtl, accessTokenTtlSeconds));
 
   return {
     accessToken,
     refreshToken: refreshTokenId,
     tokenType: 'Bearer',
     expiresIn: accessTokenTtlSeconds,
+    refreshTokenTtlSeconds,
+    user: { id: userId, organizationId, email },
   };
 }
 
@@ -81,25 +95,83 @@ async function issueTokenPair({ userId, organizationId, email }) {
  * not ACTIVE (caller maps that to AUTH_INVALID_REFRESH_TOKEN). Redis's own
  * TTL already handles the "expired" case by evicting the key.
  */
-async function rotateRefreshToken(refreshTokenId) {
+async function rotateRefreshToken(refreshTokenId, validateSession = async () => true) {
   const redis = getRedisClient();
+  const pending = await redis.get(redisKeys.refreshSession(refreshTokenId));
+  if (!pending) {
+    const reusedFamilyId = await redis.get(redisKeys.refreshReplay(refreshTokenId));
+    if (reusedFamilyId) await revokeRefreshFamily(reusedFamilyId);
+    return null;
+  }
+  const pendingSession = JSON.parse(pending);
+  if (await redis.get(redisKeys.refreshFamilyRevoked(pendingSession.tokenFamilyId))) {
+    await redis.del(redisKeys.refreshSession(refreshTokenId));
+    return null;
+  }
+  const principalId = pendingSession.principalId || pendingSession.userId;
+  if (
+    (await isOrganizationSuspended(pendingSession.organizationId)) ||
+    (await isMembershipRevoked(principalId, pendingSession.organizationId))
+  ) {
+    await redis.del(redisKeys.refreshSession(refreshTokenId));
+    return null;
+  }
+  if (!(await validateSession(pendingSession))) {
+    await invalidateAllUserSessions(pendingSession.userId);
+    return null;
+  }
   // GETDEL is atomic: read-and-delete in one step. The previous GET-then-DEL
   // let two simultaneous requests carrying the SAME refresh token both read
   // it before either deleted it, so both succeeded - a double-spend that
   // defeats single-use rotation exactly when an attacker races the real user.
   const raw = await redis.getdel(redisKeys.refreshSession(refreshTokenId));
-  if (!raw) return null;
+  if (!raw) {
+    await revokeRefreshFamily(pendingSession.tokenFamilyId);
+    return null;
+  }
 
   const session = JSON.parse(raw);
   if (session.status !== 'ACTIVE') return null;
 
   await redis.srem(redisKeys.userSessions(session.userId), refreshTokenId);
+  const ttl = Math.max(
+    1,
+    Math.ceil((new Date(session.expiresAt).getTime() - Date.now()) / 1000),
+  );
+  await redis.set(redisKeys.refreshReplay(refreshTokenId), session.tokenFamilyId, 'EX', ttl);
 
   return issueTokenPair({
     userId: session.userId,
     organizationId: session.organizationId,
     email: session.email,
+    principalId: session.principalId,
+    tokenFamilyId: session.tokenFamilyId,
   });
+}
+
+async function revokeRefreshFamily(familyId) {
+  const redis = getRedisClient();
+  const members = await redis.smembers(redisKeys.refreshFamily(familyId));
+  const accessTokens = await redis.hgetall(redisKeys.refreshFamilyAccessTokens(familyId));
+  const ttl = config.jwt.refreshTokenTtlSeconds;
+  await redis.set(redisKeys.refreshFamilyRevoked(familyId), '1', 'EX', ttl);
+  const now = Math.floor(Date.now() / 1000);
+  for (const [tokenId, expiration] of Object.entries(accessTokens)) {
+    const remaining = Number(expiration) - now;
+    if (remaining > 0) {
+      await redis.set(redisKeys.revokedAccessToken(tokenId), '1', 'EX', remaining);
+    }
+  }
+  for (const id of members) {
+    const key = redisKeys.refreshSession(id);
+    const raw = await redis.get(key);
+    if (raw) {
+      const session = JSON.parse(raw);
+      await redis.srem(redisKeys.userSessions(session.userId), id);
+    }
+    await redis.del(key);
+  }
+  await redis.del(redisKeys.refreshFamily(familyId), redisKeys.refreshFamilyAccessTokens(familyId));
 }
 
 /**
@@ -107,9 +179,11 @@ async function rotateRefreshToken(refreshTokenId) {
  * token's remaining life; there's no reason to remember a revocation past
  * the point the JWT itself would have expired anyway.
  */
-async function revokeAccessToken(tokenId, expUnixSeconds) {
+async function revokeAccessToken(tokenId, expUnixSeconds, userId) {
   const remaining = Math.max(expUnixSeconds - Math.floor(Date.now() / 1000), 1);
-  await getRedisClient().set(redisKeys.revokedAccessToken(tokenId), '1', 'EX', remaining);
+  const redis = getRedisClient();
+  await redis.set(redisKeys.revokedAccessToken(tokenId), '1', 'EX', remaining);
+  if (userId) await redis.hdel(redisKeys.userAccessTokens(userId), tokenId);
 }
 
 /**
@@ -127,9 +201,11 @@ async function deleteRefreshToken(refreshTokenId, userId) {
   if (userId) {
     const raw = await redis.get(key);
     if (!raw) return false;
-    if (JSON.parse(raw).userId !== userId) return false;
+    const session = JSON.parse(raw);
+    if (session.userId !== userId) return false;
     await redis.del(key);
     await redis.srem(redisKeys.userSessions(userId), refreshTokenId);
+    await redis.srem(redisKeys.refreshFamily(session.tokenFamilyId), refreshTokenId);
     return true;
   }
 
@@ -141,15 +217,22 @@ async function isAccessTokenRevoked(tokenId) {
   return value !== null;
 }
 
+async function isOrganizationSuspended(organizationId) {
+  return (await getRedisClient().get(`organization:suspended:${organizationId}`)) !== null;
+}
+
+async function isMembershipRevoked(principalId, organizationId) {
+  return (
+    (await getRedisClient().get(`organization:membership-revoked:${principalId}:${organizationId}`)) !== null
+  );
+}
+
 /**
  * Schema §11/§12: "Password reset succeeds → Invalidate existing sessions."
  * Previously missing entirely — a reset updated the password but left every
  * other active refresh session valid. Deletes every refresh token this user
- * currently has active, then clears the index itself. Does NOT revoke
- * already-issued access tokens individually (those aren't indexed per-user,
- * only per-tokenId) — they remain valid until their own natural expiry
- * (at most `ACCESS_TOKEN_TTL_SECONDS`), which is a known, bounded exposure
- * window worth being aware of, not a silent gap.
+ * currently has active, then clears the index itself and marks every
+ * unexpired access token in the per-user index as revoked.
  */
 async function invalidateAllUserSessions(userId) {
   const redis = getRedisClient();
@@ -159,7 +242,16 @@ async function invalidateAllUserSessions(userId) {
   if (refreshTokenIds.length > 0) {
     await redis.del(...refreshTokenIds.map((id) => redisKeys.refreshSession(id)));
   }
-  await redis.del(sessionSetKey);
+  const accessTokenIds = redisKeys.userAccessTokens(userId);
+  const accessTokens = await redis.hgetall(accessTokenIds);
+  const now = Math.floor(Date.now() / 1000);
+  for (const [tokenId, expiration] of Object.entries(accessTokens)) {
+    const remaining = Number(expiration) - now;
+    if (remaining > 0) {
+      await redis.set(redisKeys.revokedAccessToken(tokenId), '1', 'EX', remaining);
+    }
+  }
+  await redis.del(sessionSetKey, accessTokenIds);
 }
 
 module.exports = {
@@ -168,5 +260,8 @@ module.exports = {
   revokeAccessToken,
   deleteRefreshToken,
   isAccessTokenRevoked,
+  isOrganizationSuspended,
+  isMembershipRevoked,
   invalidateAllUserSessions,
+  revokeRefreshFamily,
 };

@@ -4,9 +4,11 @@ import type { Organization } from './organization.types.js';
 import type { AuthContext } from '../../security/auth.types.js';
 import type { IdempotencyStore } from '../../infrastructure/redis/idempotency.js';
 import type {
+  CreateOrganizationMembershipRequest,
   CreateOrganizationRequest,
   ListOrganizationsQuery,
   OrganizationIdParams,
+  OrganizationMembershipParams,
   UpdateOrganizationRequest,
   UpdateOrganizationStatusRequest,
 } from './organization.schemas.js';
@@ -38,9 +40,16 @@ export function createOrganizationController(
   list: RequestHandler;
   update: RequestHandler;
   updateStatus: RequestHandler;
+  retryProvisioning: RequestHandler;
+  createMembership: RequestHandler;
+  revokeMembership: RequestHandler;
 } {
   const actor = (response: { locals: Record<string, unknown> }): AuthContext =>
-    response.locals.auth as AuthContext;
+    ({
+      ...(response.locals.auth as AuthContext),
+      requestId: response.locals.requestId as string,
+      traceId: response.locals.traceId as string,
+    });
 
   return {
     create: async (_request, response) => {
@@ -86,6 +95,28 @@ export function createOrganizationController(
       const { status } = response.locals.validated.body as UpdateOrganizationStatusRequest;
       const organization = await service.updateOrganizationStatus(id, status, actor(response));
       response.status(200).json(toResponse(organization));
+    },
+    retryProvisioning: async (_request, response) => {
+      const { id } = response.locals.validated.params as OrganizationIdParams;
+      const organization = await service.retryInitialAdministratorProvisioning(
+        id,
+        actor(response),
+      );
+      response.status(200).json(toResponse(organization));
+    },
+    createMembership: async (_request, response) => {
+      const { id } = response.locals.validated.params as OrganizationIdParams;
+      const input = response.locals.validated.body as CreateOrganizationMembershipRequest;
+      const membership = await service.createMembership(id, input, actor(response));
+      response.status(201).json({
+        ...membership,
+        grantedAt: membership.grantedAt.toISOString(),
+      });
+    },
+    revokeMembership: async (_request, response) => {
+      const { id, principalUserId } = response.locals.validated.params as OrganizationMembershipParams;
+      await service.revokeMembership(id, principalUserId, actor(response));
+      response.status(204).send();
     },
   };
 }

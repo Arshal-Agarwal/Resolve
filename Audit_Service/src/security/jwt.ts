@@ -16,6 +16,7 @@ import type {
 interface ResolveJwtPayload extends JWTPayload {
   tenantId?: unknown;
   tokenId?: unknown;
+  principalId?: unknown;
   type?: unknown;
 }
 
@@ -35,7 +36,9 @@ async function toAuthContext(
     !tenantId.success ||
     !tokenId.success ||
     payload.type !== 'access' ||
-    typeof payload.exp !== 'number'
+    typeof payload.iat !== 'number' ||
+    typeof payload.exp !== 'number' ||
+    (payload.principalId !== undefined && typeof payload.principalId !== 'string')
   ) {
     throw invalidToken();
   }
@@ -51,11 +54,32 @@ async function toAuthContext(
     );
   }
   if (revoked) throw invalidToken();
+  try {
+    if (await revocationChecker.isTenantSuspended(tenantId.data)) {
+      throw new AppError(409, 'ORGANIZATION_INACTIVE', 'Organization is not active');
+    }
+    if (
+      await revocationChecker.isMembershipRevoked(
+        typeof payload.principalId === 'string' ? payload.principalId : userId.data,
+        tenantId.data,
+      )
+    ) {
+      throw new AppError(403, 'ORG_MEMBERSHIP_REVOKED', 'Organization membership is no longer active');
+    }
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    throw new AppError(
+      503,
+      'AUTH_STATE_UNAVAILABLE',
+      'Authentication state could not be verified',
+    );
+  }
 
   return {
     userId: userId.data,
     tenantId: tenantId.data,
     tokenId: tokenId.data,
+    ...(typeof payload.principalId === 'string' ? { principalId: payload.principalId } : {}),
   };
 }
 

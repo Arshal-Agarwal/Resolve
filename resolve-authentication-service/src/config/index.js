@@ -23,11 +23,13 @@ const config = {
   },
 
   dependencies: {
-    useMocks: toBool(process.env.USE_MOCKS ?? 'true'),
+    useMocks: toBool(process.env.USE_MOCKS ?? 'false'),
     userTeamServiceUrl: required('USER_TEAM_SERVICE_URL'),
     organizationServiceUrl: required('ORGANIZATION_SERVICE_URL'),
     rbacServiceUrl: required('RBAC_SERVICE_URL'),
     internalServiceToken: required('INTERNAL_SERVICE_TOKEN'),
+    internalJwtSecret: required('INTERNAL_JWT_SECRET'),
+    internalJwtIssuer: process.env.INTERNAL_JWT_ISSUER || 'resolve-internal-services',
   },
 
   jwt: {
@@ -35,6 +37,8 @@ const config = {
     issuer: process.env.JWT_ISSUER || 'resolve-authentication-service',
     privateKeyPath: process.env.JWT_PRIVATE_KEY_PATH || 'src/keys/private.pem',
     publicKeyPath: process.env.JWT_PUBLIC_KEY_PATH || 'src/keys/public.pem',
+    privateKeyPem: process.env.JWT_PRIVATE_KEY_PEM || '',
+    publicKeyPem: process.env.JWT_PUBLIC_KEY_PEM || '',
     accessTokenTtlSeconds: Number(process.env.ACCESS_TOKEN_TTL_SECONDS || 3600),
     refreshTokenTtlSeconds: Number(process.env.REFRESH_TOKEN_TTL_SECONDS || 2592000),
   },
@@ -56,6 +60,32 @@ const config = {
 
   passwordReset: {
     tokenTtlSeconds: Number(process.env.PASSWORD_RESET_TOKEN_TTL_SECONDS || 1800), // ~30 min, Contract §8
+  },
+  invitation: {
+    tokenTtlSeconds: Number(process.env.INVITATION_TOKEN_TTL_SECONDS || 259200),
+  },
+
+  sessionCookie: {
+    name: process.env.REFRESH_COOKIE_NAME || 'resolve_refresh',
+    secure: toBool(process.env.REFRESH_COOKIE_SECURE ?? (process.env.NODE_ENV === 'production' ? 'true' : 'false')),
+    sameSite: process.env.REFRESH_COOKIE_SAME_SITE || 'Lax',
+  },
+
+  web: {
+    allowedOrigins: (process.env.WEB_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+    baseUrl: process.env.WEB_BASE_URL || 'http://localhost:5173',
+  },
+
+  email: {
+    host: process.env.SMTP_HOST || 'localhost',
+    port: Number(process.env.SMTP_PORT || 1025),
+    secure: toBool(process.env.SMTP_SECURE ?? 'false'),
+    user: process.env.SMTP_USER || '',
+    password: process.env.SMTP_PASSWORD || '',
+    from: process.env.EMAIL_FROM || 'Resolve <no-reply@resolve.local>',
   },
 };
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../src/shared/errors.js';
 import {
   InternalOrganizationService,
@@ -20,6 +20,7 @@ function organization(overrides: Partial<Organization> = {}): Organization {
     name: 'Acme',
     slug: 'acme',
     status: OrganizationStatus.ACTIVE,
+    provisioningStatus: 'COMPLETE',
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -36,6 +37,19 @@ function repository(overrides: Partial<OrganizationRepository> = {}): Organizati
     update: async (_id, input) => organization({ ...current, ...input }),
     updateStatus: async (_id, status) => organization({ ...current, status }),
     list: async () => ({ items: [current], total: 1, page: 0, size: 20 }),
+    getInitialAdministratorEmail: async () => null,
+    getProvisioningStatus: async () => 'COMPLETE',
+    markProvisioningFailed: async () => undefined,
+    completeProvisioning: async () => current,
+    upsertMembership: async (input) => ({
+      principalUserId: input.principalUserId,
+      organizationId: input.organizationId,
+      profileUserId: input.profileUserId,
+      grantedAt: new Date(),
+    }),
+    revokeMembership: async () => false,
+    findMembership: async () => null,
+    listMemberships: async () => [],
     ...overrides,
   };
 }
@@ -43,17 +57,75 @@ function repository(overrides: Partial<OrganizationRepository> = {}): Organizati
 /** System Administrator adapter double; anyone else is a normal tenant user. */
 function authorization(administratorIds: string[] = ['admin']): AuthorizationService {
   const administrators = new Set(administratorIds);
-  return { isSystemAdministrator: async (userId) => administrators.has(userId) };
+  return { hasPermission: async (actor) => administrators.has(actor.userId) };
 }
+
+const integrations = {
+  provisioner: { async provisionInitialAdmin() { return { profileUserId: 'admin-profile' }; } },
+  identities: { async getUser() { return null; } },
+  tenantAccess: {
+    async isOrganizationSuspended() { return false; },
+    async isMembershipRevoked() { return false; },
+    async markOrganizationSuspended() {},
+    async clearOrganizationSuspended() {},
+    async markMembershipRevoked() {},
+    async clearMembershipRevoked() {},
+  },
+};
 
 const admin: AuthContext = { userId: 'admin', tenantId: 'system', tokenId: 'admin-token' };
 const tenantUser: AuthContext = { userId: 'user-a', tenantId: organizationId, tokenId: 'token-a' };
 
 describe('OrganizationService (public, tenant-scoped)', () => {
+  it('provisions the initial administrator before activating an organization', async () => {
+    const pending = organization({
+      status: OrganizationStatus.SUSPENDED,
+      provisioningStatus: 'PENDING',
+    });
+    const active = organization({ provisioningStatus: 'COMPLETE' });
+    const provisionInitialAdmin = vi.fn(async () => ({ profileUserId: 'admin-profile' }));
+    const upsertMembership = vi.fn(async (input: {
+      principalUserId: string; organizationId: string; profileUserId: string;
+    }) => ({ ...input, grantedAt: new Date() }));
+    const completeProvisioning = vi.fn(async () => active);
+    const service = new OrganizationService(
+      repository({
+        create: async () => pending,
+        getInitialAdministratorEmail: async () => 'admin@example.com',
+        upsertMembership,
+        completeProvisioning,
+      }),
+      authorization(),
+      {
+        ...integrations,
+        provisioner: { provisionInitialAdmin },
+      },
+    );
+
+    await expect(
+      service.createOrganization(
+        { name: 'Acme', slug: 'acme', initialAdministratorEmail: 'admin@example.com' },
+        admin,
+      ),
+    ).resolves.toEqual(active);
+    expect(provisionInitialAdmin).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId, email: 'admin@example.com' }),
+    );
+    expect(upsertMembership).toHaveBeenCalledWith(
+      expect.objectContaining({
+        principalUserId: 'admin-profile',
+        profileUserId: 'admin-profile',
+        organizationId,
+      }),
+    );
+    expect(completeProvisioning).toHaveBeenCalled();
+  });
+
   it('returns a not-found error for unknown organizations', async () => {
     const service = new OrganizationService(
       repository({ findById: async () => null }),
       authorization(),
+      integrations,
     );
 
     await expect(service.getOrganization(organizationId, admin)).rejects.toMatchObject({
@@ -66,9 +138,10 @@ describe('OrganizationService (public, tenant-scoped)', () => {
     const service = new OrganizationService(
       repository({ existsBySlug: async () => true }),
       authorization(),
+      integrations,
     );
 
-    await expect(service.createOrganization({ name: 'Acme', slug: 'acme' }, admin)).rejects.toEqual(
+    await expect(service.createOrganization({ name: 'Acme', slug: 'acme', initialAdministratorEmail: 'admin@example.com' }, admin)).rejects.toEqual(
       new AppError(409, 'ORG_SLUG_TAKEN', 'Organization slug is already in use'),
     );
   });
@@ -80,7 +153,7 @@ describe('OrganizationService (public, tenant-scoped)', () => {
       page: input.page,
       size: input.size,
     });
-    const service = new OrganizationService(repository({ list }), authorization());
+    const service = new OrganizationService(repository({ list }), authorization(), integrations);
 
     await expect(
       service.listOrganizations(
@@ -96,10 +169,10 @@ describe('OrganizationService (public, tenant-scoped)', () => {
   });
 
   it('rejects non-Administrators from every administrative operation', async () => {
-    const service = new OrganizationService(repository(), authorization());
+    const service = new OrganizationService(repository(), authorization(), integrations);
 
     await expect(
-      service.createOrganization({ name: 'Acme', slug: 'acme' }, tenantUser),
+      service.createOrganization({ name: 'Acme', slug: 'acme', initialAdministratorEmail: 'admin@example.com' }, tenantUser),
     ).rejects.toMatchObject({ statusCode: 403, code: 'ORG_FORBIDDEN' });
     await expect(
       service.listOrganizations(
@@ -116,7 +189,7 @@ describe('OrganizationService (public, tenant-scoped)', () => {
   });
 
   it('enforces tenant isolation on reads (FR-TEN-04)', async () => {
-    const service = new OrganizationService(repository(), authorization());
+    const service = new OrganizationService(repository(), authorization(), integrations);
 
     await expect(service.getOrganization(organizationId, tenantUser)).resolves.toMatchObject({
       id: organizationId,
@@ -131,6 +204,40 @@ describe('OrganizationService (public, tenant-scoped)', () => {
     await expect(service.getOrganization(organizationId, admin)).resolves.toMatchObject({
       id: organizationId,
     });
+  });
+
+  it('grants switching only for an active same-email profile in the target tenant', async () => {
+    const upsertMembership = vi.fn(async (input: {
+      principalUserId: string; organizationId: string; profileUserId: string;
+    }) => ({ ...input, grantedAt: new Date() }));
+    const clearMembershipRevoked = vi.fn(async () => undefined);
+    const service = new OrganizationService(
+      repository({ upsertMembership }),
+      authorization(['user-a']),
+      {
+        ...integrations,
+        identities: {
+          async getUser(userId) {
+            return {
+              id: userId,
+              organizationId: userId === 'profile-b' ? organizationId : 'tenant-a',
+              email: 'same@example.com',
+              status: 'ACTIVE',
+            };
+          },
+        },
+        tenantAccess: { ...integrations.tenantAccess, clearMembershipRevoked },
+      },
+    );
+
+    await service.createMembership(
+      organizationId,
+      { principalUserId: 'principal-a', profileUserId: 'profile-b' },
+      tenantUser,
+    );
+
+    expect(upsertMembership).toHaveBeenCalled();
+    expect(clearMembershipRevoked).toHaveBeenCalledWith('principal-a', organizationId);
   });
 });
 

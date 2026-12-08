@@ -12,10 +12,15 @@ const {
   mfaVerifySchema,
   mfaConfirmSchema,
   mfaDisableSchema,
+  createInvitationSchema,
+  acceptInvitationSchema,
+  switchOrganizationSchema,
 } = require('../validation/authSchemas');
 const requirePermission = require('../middleware/requirePermission');
+const requireBrowserOrigin = require('../middleware/browserRequest');
 
 const router = Router();
+router.use(requireBrowserOrigin);
 
 // POST /api/v1/auth/login — Contract §5. No auth required.
 router.post('/login', validateBody(loginSchema), controller.login);
@@ -32,6 +37,22 @@ router.post('/refresh', validateBody(refreshSchema), controller.refresh);
 
 // POST /api/v1/auth/logout — Contract §7. Requires a valid access token.
 router.post('/logout', authenticate, validateBody(logoutSchema), controller.logout);
+router.get('/session', authenticate, controller.getSession);
+router.post(
+  '/organizations/switch',
+  authenticate,
+  validateBody(switchOrganizationSchema),
+  controller.switchOrganization,
+);
+
+router.post(
+  '/invitations',
+  authenticate,
+  requirePermission('USER_CREATE'),
+  validateBody(createInvitationSchema),
+  controller.createInvitation,
+);
+router.post('/invitations/accept', validateBody(acceptInvitationSchema), controller.acceptInvitation);
 
 // POST /api/v1/auth/password-reset/request — Contract §8. No auth required.
 router.post(

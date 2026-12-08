@@ -1,8 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft, Eye, EyeOff, KeyRound, LockKeyhole, ShieldCheck } from "lucide-react";
 import { useState } from "react";
-import { DEMO_CREDENTIALS } from "@/lib/demo-auth-config";
-import { safeInternalRedirect, useDemoAuth } from "@/lib/demo-auth-context";
+import { safeInternalRedirect, useAuth } from "@/lib/auth-context";
 
 export const Route = createFileRoute("/login")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -19,9 +18,11 @@ export const Route = createFileRoute("/login")({
 
 function LoginPage() {
   const { redirect } = Route.useSearch();
-  const { login } = useDemoAuth();
-  const [username, setUsername] = useState("");
+  const { login, verifyMfa, mfaRequired } = useAuth();
+  const [email, setEmail] = useState("");
+  const [organizationSlug, setOrganizationSlug] = useState("");
   const [password, setPassword] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -30,15 +31,21 @@ function LoginPage() {
     event.preventDefault();
     setError("");
     setLoading(true);
-    await new Promise((resolve) => window.setTimeout(resolve, 350));
-
-    if (login(username, password)) {
+    try {
+      if (mfaRequired) {
+        await verifyMfa(mfaCode);
+      } else {
+        const requiresMfa = await login(email, password, organizationSlug);
+        if (requiresMfa) {
+          setLoading(false);
+          return;
+        }
+      }
       window.location.assign(safeInternalRedirect(redirect));
-      return;
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Sign-in failed.");
+      setLoading(false);
     }
-
-    setError("The email or password is incorrect. Check the demo credentials and try again.");
-    setLoading(false);
   };
 
   return (
@@ -59,7 +66,7 @@ function LoginPage() {
             <ArrowLeft className="size-4" /> Back to Resolve
           </Link>
           <div className="flex items-center gap-2 text-[10px] font-mono uppercase tracking-[0.16em] text-slate-500">
-            <ShieldCheck className="size-4 text-cyan-200" /> DEMO ENVIRONMENT
+            <ShieldCheck className="size-4 text-cyan-200" /> SECURE SIGN IN
           </div>
         </div>
 
@@ -79,56 +86,94 @@ function LoginPage() {
               Secure Access Portal
             </h1>
             <p className="mt-2 text-sm leading-6 text-slate-400">
-              Sign in to continue to the Resolve operations workspace.
+              Authenticate to continue to the Resolve operations workspace.
             </p>
           </div>
 
           <form onSubmit={submit} className="mt-7 space-y-4">
-            <label className="block">
-              <span className="text-xs font-medium text-slate-300">Username or email</span>
-              <span className="relative mt-2 block">
-                <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" />
+            {mfaRequired ? (
+              <label className="block">
+                <span className="text-xs font-medium text-slate-300">Authenticator code</span>
                 <input
-                  type="email"
-                  name="username"
-                  autoComplete="username"
+                  type="text"
+                  name="mfaCode"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
                   required
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  placeholder="name@organization.com"
-                  className="w-full rounded-lg border border-white/[0.12] bg-[#080e18] py-3 pl-10 pr-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-cyan-200/50 focus:ring-2 focus:ring-cyan-200/10"
+                  value={mfaCode}
+                  onChange={(event) => setMfaCode(event.target.value)}
+                  placeholder="6-digit code"
+                  className="mt-2 w-full rounded-lg border border-white/[0.12] bg-[#080e18] px-3 py-3 text-sm text-white outline-none focus:border-cyan-200/50 focus:ring-2 focus:ring-cyan-200/10"
                 />
-              </span>
-            </label>
-
-            <div>
-              <label htmlFor="demo-password" className="text-xs font-medium text-slate-300">
-                Password
               </label>
-              <span className="relative mt-2 block">
-                <LockKeyhole className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" />
-                <input
-                  id="demo-password"
-                  type={showPassword ? "text" : "password"}
-                  name="password"
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="Enter your password"
-                  className="w-full rounded-lg border border-white/[0.12] bg-[#080e18] py-3 pl-10 pr-12 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-cyan-200/50 focus:ring-2 focus:ring-cyan-200/10"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((shown) => !shown)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-pressed={showPassword}
-                  className="absolute right-2 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-md text-slate-400 transition hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
-                >
-                  {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                </button>
-              </span>
-            </div>
+            ) : (
+              <>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-300">Email</span>
+                  <span className="relative mt-2 block">
+                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" />
+                    <input
+                      type="email"
+                      name="email"
+                      autoComplete="username"
+                      required
+                      value={email}
+                      onChange={(event) => setEmail(event.target.value)}
+                      placeholder="name@organization.com"
+                      className="w-full rounded-lg border border-white/[0.12] bg-[#080e18] py-3 pl-10 pr-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-cyan-200/50 focus:ring-2 focus:ring-cyan-200/10"
+                    />
+                  </span>
+                </label>
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-300">Organization slug</span>
+                  <input
+                    type="text"
+                    name="organizationSlug"
+                    autoComplete="organization"
+                    required
+                    value={organizationSlug}
+                    onChange={(event) => setOrganizationSlug(event.target.value)}
+                    placeholder="your-organization"
+                    className="mt-2 w-full rounded-lg border border-white/[0.12] bg-[#080e18] px-3 py-3 text-sm text-white outline-none focus:border-cyan-200/50 focus:ring-2 focus:ring-cyan-200/10"
+                  />
+                </label>
+                <div>
+                  <label htmlFor="password" className="text-xs font-medium text-slate-300">
+                    Password
+                  </label>
+                  <span className="relative mt-2 block">
+                    <LockKeyhole className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500" />
+                    <input
+                      id="password"
+                      type={showPassword ? "text" : "password"}
+                      name="password"
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="Enter your password"
+                      className="w-full rounded-lg border border-white/[0.12] bg-[#080e18] py-3 pl-10 pr-12 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-cyan-200/50 focus:ring-2 focus:ring-cyan-200/10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((shown) => !shown)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      aria-pressed={showPassword}
+                      className="absolute right-2 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-md text-slate-400 transition hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+                    >
+                      {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                    </button>
+                  </span>
+                </div>
+                <div className="text-right">
+                  <Link to="/forgot-password" className="text-xs text-cyan-200 hover:text-cyan-100">
+                    Forgot password?
+                  </Link>
+                </div>
+              </>
+            )}
 
             {error && (
               <p
@@ -151,28 +196,16 @@ function LoginPage() {
                 </>
               ) : (
                 <>
-                  <LockKeyhole className="size-4" /> Sign in to Resolve
+                  <LockKeyhole className="size-4" />{" "}
+                  {mfaRequired ? "Verify and continue" : "Sign in to Resolve"}
                 </>
               )}
             </button>
           </form>
 
-          <div className="mt-6 rounded-lg border border-white/[0.08] bg-white/[0.025] p-3.5">
-            <p className="font-mono text-[9px] uppercase tracking-[0.15em] text-slate-500">
-              Demonstration credentials
-            </p>
-            <p className="mt-2 text-xs text-slate-300">
-              <span className="text-slate-500">User</span>
-              <span className="ml-2 font-mono">{DEMO_CREDENTIALS.username}</span>
-            </p>
-            <p className="mt-1 text-xs text-slate-300">
-              <span className="text-slate-500">Pass</span>
-              <span className="ml-2 font-mono">{DEMO_CREDENTIALS.password}</span>
-            </p>
-          </div>
           <p className="mt-5 text-center text-[11px] leading-5 text-slate-500">
-            Demo-only access gate. Credentials are checked in this browser and do not represent
-            production authentication.
+            Authentication is verified by Resolve Identity Services. Session refresh credentials are
+            secured in an HTTP-only cookie.
           </p>
         </section>
         <p className="mt-5 text-center text-[10px] font-mono uppercase tracking-[0.14em] text-slate-600">

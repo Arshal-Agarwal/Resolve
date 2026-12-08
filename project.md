@@ -28,7 +28,7 @@ Top-level entries:
 
 | File | Contents and purpose |
 |---|---|
-| `create-topics.sh` | Idempotently provisions ten main Resolve Kafka topics and ten matching `.dlq` topics. Main topics use six partitions; DLQ topics use one partition. It uses `rpk` and may be run inside the Redpanda/Kafka container or standalone with Docker exec. |
+| `create-topics.sh` | Idempotently provisions 21 main Resolve Kafka topics and 21 matching `.dlq` topics. Main topics use six partitions; DLQ topics use one partition. It uses `rpk` and may be run inside the Redpanda/Kafka container or standalone with Docker exec. |
 
 The script provisions:
 
@@ -42,8 +42,19 @@ The script provisions:
 - `resolve.document.scanned`
 - `resolve.approval.requested`
 - `resolve.approval.completed`
+- `resolve.user.created`
+- `resolve.user.updated`
+- `resolve.user.statuschanged`
+- `resolve.user.invitationrequested`
+- `resolve.user.roleassigned`
+- `resolve.user.rolerevoked`
+- `resolve.team.created`
+- `resolve.team.updated`
+- `resolve.team.archived`
+- `resolve.team.memberadded`
+- `resolve.team.memberremoved`
 
-It also provisions one `.dlq` topic for each of the ten main topics.
+It also provisions one `.dlq` topic for each of the 21 main topics.
 
 ## 3. Organization Service
 
@@ -714,7 +725,7 @@ Each main topic has a matching `.dlq` topic in the provisioning script.
 
 Document events are the clearest implemented outbox example: document metadata and an outbox row commit in one transaction; a relay publishes PENDING rows asynchronously.
 
-Audit consumes all ten canonical domain topics. Case and workflow services are documented as producers but are not present as implemented code in this repository.
+Audit consumes all 21 documented event topics, including User & Team and RBAC administrative events. Case and workflow services are documented as producers but are not present as implemented code in this repository.
 
 ## 13. Database ownership
 

@@ -30,6 +30,20 @@ const FIXTURE_USER = {
   plaintextPassword: 'TempPass!2026', // mock-only convenience, never a real field
 };
 
+const FIXTURE_OTHER_ORG = {
+  id: '4fa85f64-5717-4562-b3fc-2c963f66afa6',
+  name: 'Northwind Group',
+  slug: 'northwind',
+  status: 'ACTIVE',
+};
+
+const FIXTURE_OTHER_USER = {
+  id: '8e1071ea-9a3b-4a2f-9e2e-1a2b3c4d5e6f',
+  organizationId: FIXTURE_OTHER_ORG.id,
+  email: FIXTURE_USER.email,
+  status: 'ACTIVE',
+};
+
 function buildUserTeamMock() {
   const app = express();
   app.use(express.json());
@@ -41,6 +55,20 @@ function buildUserTeamMock() {
       return res.status(200).json({ userId: FIXTURE_USER.id, status: FIXTURE_USER.status });
     }
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found' } });
+  });
+
+  app.get('/internal/v1/users/:id', (req, res) => {
+    if (![FIXTURE_USER.id, FIXTURE_OTHER_USER.id].includes(req.params.id)) {
+      return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'User not found' } });
+    }
+    const user = req.params.id === FIXTURE_USER.id ? FIXTURE_USER : FIXTURE_OTHER_USER;
+    return res.status(200).json({
+      id: user.id,
+      organizationId: user.organizationId,
+      fullName: 'Jane Doe',
+      email: user.email,
+      status: user.status,
+    });
   });
 
   // POST /internal/v1/users/:id/verify-credentials  — §14.2
@@ -72,9 +100,40 @@ function buildOrganizationMock() {
   const app = express();
   app.use(express.json());
 
+  app.get('/internal/v1/organizations/memberships/:principalUserId', (req, res) => {
+    if (req.params.principalUserId !== FIXTURE_USER.id) {
+      return res.status(200).json({ memberships: [] });
+    }
+    return res.status(200).json({
+      memberships: [
+        { profileUserId: FIXTURE_USER.id, organization: FIXTURE_ORG },
+        { profileUserId: FIXTURE_OTHER_USER.id, organization: FIXTURE_OTHER_ORG },
+      ],
+    });
+  });
+
+  app.get('/internal/v1/organizations/:id/memberships/:principalUserId', (req, res) => {
+    if (
+      req.params.id === FIXTURE_OTHER_ORG.id &&
+      req.params.principalUserId === FIXTURE_USER.id
+    ) {
+      return res.status(200).json({
+        profileUserId: FIXTURE_OTHER_USER.id,
+        organization: FIXTURE_OTHER_ORG,
+      });
+    }
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Membership not found' } });
+  });
+
   // GET /internal/v1/organizations/by-slug/:slug  — §14.0
   app.get('/internal/v1/organizations/by-slug/:slug', (req, res) => {
     if (req.params.slug === FIXTURE_ORG.slug) return res.status(200).json(FIXTURE_ORG);
+    if (req.params.slug === FIXTURE_OTHER_ORG.slug) return res.status(200).json(FIXTURE_OTHER_ORG);
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Organization not found' } });
+  });
+  app.get('/internal/v1/organizations/:id', (req, res) => {
+    if (req.params.id === FIXTURE_ORG.id) return res.status(200).json(FIXTURE_ORG);
+    if (req.params.id === FIXTURE_OTHER_ORG.id) return res.status(200).json(FIXTURE_OTHER_ORG);
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Organization not found' } });
   });
 
@@ -94,6 +153,14 @@ const FIXTURE_ADMIN_USER_ID = 'aaaa1111-aaaa-1111-aaaa-111111111111';
 function buildRbacMock() {
   const app = express();
   app.use(express.json());
+
+  app.get('/api/v1/rbac/users/:userId/permissions', (req, res) => {
+    return res.status(200).json({
+      userId: req.params.userId,
+      organizationId: FIXTURE_ORG.id,
+      permissions: ['CASE_READ'],
+    });
+  });
 
   app.post('/internal/v1/authz/check', (req, res) => {
     const { userId, permission } = req.body || {};
@@ -127,6 +194,8 @@ module.exports = {
   buildOrganizationMock,
   buildRbacMock,
   FIXTURE_ORG,
+  FIXTURE_OTHER_ORG,
   FIXTURE_USER,
+  FIXTURE_OTHER_USER,
   FIXTURE_ADMIN_USER_ID,
 };

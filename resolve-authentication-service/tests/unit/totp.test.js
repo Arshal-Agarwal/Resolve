@@ -4,7 +4,7 @@ describe('TOTP (RFC 6238 compatible)', () => {
   it('generates and verifies six-digit codes', () => {
     const secret = totp.generateSecret();
     const code = totp.codeForCounter(secret, Math.floor(Date.now() / 30000));
-    expect(code).toMatch(/^\\d{6}$/);
+    expect(code).toMatch(/^\d{6}$/);
     expect(totp.verifyCode(secret, code)).not.toBeNull();
   });
 

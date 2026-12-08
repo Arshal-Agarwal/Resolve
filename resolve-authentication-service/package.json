@@ -9,16 +9,18 @@
   },
   "main": "src/server.js",
   "jest": {
-    "setupFiles": ["<rootDir>/tests/setup/testEnv.js"]
+    "setupFiles": [
+      "<rootDir>/tests/setup/testEnv.js"
+    ]
   },
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "mocks": "node mocks/server.js",
-    "test": "jest --runInBand",
-    "test:unit": "jest --runInBand tests/unit",
-    "test:integration": "jest --runInBand tests/integration",
-    "test:watch": "jest --watch",
+    "test": "jest --config jest.config.js --runInBand",
+    "test:unit": "jest --config jest.config.js --runInBand tests/unit",
+    "test:integration": "jest --config jest.config.js --runInBand tests/integration",
+    "test:watch": "jest --config jest.config.js --watch",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
@@ -35,6 +37,7 @@
     "jose": "^5.9.6",
     "js-yaml": "^5.4.1",
     "morgan": "^1.10.0",
+    "nodemailer": "^10.6.4",
     "pino": "^9.5.0",
     "pino-http": "^10.3.0",
     "swagger-ui-express": "^5.0.1",

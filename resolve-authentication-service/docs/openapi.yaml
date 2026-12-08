@@ -19,6 +19,8 @@ servers:
 tags:
   - name: Health
   - name: Auth
+  - name: Sessions
+  - name: Invitations
   - name: MFA
   - name: Token Settings
   - name: JWKS
@@ -79,10 +81,14 @@ paths:
             schema: { $ref: '#/components/schemas/LoginRequest' }
       responses:
         '200':
-          description: Success — tokens issued
+          description: Success — access token issued; browser clients receive refresh token as an HTTP-only cookie
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TokenResponse' }
+          headers:
+            Set-Cookie:
+              description: Browser clients only. HTTP-only refresh cookie scoped to /api/v1/auth.
+              schema: { type: string }
         '202':
           description: MFA required; complete the second factor using the MFA verification endpoint.
           content:
@@ -107,25 +113,29 @@ paths:
   /api/v1/auth/refresh:
     post:
       tags: [Auth]
-      summary: Exchange a refresh token for a new access/refresh pair (rotation)
+      summary: Rotate a refresh token for a new access token
+      description: Browser clients send the refresh cookie; server clients send the opaque refreshToken in the request body.
       x-status: implemented
       x-phase: 2 (Must)
       security: []
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
               type: object
-              required: [refreshToken]
               properties:
                 refreshToken: { type: string }
       responses:
         '200':
-          description: New token pair issued; old refresh token invalidated
+          description: New token pair issued; browser clients receive the rotated refresh token as an HTTP-only cookie
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TokenResponse' }
+          headers:
+            Set-Cookie:
+              description: Browser clients only. HTTP-only refresh cookie scoped to /api/v1/auth.
+              schema: { type: string }
         '401':
           description: Refresh token invalid, expired, or already used
           content:
@@ -135,7 +145,7 @@ paths:
   /api/v1/auth/logout:
     post:
       tags: [Auth]
-      summary: Revoke the current access token (and optionally its paired refresh token)
+      summary: Revoke the current access token and browser refresh cookie
       x-status: implemented
       x-phase: 2 (Must)
       security: [{ bearerAuth: [] }]
@@ -150,24 +160,142 @@ paths:
                   { type: string, description: 'Optional — also invalidates the paired refresh token' }
       responses:
         '204':
-          description: Revoked
+          description: Revoked; browser refresh cookie is cleared
+          headers:
+            Set-Cookie:
+              description: Browser clients only. Expires the HTTP-only refresh cookie.
+              schema: { type: string }
         '401':
           description: Already-invalid token
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /api/v1/auth/session:
+    get:
+      tags: [Sessions]
+      summary: Return the authenticated profile and effective RBAC permissions
+      description: The effective permission codes are resolved from RBAC for this access token and are not embedded in the JWT.
+      x-status: implemented
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Authenticated user profile and current permission codes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionResponse' }
+        '401':
+          description: Missing, expired, revoked, or invalid access token
+        '403':
+          description: User is disabled or an explicit tenant membership was revoked
+        '409':
+          description: Organization is suspended
+        '503':
+          description: User, Organization, or RBAC dependency unavailable
+
+  /api/v1/auth/organizations/switch:
+    post:
+      tags: [Sessions]
+      summary: Switch to an explicitly authorized organization
+      description: Requires an active profile mapping recorded by Organization Service; browser-selected tenant IDs are never trusted without this lookup.
+      x-status: implemented
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organizationId]
+              properties:
+                organizationId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: New tenant-scoped session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+          headers:
+            Set-Cookie:
+              description: Browser clients receive a rotated HTTP-only refresh cookie.
+              schema: { type: string }
+        '400':
+          description: Invalid organization identifier
+        '401':
+          description: Missing, expired, revoked, or invalid access token
+        '403':
+          description: No active explicit membership, or the requested organization is not active
+        '503':
+          description: User, Organization, or Authentication dependency unavailable
+
+  /api/v1/auth/invitations:
+    post:
+      tags: [Invitations]
+      summary: Send a one-time password-setup invitation to an existing user
+      description: Requires USER_CREATE permission. User & Team remains the owner of user provisioning.
+      x-status: implemented
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: string, format: uuid }
+      responses:
+        '202':
+          description: Invitation token issued and delivery accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, expiresIn]
+                properties:
+                  status: { type: string, enum: [accepted] }
+                  expiresIn: { type: integer, description: Invitation token lifetime in seconds }
+        '403':
+          description: Missing USER_CREATE permission
+        '503':
+          description: Email delivery unavailable
+
+  /api/v1/auth/invitations/accept:
+    post:
+      tags: [Invitations]
+      summary: Set a password with a one-time invitation token
+      x-status: implemented
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invitationToken, newPassword]
+              properties:
+                invitationToken: { type: string }
+                newPassword: { type: string, format: password, minLength: 8 }
+      responses:
+        '200':
+          description: Password set; access token issued and refresh credential stored in HTTP-only cookie for browser clients
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+          headers:
+            Set-Cookie:
+              description: Browser clients only. HTTP-only refresh cookie scoped to /api/v1/auth.
+              schema: { type: string }
+        '400':
+          description: Invitation token invalid, expired, or already used
+        '403':
+          description: User or organization is inactive
+
   /api/v1/auth/password-reset/request:
     post:
       tags: [Auth]
       summary: Request a password-reset link (always 202 — never reveals account existence)
-      description: |
-        Generates and stores a single-use reset token when the account exists.
-        **Known gap (flagged in Contract §8):** this service has no synchronous
-        email/notification capability, so nothing is actually delivered to the
-        user yet — the token is only logged server-side for local dev/QA. This
-        is a cross-team dependency on Notification Service exposing a
-        synchronous send-email endpoint, not a bug in this service.
+      description: Generates a single-use reset token and sends a reset link through the configured SMTP transport. The response remains generic to prevent account enumeration; delivery failures are logged and do not change the 202 response.
       x-status: implemented
       x-phase: 3 (Should)
       security: []
@@ -295,10 +423,14 @@ paths:
                 code: { type: string, pattern: '^\\d{6}$' }
       responses:
         '200':
-          description: Normal access and refresh token pair
+          description: Access token issued; browser clients receive refresh credentials as an HTTP-only cookie
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TokenResponse' }
+          headers:
+            Set-Cookie:
+              description: Browser clients only. HTTP-only refresh cookie scoped to /api/v1/auth.
+              schema: { type: string }
         '401':
           description: Invalid code or expired challenge
 
@@ -398,9 +530,36 @@ components:
       type: object
       properties:
         accessToken: { type: string, description: 'RS256 JWT, see Contracts §3 for claim shape' }
-        refreshToken: { type: string, description: 'Opaque UUID, not a JWT' }
+        refreshToken: { type: string, description: 'Opaque UUID for non-browser clients; omitted for browser clients' }
         tokenType: { type: string, example: Bearer }
         expiresIn: { type: integer, example: 3600 }
+
+    SessionResponse:
+      type: object
+      required: [user, organizations, expiresAt]
+      properties:
+        user:
+          type: object
+          required: [id, organizationId, email, fullName, permissions]
+          properties:
+            id: { type: string, format: uuid }
+            organizationId: { type: string, format: uuid }
+            email: { type: string, format: email }
+            fullName: { type: string }
+            permissions:
+              type: array
+              items: { type: string }
+        organizations:
+          type: array
+          items:
+            type: object
+            required: [id, name, slug, status]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              slug: { type: string }
+              status: { type: string, enum: [ACTIVE, SUSPENDED] }
+        expiresAt: { type: string, format: date-time }
 
     MfaChallengeResponse:
       type: object

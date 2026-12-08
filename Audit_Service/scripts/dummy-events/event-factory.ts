@@ -10,10 +10,10 @@ export interface DummyEvent {
   eventVersion: number;
   tenantId: string;
   actorId: string | null;
-  resourceType: 'CASE' | 'TASK' | 'DOCUMENT' | 'APPROVAL';
+  resourceType: 'ORGANIZATION' | 'USER' | 'TEAM' | 'CASE' | 'TASK' | 'DOCUMENT' | 'APPROVAL';
   resourceId: string;
   timestamp: string;
-  metadata: Record<string, string | null>;
+  metadata: Record<string, unknown>;
 }
 
 export interface DummyKafkaRecord {
@@ -36,6 +36,7 @@ interface RelatedResources {
   taskId: string;
   documentId: string;
   approvalId: string;
+  roleId: string;
 }
 
 function createRelatedResources(): RelatedResources {
@@ -48,6 +49,7 @@ function createRelatedResources(): RelatedResources {
     taskId: randomUUID(),
     documentId: randomUUID(),
     approvalId: randomUUID(),
+    roleId: randomUUID(),
   };
 }
 
@@ -66,6 +68,142 @@ function createEvent(
   };
 
   switch (eventType) {
+    case 'OrganizationCreated':
+      return {
+        ...common,
+        resourceType: 'ORGANIZATION',
+        resourceId: resources.tenantId,
+        metadata: { organizationId: resources.tenantId, name: 'Sample organization', slug: 'sample-organization' },
+      };
+    case 'OrganizationUpdated':
+      return {
+        ...common,
+        resourceType: 'ORGANIZATION',
+        resourceId: resources.tenantId,
+        metadata: { organizationId: resources.tenantId, changedFields: ['name'] },
+      };
+    case 'OrganizationStatusChanged':
+      return {
+        ...common,
+        resourceType: 'ORGANIZATION',
+        resourceId: resources.tenantId,
+        metadata: { organizationId: resources.tenantId, previousStatus: 'SUSPENDED', newStatus: 'ACTIVE' },
+      };
+    case 'OrganizationProvisioningFailed':
+      return {
+        ...common,
+        resourceType: 'ORGANIZATION',
+        resourceId: resources.tenantId,
+        metadata: { organizationId: resources.tenantId },
+      };
+    case 'OrganizationMembershipGranted':
+      return {
+        ...common,
+        resourceType: 'ORGANIZATION',
+        resourceId: resources.tenantId,
+        metadata: {
+          organizationId: resources.tenantId,
+          principalUserId: resources.actorId,
+          profileUserId: resources.assigneeId,
+        },
+      };
+    case 'OrganizationMembershipRevoked':
+      return {
+        ...common,
+        resourceType: 'ORGANIZATION',
+        resourceId: resources.tenantId,
+        metadata: { organizationId: resources.tenantId, principalUserId: resources.actorId },
+      };
+    case 'UserCreated':
+      return {
+        ...common,
+        resourceType: 'USER',
+        resourceId: resources.actorId,
+        metadata: { userId: resources.actorId, status: 'ACTIVE' },
+      };
+    case 'UserUpdated':
+      return {
+        ...common,
+        resourceType: 'USER',
+        resourceId: resources.actorId,
+        metadata: { userId: resources.actorId, changedFields: ['fullName'] },
+      };
+    case 'UserStatusChanged':
+      return {
+        ...common,
+        resourceType: 'USER',
+        resourceId: resources.actorId,
+        metadata: {
+          userId: resources.actorId,
+          previousStatus: 'ACTIVE',
+          newStatus: 'INACTIVE',
+        },
+      };
+    case 'UserInvitationRequested':
+      return {
+        ...common,
+        resourceType: 'USER',
+        resourceId: resources.actorId,
+        metadata: { userId: resources.actorId, deliveryStatus: 'SENT' },
+      };
+    case 'UserRoleAssigned':
+      return {
+        ...common,
+        resourceType: 'USER',
+        resourceId: resources.actorId,
+        metadata: {
+          userId: resources.actorId,
+          roleId: resources.roleId,
+          isPrimary: true,
+        },
+      };
+    case 'UserRoleRevoked':
+      return {
+        ...common,
+        resourceType: 'USER',
+        resourceId: resources.actorId,
+        metadata: {
+          userId: resources.actorId,
+          roleId: resources.roleId,
+          wasPrimary: true,
+          promotedRoleId: null,
+        },
+      };
+    case 'TeamCreated':
+      return {
+        ...common,
+        resourceType: 'TEAM',
+        resourceId: resources.teamId,
+        metadata: { teamId: resources.teamId, name: 'Sample team' },
+      };
+    case 'TeamUpdated':
+      return {
+        ...common,
+        resourceType: 'TEAM',
+        resourceId: resources.teamId,
+        metadata: { teamId: resources.teamId, changedFields: ['description'] },
+      };
+    case 'TeamArchived':
+      return {
+        ...common,
+        resourceType: 'TEAM',
+        resourceId: resources.teamId,
+        metadata: { teamId: resources.teamId, name: 'Sample team', memberCount: 1 },
+      };
+    case 'TeamMemberAdded':
+      return {
+        ...common,
+        resourceType: 'TEAM',
+        resourceId: resources.teamId,
+        metadata: { teamId: resources.teamId, userId: resources.actorId, isPrimary: true },
+      };
+    case 'TeamMemberRemoved':
+      return {
+        ...common,
+        resourceType: 'TEAM',
+        resourceId: resources.teamId,
+        metadata: { teamId: resources.teamId, userId: resources.actorId, wasPrimary: true },
+      };
     case 'CaseCreated':
       return {
         ...common,

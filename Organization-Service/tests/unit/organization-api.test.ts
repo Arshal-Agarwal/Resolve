@@ -8,6 +8,7 @@ import {
   type Organization,
   type OrganizationListResult,
 } from '../../src/modules/organization/organization.types.js';
+import type { CreateOrganizationInput, OrganizationMembershipView } from '../../src/modules/organization/organization.types.js';
 import { loadConfig } from '../../src/config/env.js';
 import type { AuthContext, AuthorizationService } from '../../src/security/auth.types.js';
 import type { JwtVerifier } from '../../src/security/jwt.js';
@@ -24,7 +25,7 @@ const config = loadConfig({
 class InMemoryOrganizationRepository implements OrganizationRepository {
   private readonly organizations = new Map<string, Organization>();
 
-  async create(input: { name: string; slug: string }): Promise<Organization> {
+  async create(input: CreateOrganizationInput): Promise<Organization> {
     if (await this.existsBySlug(input.slug)) {
       // Mirrors the MySQL unique constraint surfaced by Prisma as P2002.
       throw Object.assign(new Error('unique slug constraint'), { code: 'P2002' });
@@ -35,6 +36,7 @@ class InMemoryOrganizationRepository implements OrganizationRepository {
       name: input.name,
       slug: input.slug,
       status: OrganizationStatus.ACTIVE,
+      provisioningStatus: 'COMPLETE',
       createdAt: now,
       updatedAt: now,
     };
@@ -106,6 +108,23 @@ class InMemoryOrganizationRepository implements OrganizationRepository {
       size: input.size,
     };
   }
+
+  async getInitialAdministratorEmail(): Promise<string | null> { return null; }
+  async getProvisioningStatus(): Promise<'COMPLETE'> { return 'COMPLETE'; }
+  async markProvisioningFailed(): Promise<void> {}
+  async completeProvisioning(id: string): Promise<Organization> {
+    const organization = await this.findById(id);
+    if (!organization) throw new Error('organization not found');
+    return organization;
+  }
+  async upsertMembership(input: {
+    principalUserId: string; organizationId: string; profileUserId: string;
+  }) {
+    return { ...input, grantedAt: new Date() };
+  }
+  async revokeMembership(): Promise<boolean> { return false; }
+  async findMembership(): Promise<null> { return null; }
+  async listMemberships(): Promise<OrganizationMembershipView[]> { return []; }
 }
 
 function createTestApp(repository = new InMemoryOrganizationRepository()) {
@@ -116,7 +135,19 @@ function createTestApp(repository = new InMemoryOrganizationRepository()) {
   };
   const jwtVerifier: JwtVerifier = { verify: async () => auth };
   const authorizationService: AuthorizationService = {
-    isSystemAdministrator: async (userId) => userId === 'system-admin',
+    hasPermission: async (actor) => actor.userId === 'system-admin',
+  };
+  const organizationIntegrations = {
+    provisioner: { async provisionInitialAdmin() { return { profileUserId: randomUUID() }; } },
+    identities: { async getUser() { return null; } },
+    tenantAccess: {
+      async isOrganizationSuspended() { return false; },
+      async isMembershipRevoked() { return false; },
+      async markOrganizationSuspended() {},
+      async clearOrganizationSuspended() {},
+      async markMembershipRevoked() {},
+      async clearMembershipRevoked() {},
+    },
   };
   return createApp(config, {
     checkDatabase: async () => undefined,
@@ -124,6 +155,7 @@ function createTestApp(repository = new InMemoryOrganizationRepository()) {
     organizationRepository: repository,
     jwtVerifier,
     authorizationService,
+    organizationIntegrations,
   });
 }
 
@@ -143,6 +175,7 @@ describe('organization API', () => {
     const response = await apiRequest(createTestApp(), 'post', '/api/v1/organizations').send({
       name: 'Acme Bank',
       slug: 'acme-bank',
+      initialAdministratorEmail: 'admin@example.com',
     });
 
     expect(response.status).toBe(201);
@@ -185,6 +218,7 @@ describe('organization API', () => {
       apiRequest(app, 'post', '/api/v1/organizations').send({
         name: 'Acme Bank',
         slug: 'same-slug',
+        initialAdministratorEmail: 'admin@example.com',
       }),
     );
     const responses = await Promise.all(requests);
@@ -198,6 +232,7 @@ describe('organization API', () => {
     const created = await apiRequest(app, 'post', '/api/v1/organizations').send({
       name: 'Acme',
       slug: 'acme',
+      initialAdministratorEmail: 'admin@example.com',
     });
     const found = await apiRequest(app, 'get', `/api/v1/organizations/${created.body.id}`);
     const unknown = await apiRequest(app, 'get', `/api/v1/organizations/${randomUUID()}`);
@@ -215,6 +250,7 @@ describe('organization API', () => {
     const created = await apiRequest(app, 'post', '/api/v1/organizations').send({
       name: 'Acme',
       slug: 'acme',
+      initialAdministratorEmail: 'admin@example.com',
     });
     const response = await apiRequest(
       app,
@@ -236,10 +272,12 @@ describe('organization API', () => {
     const first = await apiRequest(app, 'post', '/api/v1/organizations').send({
       name: 'First',
       slug: 'first',
+      initialAdministratorEmail: 'first@example.com',
     });
     const second = await apiRequest(app, 'post', '/api/v1/organizations').send({
       name: 'Second',
       slug: 'second',
+      initialAdministratorEmail: 'second@example.com',
     });
     const duplicate = await apiRequest(
       app,
@@ -273,10 +311,15 @@ describe('organization API', () => {
 
   it('lists with database-shaped pagination, filters, and sorting', async () => {
     const app = createTestApp();
-    await apiRequest(app, 'post', '/api/v1/organizations').send({ name: 'Bravo', slug: 'bravo' });
+    await apiRequest(app, 'post', '/api/v1/organizations').send({
+      name: 'Bravo',
+      slug: 'bravo',
+      initialAdministratorEmail: 'admin@example.com',
+    });
     const second = await apiRequest(app, 'post', '/api/v1/organizations').send({
       name: 'Alpha',
       slug: 'alpha',
+      initialAdministratorEmail: 'alpha@example.com',
     });
     await apiRequest(app, 'patch', `/api/v1/organizations/${second.body.id}/status`).send({
       status: 'SUSPENDED',

@@ -3,7 +3,7 @@ import { getAuditEventTypes } from './audit-event.schema.js';
 import type { AuditQuery, AuditResourceType, AuditSortField, SortDirection } from './audit-query.types.js';
 
 const uuid = z.string().uuid();
-const resourceTypes = ['CASE', 'TASK', 'DOCUMENT', 'APPROVAL'] as const;
+const resourceTypes = ['ORGANIZATION', 'USER', 'TEAM', 'CASE', 'TASK', 'DOCUMENT', 'APPROVAL'] as const;
 const sortFields = ['timestamp', 'createdAt', 'action', 'resourceType', 'actorId'] as const;
 const sortDirections = ['asc', 'desc'] as const;
 const sortValues = sortFields.flatMap((field) =>

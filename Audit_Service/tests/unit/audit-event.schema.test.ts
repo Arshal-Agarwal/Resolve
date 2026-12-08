@@ -15,6 +15,8 @@ const ids = {
   task: "d1e2f3a4-0000-4000-8000-000000000099",
   document: "e1f2a3b4-0000-4000-8000-000000000077",
   approval: "f1a2b3c4-0000-4000-8000-000000000055",
+  team: "a1b2c3d4-0000-4000-8000-000000000066",
+  role: "a2b3c4d5-0000-4000-8000-000000000067",
 };
 
 const eventCases: Array<{
@@ -23,6 +25,113 @@ const eventCases: Array<{
   resourceId: string;
   metadata: Record<string, unknown>;
 }> = [
+  {
+    type: "OrganizationCreated",
+    resourceType: "ORGANIZATION",
+    resourceId: ids.tenant,
+    metadata: { organizationId: ids.tenant, name: "Acme", slug: "acme" },
+  },
+  {
+    type: "OrganizationUpdated",
+    resourceType: "ORGANIZATION",
+    resourceId: ids.tenant,
+    metadata: { organizationId: ids.tenant, changedFields: ["name"] },
+  },
+  {
+    type: "OrganizationStatusChanged",
+    resourceType: "ORGANIZATION",
+    resourceId: ids.tenant,
+    metadata: { organizationId: ids.tenant, previousStatus: "SUSPENDED", newStatus: "ACTIVE" },
+  },
+  {
+    type: "OrganizationProvisioningFailed",
+    resourceType: "ORGANIZATION",
+    resourceId: ids.tenant,
+    metadata: { organizationId: ids.tenant },
+  },
+  {
+    type: "OrganizationMembershipGranted",
+    resourceType: "ORGANIZATION",
+    resourceId: ids.tenant,
+    metadata: { organizationId: ids.tenant, principalUserId: ids.actor, profileUserId: ids.actor },
+  },
+  {
+    type: "OrganizationMembershipRevoked",
+    resourceType: "ORGANIZATION",
+    resourceId: ids.tenant,
+    metadata: { organizationId: ids.tenant, principalUserId: ids.actor },
+  },
+  {
+    type: "UserCreated",
+    resourceType: "USER",
+    resourceId: ids.actor,
+    metadata: { userId: ids.actor, status: "ACTIVE" },
+  },
+  {
+    type: "UserUpdated",
+    resourceType: "USER",
+    resourceId: ids.actor,
+    metadata: { userId: ids.actor, changedFields: ["fullName", "email"] },
+  },
+  {
+    type: "UserStatusChanged",
+    resourceType: "USER",
+    resourceId: ids.actor,
+    metadata: { userId: ids.actor, previousStatus: "ACTIVE", newStatus: "INACTIVE" },
+  },
+  {
+    type: "UserInvitationRequested",
+    resourceType: "USER",
+    resourceId: ids.actor,
+    metadata: { userId: ids.actor, deliveryStatus: "SENT" },
+  },
+  {
+    type: "UserRoleAssigned",
+    resourceType: "USER",
+    resourceId: ids.actor,
+    metadata: { userId: ids.actor, roleId: ids.role, isPrimary: true },
+  },
+  {
+    type: "UserRoleRevoked",
+    resourceType: "USER",
+    resourceId: ids.actor,
+    metadata: {
+      userId: ids.actor,
+      roleId: ids.role,
+      wasPrimary: true,
+      promotedRoleId: null,
+    },
+  },
+  {
+    type: "TeamCreated",
+    resourceType: "TEAM",
+    resourceId: ids.team,
+    metadata: { teamId: ids.team, name: "Operations" },
+  },
+  {
+    type: "TeamUpdated",
+    resourceType: "TEAM",
+    resourceId: ids.team,
+    metadata: { teamId: ids.team, changedFields: ["description"] },
+  },
+  {
+    type: "TeamArchived",
+    resourceType: "TEAM",
+    resourceId: ids.team,
+    metadata: { teamId: ids.team, name: "Operations", memberCount: 3 },
+  },
+  {
+    type: "TeamMemberAdded",
+    resourceType: "TEAM",
+    resourceId: ids.team,
+    metadata: { teamId: ids.team, userId: ids.actor, isPrimary: true },
+  },
+  {
+    type: "TeamMemberRemoved",
+    resourceType: "TEAM",
+    resourceId: ids.team,
+    metadata: { teamId: ids.team, userId: ids.actor, wasPrimary: true },
+  },
   {
     type: "CaseCreated",
     resourceType: "CASE",
@@ -177,9 +286,26 @@ describe("Resolve Kafka event contracts", () => {
     },
   );
 
-  it("declares exactly the ten documented topic subscriptions", () => {
-    expect(getAuditEventTypes()).toHaveLength(10);
+  it("declares exactly the documented topic subscriptions", () => {
+    expect(getAuditEventTypes()).toHaveLength(27);
     expect(Object.values(auditEventTopics)).toEqual([
+      "resolve.organization.created",
+      "resolve.organization.updated",
+      "resolve.organization.statuschanged",
+      "resolve.organization.provisioningfailed",
+      "resolve.organization.membershipgranted",
+      "resolve.organization.membershiprevoked",
+      "resolve.user.created",
+      "resolve.user.updated",
+      "resolve.user.statuschanged",
+      "resolve.user.invitationrequested",
+      "resolve.user.roleassigned",
+      "resolve.user.rolerevoked",
+      "resolve.team.created",
+      "resolve.team.updated",
+      "resolve.team.archived",
+      "resolve.team.memberadded",
+      "resolve.team.memberremoved",
       "resolve.case.created",
       "resolve.case.assigned",
       "resolve.case.statuschanged",

@@ -18,8 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { timeAgo, useResolve } from "@/lib/resolve-store";
-import { useDemoAuth } from "@/lib/demo-auth-context";
-import { DemoUserSwitcher } from "@/auth/components/DemoUserSwitcher";
+import { useAuth } from "@/lib/auth-context";
 import { useAuthorization } from "@/auth/context/AuthContext";
 
 function NavItem({ to, label, icon }: { to: string; label: string; icon: ReactNode }) {
@@ -200,7 +199,7 @@ export function Shell({
     canAccessTask,
     canAccessApproval,
   } = useAuthorization();
-  const { logout } = useDemoAuth();
+  const { logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -452,8 +451,6 @@ export function Shell({
 
               {actions}
               <NotificationBell />
-              <DemoUserSwitcher />
-
               <div className="relative">
                 <button
                   onClick={() => setProfileOpen((value) => !value)}
@@ -472,7 +469,7 @@ export function Shell({
                     <div className="border-b border-border px-2 py-2">
                       <p className="text-sm font-medium">{currentUser?.name ?? "No demo user"}</p>
                       <p className="text-xs text-muted">
-                        {currentUser?.role ?? "No role"} · Demo mode
+                        {currentUser?.role ?? "No role assigned"}
                       </p>
                     </div>
                     <button
@@ -491,10 +488,20 @@ export function Shell({
                       Reset demo state
                     </button>
                     <button
-                      onClick={() => {
-                        logout();
-                        setProfileOpen(false);
-                        window.location.assign("/login");
+                      onClick={async () => {
+                        try {
+                          await logout();
+                          setProfileOpen(false);
+                          window.location.assign("/login");
+                        } catch (error) {
+                          notify(
+                            "Could not log out",
+                            error instanceof Error
+                              ? error.message
+                              : "Authentication service is unavailable.",
+                            "danger",
+                          );
+                        }
                       }}
                       className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-danger hover:bg-danger/10"
                     >

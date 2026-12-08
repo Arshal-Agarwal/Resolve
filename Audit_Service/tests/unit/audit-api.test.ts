@@ -115,6 +115,7 @@ describe('GET /api/v1/audit', () => {
       totalElements: 0,
       totalPages: 0,
     });
+
     expect(repository.findPage).toHaveBeenCalledWith(auth.tenantId, {
       resourceId: '00000000-0000-4000-8000-000000000004',
       actorId: '00000000-0000-4000-8000-000000000005',
@@ -127,6 +128,20 @@ describe('GET /api/v1/audit', () => {
       sortBy: 'timestamp',
       sortDirection: 'asc',
     });
+  });
+
+  it('accepts user and team resources for audit filtering', async () => {
+    const { app, repository } = setup();
+    const response = await request(app)
+      .get('/api/v1/audit')
+      .query({ eventType: 'TeamCreated', resourceType: 'TEAM' })
+      .set('Authorization', 'Bearer valid');
+
+    expect(response.status).toBe(200);
+    expect(repository.findPage).toHaveBeenCalledWith(
+      auth.tenantId,
+      expect.objectContaining({ eventType: 'TeamCreated', resourceType: 'TEAM' }),
+    );
   });
 
   it('returns not found when a record ID has no match in the authenticated tenant', async () => {

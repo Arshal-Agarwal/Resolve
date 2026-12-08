@@ -68,7 +68,11 @@ describe('JWT authentication (HS256 development fallback)', () => {
   });
 
   it('rejects a revoked token (session:revoked:{tokenId})', async () => {
-    const revocationChecker: TokenRevocationChecker = { isRevoked: async () => true };
+    const revocationChecker: TokenRevocationChecker = {
+      isRevoked: async () => true,
+      isTenantSuspended: async () => false,
+      isMembershipRevoked: async () => false,
+    };
     const verifierWithCheck = createJwtVerifier({ secret, issuer, revocationChecker });
 
     await expect(verifierWithCheck.verify(await token())).rejects.toMatchObject({
@@ -82,6 +86,8 @@ describe('JWT authentication (HS256 development fallback)', () => {
       isRevoked: async () => {
         throw new Error('redis unavailable');
       },
+      isTenantSuspended: async () => false,
+      isMembershipRevoked: async () => false,
     };
     const verifierWithCheck = createJwtVerifier({ secret, issuer, revocationChecker });
 
@@ -92,12 +98,46 @@ describe('JWT authentication (HS256 development fallback)', () => {
   });
 
   it('accepts a non-revoked token when a checker is configured', async () => {
-    const revocationChecker: TokenRevocationChecker = { isRevoked: async () => false };
+    const revocationChecker: TokenRevocationChecker = {
+      isRevoked: async () => false,
+      isTenantSuspended: async () => false,
+      isMembershipRevoked: async () => false,
+    };
     const verifierWithCheck = createJwtVerifier({ secret, issuer, revocationChecker });
 
     await expect(verifierWithCheck.verify(await token())).resolves.toMatchObject({
       userId: 'user-a',
       tenantId: 'tenant-a',
+    });
+  });
+
+  it('rejects access tokens for suspended organizations and revoked memberships', async () => {
+    const suspendedVerifier = createJwtVerifier({
+      secret,
+      issuer,
+      revocationChecker: {
+        isRevoked: async () => false,
+        isTenantSuspended: async () => true,
+        isMembershipRevoked: async () => false,
+      },
+    });
+    await expect(suspendedVerifier.verify(await token())).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'ORGANIZATION_INACTIVE',
+    });
+
+    const revokedMembershipVerifier = createJwtVerifier({
+      secret,
+      issuer,
+      revocationChecker: {
+        isRevoked: async () => false,
+        isTenantSuspended: async () => false,
+        isMembershipRevoked: async () => true,
+      },
+    });
+    await expect(revokedMembershipVerifier.verify(await token())).rejects.toMatchObject({
+      statusCode: 403,
+      code: 'ORG_MEMBERSHIP_REVOKED',
     });
   });
 });

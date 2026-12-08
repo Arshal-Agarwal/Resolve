@@ -164,6 +164,60 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/organizations/{id}/provisioning/retry:
+    post:
+      summary: Retry initial administrator provisioning
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/OrganizationId' }]
+      responses:
+        '200':
+          description: Provisioning completed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Organization' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/organizations/{id}/memberships:
+    post:
+      summary: Grant an explicit organization membership
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/OrganizationId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateOrganizationMembershipRequest' }
+      responses:
+        '201':
+          description: Membership granted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrganizationMembership' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /api/v1/organizations/{id}/memberships/{principalUserId}:
+    delete:
+      summary: Revoke an explicit organization membership
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/OrganizationId' }
+        - name: principalUserId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Membership revoked }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /internal/v1/organizations/{id}:
     get:
       summary: Internal organization lookup by ID
@@ -212,6 +266,48 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/OrganizationSummary' }
         '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /internal/v1/organizations/memberships/{principalUserId}:
+    get:
+      summary: List organization memberships for an authenticated principal
+      security: [{ internalServiceJwt: [] }, { internalServiceAuth: [] }]
+      parameters:
+        - name: principalUserId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Explicit memberships
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [memberships]
+                properties:
+                  memberships:
+                    type: array
+                    items: { $ref: '#/components/schemas/OrganizationMembershipView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /internal/v1/organizations/{id}/memberships/{principalUserId}:
+    get:
+      summary: Resolve a principal's profile in an organization
+      security: [{ internalServiceJwt: [] }, { internalServiceAuth: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/OrganizationId' }
+        - name: principalUserId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Active membership and tenant profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrganizationMembershipView' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
@@ -307,13 +403,17 @@ components:
           properties:
             database: { type: string, enum: [up, down] }
             redis: { type: string, enum: [up, down] }
+            kafka: { type: string, enum: [up, down] }
         requestId: { type: string }
     OrganizationStatus:
       type: string
       enum: [ACTIVE, SUSPENDED]
+    OrganizationProvisioningStatus:
+      type: string
+      enum: [PENDING, COMPLETE, FAILED]
     Organization:
       type: object
-      required: [id, name, slug, status, createdAt, updatedAt]
+      required: [id, name, slug, status, provisioningStatus, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid, example: 9d6c4d43-5c1d-4dd7-8d48-c63b5fb4c8d8 }
         name: { type: string, maxLength: 255, example: Acme Bank }
@@ -325,8 +425,23 @@ components:
             example: acme-bank,
           }
         status: { $ref: '#/components/schemas/OrganizationStatus' }
+        provisioningStatus: { $ref: '#/components/schemas/OrganizationProvisioningStatus' }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    OrganizationMembership:
+      type: object
+      required: [principalUserId, organizationId, profileUserId, grantedAt]
+      properties:
+        principalUserId: { type: string, format: uuid }
+        organizationId: { type: string, format: uuid }
+        profileUserId: { type: string, format: uuid }
+        grantedAt: { type: string, format: date-time }
+    OrganizationMembershipView:
+      type: object
+      required: [profileUserId, organization]
+      properties:
+        profileUserId: { type: string, format: uuid }
+        organization: { $ref: '#/components/schemas/OrganizationSummary' }
     OrganizationSummary:
       type: object
       description: >-
@@ -363,11 +478,18 @@ components:
               message: { type: string }
     CreateOrganizationRequest:
       type: object
-      required: [name, slug]
-      example: { name: Acme Bank, slug: acme-bank }
+      required: [name, slug, initialAdministratorEmail]
+      example: { name: Acme Bank, slug: acme-bank, initialAdministratorEmail: admin@example.com }
       properties:
         name: { type: string, minLength: 1, maxLength: 255 }
         slug: { type: string, maxLength: 100 }
+        initialAdministratorEmail: { type: string, format: email }
+    CreateOrganizationMembershipRequest:
+      type: object
+      required: [principalUserId, profileUserId]
+      properties:
+        principalUserId: { type: string, format: uuid }
+        profileUserId: { type: string, format: uuid }
     UpdateOrganizationRequest:
       type: object
       minProperties: 1

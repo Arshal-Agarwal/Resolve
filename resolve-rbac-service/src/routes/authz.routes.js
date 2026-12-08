@@ -2,7 +2,10 @@ const { Router } = require('express');
 const controller = require('../controllers/authz.controller');
 const internalAuth = require('../middleware/internalAuth');
 const validateBody = require('../middleware/validateBody');
-const { authzCheckSchema, authzCheckBulkSchema } = require('../validation/schemas');
+const {
+  authzCheckSchema,
+  authzCheckBulkSchema,
+} = require('../validation/schemas');
 
 const router = Router();
 

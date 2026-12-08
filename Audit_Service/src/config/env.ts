@@ -82,7 +82,7 @@ const environmentSchema = z
         code: z.ZodIssueCode.custom,
         path: ["KAFKA_TOPICS"],
         message:
-          "KAFKA_TOPICS must contain exactly the ten documented Audit topics",
+          "KAFKA_TOPICS must contain exactly the documented Audit topics",
       });
     }
 

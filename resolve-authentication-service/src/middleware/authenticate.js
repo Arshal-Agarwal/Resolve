@@ -1,7 +1,11 @@
 const { jwtVerify } = require('jose');
 const config = require('../config');
 const { loadOrGenerateKeys } = require('../keys/keyManager');
-const { isAccessTokenRevoked } = require('../services/tokenService');
+const {
+  isAccessTokenRevoked,
+  isOrganizationSuspended,
+  isMembershipRevoked,
+} = require('../services/tokenService');
 const { fromCode } = require('../errors/AppError');
 
 /**
@@ -22,21 +26,25 @@ async function authenticate(req, res, next) {
   }
   const token = header.slice('Bearer '.length);
 
+  let payload;
   try {
     const { publicKey } = await loadOrGenerateKeys();
-    const { payload } = await jwtVerify(token, publicKey, { issuer: config.jwt.issuer });
-
-    if (payload.type !== 'access') {
-      return next(fromCode('AUTH_INVALID_TOKEN', 'Token is not an access token.'));
+    ({ payload } = await jwtVerify(token, publicKey, {
+      issuer: config.jwt.issuer,
+      algorithms: ['RS256'],
+    }));
+    if (
+      typeof payload.sub !== 'string' ||
+      typeof payload.tenantId !== 'string' ||
+      typeof payload.email !== 'string' ||
+      typeof payload.tokenId !== 'string' ||
+      typeof payload.iat !== 'number' ||
+      typeof payload.exp !== 'number' ||
+      payload.type !== 'access' ||
+      (payload.principalId !== undefined && typeof payload.principalId !== 'string')
+    ) {
+      return next(fromCode('AUTH_INVALID_TOKEN', 'Access token claims are invalid.'));
     }
-
-    const revoked = await isAccessTokenRevoked(payload.tokenId);
-    if (revoked) {
-      return next(fromCode('AUTH_INVALID_TOKEN', 'Token has been revoked.'));
-    }
-
-    req.auth = payload; // { sub, tenantId, email, tokenId, type, iat, exp, iss, kid }
-    return next();
   } catch (err) {
     return next(
       fromCode('AUTH_INVALID_TOKEN', 'Access token is missing, malformed, expired, or invalid.', {
@@ -44,6 +52,23 @@ async function authenticate(req, res, next) {
       }),
     );
   }
+
+  try {
+    if (await isAccessTokenRevoked(payload.tokenId)) {
+      return next(fromCode('AUTH_INVALID_TOKEN', 'Token has been revoked.'));
+    }
+    if (await isOrganizationSuspended(payload.tenantId)) {
+      return next(fromCode('ORGANIZATION_INACTIVE', 'Organization is not active.'));
+    }
+    if (await isMembershipRevoked(payload.principalId || payload.sub, payload.tenantId)) {
+      return next(fromCode('ORG_MEMBERSHIP_REVOKED', 'Organization membership is no longer active.'));
+    }
+  } catch {
+    return next(fromCode('DEPENDENCY_UNAVAILABLE', 'Authentication state could not be verified.'));
+  }
+
+  req.auth = payload;
+  return next();
 }
 
 module.exports = authenticate;

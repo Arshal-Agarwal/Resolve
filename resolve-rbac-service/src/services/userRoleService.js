@@ -1,91 +1,252 @@
+const { randomUUID } = require('node:crypto');
 const { getPool } = require('../db/pool');
 const { fromCode } = require('../errors/AppError');
 const permissionCache = require('../cache/permissionCache');
+const permissionService = require('./permissionService');
+
+const EVENT_TOPICS = {
+  UserRoleAssigned: 'resolve.user.roleassigned',
+  UserRoleRevoked: 'resolve.user.rolerevoked',
+};
+
+function buildAuditEvent({
+  eventType,
+  organizationId,
+  actorId,
+  userId,
+  metadata,
+  requestId,
+  traceId,
+}) {
+  return {
+    eventId: randomUUID(),
+    eventType,
+    eventVersion: 1,
+    tenantId: organizationId,
+    actorId: actorId || null,
+    resourceType: 'USER',
+    resourceId: userId,
+    timestamp: new Date().toISOString(),
+    ...(requestId ? { requestId } : {}),
+    ...(traceId ? { traceId } : {}),
+    metadata,
+  };
+}
+
+async function enqueueAuditEvent(client, event) {
+  await client.query(
+    `INSERT INTO audit_outbox
+       (organization_id, topic, aggregate_type, aggregate_id, event_type, payload)
+     VALUES ($1, $2, 'USER', $3, $4, $5)`,
+    [
+      event.tenantId,
+      EVENT_TOPICS[event.eventType],
+      event.resourceId,
+      event.eventType,
+      event,
+    ],
+  );
+}
+
+async function lockUserAssignments(client, organizationId, userId) {
+  await client.query(
+    'SELECT pg_advisory_xact_lock(hashtextextended($1 || \':\' || $2, 0))',
+    [organizationId, userId],
+  );
+}
 
 /** GET /api/v1/rbac/users/{userId}/roles */
 async function listUserRoles(organizationId, userId) {
   const { rows } = await getPool().query(
-    `SELECT r.id, r.name, r.organization_id, r.is_system_role
+    `SELECT r.id, r.name, r.organization_id, r.is_system_role, ur.is_primary
        FROM user_roles ur
        JOIN roles r ON r.id = ur.role_id
       WHERE ur.organization_id = $1 AND ur.user_id = $2
-      ORDER BY r.name`,
+      ORDER BY ur.is_primary DESC, r.name`,
     [organizationId, userId],
   );
-  return rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    organizationId: r.organization_id,
-    isSystemRole: r.is_system_role,
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    organizationId: row.organization_id,
+    isSystemRole: row.is_system_role,
+    isPrimary: row.is_primary,
   }));
 }
 
-/**
- * POST /api/v1/rbac/users/{userId}/roles - Contract §6.
- * Does not validate userId exists in User & Team Service - see Contract
- * §7.2 for the explicit reasoning (not a silent omission).
- */
-async function assignRole(organizationId, userId, roleId, assignedBy) {
+/** POST /api/v1/rbac/users/{userId}/roles */
+async function assignRole(
+  organizationId,
+  userId,
+  roleId,
+  assignedBy,
+  requestedPrimary,
+  requestId,
+  traceId,
+) {
   const pool = getPool();
-
-  const roleCheck = await pool.query(
-    `SELECT 1 FROM roles WHERE id = $1 AND (organization_id IS NULL OR organization_id = $2)`,
-    [roleId, organizationId],
-  );
-  if (roleCheck.rows.length === 0) {
-    throw fromCode('NOT_FOUND', 'Role not found.');
-  }
-
-  const existing = await pool.query(
-    'SELECT 1 FROM user_roles WHERE user_id = $1 AND organization_id = $2 AND role_id = $3',
-    [userId, organizationId, roleId],
-  );
-  if (existing.rows.length > 0) {
-    throw fromCode('AUTHZ_ROLE_ALREADY_ASSIGNED', 'User already holds this role.');
-  }
-
-  // The existence check above is not atomic with this insert: two concurrent
-  // identical requests can both pass it. The primary key is the real guard;
-  // translate its violation (23505) into the same 409 the check would give,
-  // instead of letting the loser of the race surface as a 500.
+  const client = await pool.connect();
   let assignment;
   try {
-    ({
-      rows: [assignment],
-    } = await pool.query(
-      `INSERT INTO user_roles (user_id, organization_id, role_id, assigned_by)
-       VALUES ($1, $2, $3, $4) RETURNING *`,
-      [userId, organizationId, roleId, assignedBy || null],
-    ));
-  } catch (err) {
-    if (err.code === '23505') {
+    await client.query('BEGIN');
+    await lockUserAssignments(client, organizationId, userId);
+
+    const roleCheck = await client.query(
+      'SELECT name FROM roles WHERE id = $1 AND (organization_id IS NULL OR organization_id = $2)',
+      [roleId, organizationId],
+    );
+    if (roleCheck.rowCount === 0) throw fromCode('NOT_FOUND', 'Role not found.');
+    if (roleCheck.rows[0].name === 'PLATFORM_ADMIN') {
+      const mayAssignPlatformAdmin = assignedBy
+        ? await permissionService.checkPermission({
+            userId: assignedBy,
+            organizationId,
+            permission: 'PLATFORM_ADMIN_ASSIGN',
+          })
+        : false;
+      if (!mayAssignPlatformAdmin) {
+        throw fromCode('AUTHZ_FORBIDDEN', 'Only a Platform Administrator may assign this role.');
+      }
+    }
+
+    const existing = await client.query(
+      'SELECT 1 FROM user_roles WHERE user_id = $1 AND organization_id = $2 AND role_id = $3',
+      [userId, organizationId, roleId],
+    );
+    if (existing.rowCount > 0) {
       throw fromCode('AUTHZ_ROLE_ALREADY_ASSIGNED', 'User already holds this role.');
     }
-    throw err;
+
+    async function ensureOrganizationAdminRole(organizationId, userId, requestId, traceId) {
+      const pool = getPool();
+      const role = await pool.query(
+        `SELECT id FROM roles
+          WHERE name = 'ORG_ADMIN' AND organization_id IS NULL AND is_system_role = TRUE`,
+      );
+      if (role.rowCount === 0) throw new Error('The system ORG_ADMIN role is not seeded');
+
+      const existing = await listUserRoles(organizationId, userId);
+      const assigned = existing.find((assignment) => assignment.id === role.rows[0].id);
+      if (assigned) return assigned;
+
+      try {
+        await assignRole(organizationId, userId, role.rows[0].id, null, false, requestId, traceId);
+      } catch (error) {
+        if (error.code !== 'AUTHZ_ROLE_ALREADY_ASSIGNED') throw error;
+      }
+      const assignments = await listUserRoles(organizationId, userId);
+      const result = assignments.find((assignment) => assignment.id === role.rows[0].id);
+      if (!result) throw new Error('Failed to provision the ORG_ADMIN role');
+      return result;
+    }
+
+    const currentPrimary = await client.query(
+      'SELECT role_id FROM user_roles WHERE user_id = $1 AND organization_id = $2 AND is_primary = TRUE FOR UPDATE',
+      [userId, organizationId],
+    );
+    const isPrimary = requestedPrimary === true || currentPrimary.rowCount === 0;
+    if (isPrimary && currentPrimary.rowCount > 0) {
+      await client.query(
+        'UPDATE user_roles SET is_primary = FALSE WHERE user_id = $1 AND organization_id = $2 AND is_primary = TRUE',
+        [userId, organizationId],
+      );
+    }
+
+    const result = await client.query(
+      `INSERT INTO user_roles (user_id, organization_id, role_id, assigned_by, is_primary)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING user_id, organization_id, role_id, assigned_by, assigned_at, is_primary`,
+      [userId, organizationId, roleId, assignedBy || null, isPrimary],
+    );
+    assignment = result.rows[0];
+    const event = buildAuditEvent({
+      eventType: 'UserRoleAssigned',
+      organizationId,
+      actorId: assignedBy,
+      userId,
+      metadata: { userId, roleId, isPrimary },
+      requestId,
+      traceId,
+    });
+    await enqueueAuditEvent(client, event);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (error.code === '23505') {
+      throw fromCode('AUTHZ_ROLE_ALREADY_ASSIGNED', 'User already holds this role.');
+    }
+    throw error;
+  } finally {
+    client.release();
   }
 
   await permissionCache.invalidate(organizationId, userId);
-
   return {
     userId: assignment.user_id,
     organizationId: assignment.organization_id,
     roleId: assignment.role_id,
     assignedBy: assignment.assigned_by,
     assignedAt: assignment.assigned_at,
+    isPrimary: assignment.is_primary,
   };
 }
 
 /** DELETE /api/v1/rbac/users/{userId}/roles/{roleId} */
-async function revokeRole(organizationId, userId, roleId) {
+async function revokeRole(organizationId, userId, roleId, revokedBy, requestId, traceId) {
   const pool = getPool();
-  const result = await pool.query(
-    'DELETE FROM user_roles WHERE user_id = $1 AND organization_id = $2 AND role_id = $3',
-    [userId, organizationId, roleId],
-  );
-  if (result.rowCount === 0) {
-    throw fromCode('NOT_FOUND', 'Role assignment not found.');
+  const client = await pool.connect();
+  let found = false;
+  try {
+    await client.query('BEGIN');
+    await lockUserAssignments(client, organizationId, userId);
+    const result = await client.query(
+      `DELETE FROM user_roles
+       WHERE user_id = $1 AND organization_id = $2 AND role_id = $3
+       RETURNING is_primary`,
+      [userId, organizationId, roleId],
+    );
+    if (result.rowCount === 0) throw fromCode('NOT_FOUND', 'Role assignment not found.');
+    found = true;
+
+    let promotedRoleId = null;
+    if (result.rows[0].is_primary) {
+      const promotion = await client.query(
+        `UPDATE user_roles
+         SET is_primary = TRUE
+         WHERE user_id = $1
+           AND organization_id = $2
+           AND role_id = (
+             SELECT role_id
+             FROM user_roles
+             WHERE user_id = $1 AND organization_id = $2
+             ORDER BY assigned_at, role_id
+             LIMIT 1
+           )
+         RETURNING role_id`,
+        [userId, organizationId],
+      );
+      if (promotion.rowCount > 0) promotedRoleId = promotion.rows[0].role_id;
+    }
+
+    const event = buildAuditEvent({
+      eventType: 'UserRoleRevoked',
+      organizationId,
+      actorId: revokedBy,
+      userId,
+      metadata: { userId, roleId, wasPrimary: result.rows[0].is_primary, promotedRoleId },
+      requestId,
+      traceId,
+    });
+    await enqueueAuditEvent(client, event);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
   }
-  await permissionCache.invalidate(organizationId, userId);
+
+  if (found) await permissionCache.invalidate(organizationId, userId);
 }
 
-module.exports = { listUserRoles, assignRole, revokeRole };
+module.exports = { listUserRoles, assignRole, revokeRole, ensureOrganizationAdminRole };

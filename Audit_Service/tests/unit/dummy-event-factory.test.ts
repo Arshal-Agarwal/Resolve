@@ -10,10 +10,10 @@ import {
 } from '../../scripts/dummy-events/event-factory.js';
 
 describe('dummy event factory', () => {
-  it('creates valid contract events for all ten types with related resource references', () => {
-    const records = createDummyEvents(10);
+  it('creates valid contract events for all types with related resource references', () => {
+    const records = createDummyEvents(dummyEventTypes.length);
 
-    expect(records).toHaveLength(10);
+    expect(records).toHaveLength(dummyEventTypes.length);
     expect(records.map((record) => record.event.eventType)).toEqual(
       dummyEventTypes,
     );
@@ -48,7 +48,9 @@ describe('dummy event factory', () => {
   it('generates multiple tenants, actors, and related resource groups for larger batches', () => {
     const records = createDummyEvents(100);
 
-    expect(new Set(records.map(({ event }) => event.tenantId)).size).toBe(10);
+    expect(new Set(records.map(({ event }) => event.tenantId)).size).toBe(
+      Math.ceil(100 / dummyEventTypes.length),
+    );
     expect(
       new Set(records.map(({ event }) => event.actorId)).size,
     ).toBeGreaterThan(1);

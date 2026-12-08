@@ -26,6 +26,8 @@ import {
 } from './infrastructure/redis/idempotency.js';
 import { AppError } from './shared/errors.js';
 import { securityHeaders } from './middleware/security-headers.js';
+import type { OrganizationServiceIntegrations } from './modules/organization/organization.service.js';
+import type { TenantAccessStore } from './infrastructure/redis/tenant-access.js';
 
 const openApiDocument = readFileSync(path.resolve(process.cwd(), 'docs/openapi.yaml'), 'utf8');
 
@@ -35,6 +37,8 @@ export interface AppDependencies extends HealthDependencies {
   authorizationService?: AuthorizationService;
   internalAuthService?: InternalAuthService;
   idempotencyStore?: IdempotencyStore;
+  organizationIntegrations?: OrganizationServiceIntegrations;
+  tenantAccess?: TenantAccessStore;
 }
 
 const unavailableJwtVerifier: JwtVerifier = {
@@ -44,7 +48,7 @@ const unavailableJwtVerifier: JwtVerifier = {
 };
 
 const unavailableAuthorizationService: AuthorizationService = {
-  async isSystemAdministrator() {
+  async hasPermission() {
     return false;
   },
 };
@@ -62,6 +66,29 @@ export function createApp(config: AppConfig, dependencies: AppDependencies): Exp
   const jwtVerifier = dependencies.jwtVerifier ?? unavailableJwtVerifier;
   const authorization = dependencies.authorizationService ?? unavailableAuthorizationService;
   const internalAuth = dependencies.internalAuthService ?? unavailableInternalAuthService;
+  if (!dependencies.organizationIntegrations && config.NODE_ENV === 'production') {
+    throw new Error('Organization provisioning integrations are required in production');
+  }
+  const organizationIntegrations = dependencies.organizationIntegrations ?? {
+    provisioner: {
+      async provisionInitialAdmin() {
+        throw new AppError(503, 'ORG_ADMIN_PROVISIONING_FAILED', 'Organization provisioning is not configured');
+      },
+    },
+    identities: {
+      async getUser() {
+        throw new AppError(503, 'ORG_DEPENDENCY_UNAVAILABLE', 'User & Team Service is not configured');
+      },
+    },
+    tenantAccess: dependencies.tenantAccess ?? {
+      async isOrganizationSuspended() { return false; },
+      async isMembershipRevoked() { return false; },
+      async markOrganizationSuspended() {},
+      async clearOrganizationSuspended() {},
+      async markMembershipRevoked() {},
+      async clearMembershipRevoked() {},
+    },
+  };
   if (!dependencies.idempotencyStore && config.NODE_ENV !== 'test') {
     throw new Error('Idempotency storage is required outside test environments');
   }
@@ -100,7 +127,13 @@ export function createApp(config: AppConfig, dependencies: AppDependencies): Exp
   app.use(createHealthRouter(config, dependencies));
   app.use(
     '/api/v1/organizations',
-    createOrganizationRouter(repository, jwtVerifier, authorization, idempotency),
+    createOrganizationRouter(
+      repository,
+      jwtVerifier,
+      authorization,
+      idempotency,
+      organizationIntegrations,
+    ),
   );
   app.use('/internal/v1/organizations', createInternalOrganizationRouter(repository, internalAuth));
   app.use(errorHandler);

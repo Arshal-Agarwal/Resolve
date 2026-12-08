@@ -17,7 +17,12 @@ export function authenticate(verifier: JwtVerifier): RequestHandler {
 
     try {
       const token = authorization.slice(7).trim();
-      response.locals.auth = await verifier.verify(token);
+      response.locals.auth = {
+        ...(await verifier.verify(token)),
+        accessToken: token,
+        requestId: response.locals.requestId,
+        traceId: response.locals.traceId,
+      };
       next();
     } catch (error) {
       next(

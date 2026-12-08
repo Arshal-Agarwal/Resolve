@@ -2,6 +2,11 @@ const { z } = require('zod');
 const { HttpError } = require('../middleware/errorHandler');
 const uuid = z.string().uuid();
 const lookupSchema = z.object({ organizationId: uuid, email: z.string().email() }).strict();
+const provisionInitialAdminSchema = z.object({
+  organizationId: uuid,
+  email: z.string().trim().email().transform((value) => value.toLowerCase()),
+  fullName: z.string().trim().min(1).max(255).optional(),
+}).strict();
 const credentialSchema = z.object({ plaintextPassword: z.string().min(1) }).strict();
 const passwordSchema = z.object({ newPlaintextPassword: z.string().min(8) }).strict();
 function fieldErrors(err) {
@@ -21,6 +26,7 @@ function validateUserIdParam(req, res, next) {
 }
 module.exports = {
   validateLookupQuery: validate(lookupSchema, 'query', 'validatedQuery'),
+  validateProvisionInitialAdminBody: validate(provisionInitialAdminSchema, 'body', 'validatedBody'),
   validateCredentialBody: validate(credentialSchema, 'body', 'validatedBody'),
   validatePasswordUpdateBody: validate(passwordSchema, 'body', 'validatedBody'),
   validateUserIdParam,

@@ -34,6 +34,7 @@
     "express": "^4.21.2",
     "helmet": "^8.0.0",
     "ioredis": "^5.4.2",
+    "kafkajs": "^2.2.4",
     "jose": "^5.9.6",
     "js-yaml": "^4.1.0",
     "node-pg-migrate": "^7.9.1",

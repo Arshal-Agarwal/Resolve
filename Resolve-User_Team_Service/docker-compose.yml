@@ -1,4 +1,14 @@
 services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   postgres:
     image: postgres:16-alpine
     environment:
@@ -23,10 +33,18 @@ services:
       NODE_ENV: development
       PORT: 8080
       DATABASE_URL: postgres://${USER_TEAM_POSTGRES_USER:?Set USER_TEAM_POSTGRES_USER in .env}:${USER_TEAM_POSTGRES_PASSWORD:?Set USER_TEAM_POSTGRES_PASSWORD in .env}@postgres:5432/${USER_TEAM_POSTGRES_DB:?Set USER_TEAM_POSTGRES_DB in .env}
+      REDIS_URL: redis://redis:6379
+      RBAC_SERVICE_URL: ${RBAC_SERVICE_URL:?Set RBAC_SERVICE_URL in .env}
+      AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:-http://host.docker.internal:4001}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-host.docker.internal:9092}
+      KAFKA_CLIENT_ID: user-team-service
+      OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_ISSUER: ${JWT_ISSUER:-resolve-authentication-service}
+      JWT_JWKS_URL: ${JWT_JWKS_URL:-http://host.docker.internal:4001/.well-known/jwks.json}
       INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
       INTERNAL_JWT_ISSUER: ${INTERNAL_JWT_ISSUER:-resolve-internal-services}
+      INTERNAL_ALLOWED_SERVICES: ${INTERNAL_ALLOWED_SERVICES:-authentication-service,organization-service}
       ORGANIZATION_SERVICE_URL: ${ORGANIZATION_SERVICE_URL:?Set ORGANIZATION_SERVICE_URL in .env}
       ORGANIZATION_SERVICE_TOKEN: ${ORGANIZATION_SERVICE_TOKEN:?Set ORGANIZATION_SERVICE_TOKEN in .env}
       ORGANIZATION_SERVICE_TIMEOUT_MS: ${ORGANIZATION_SERVICE_TIMEOUT_MS:-3000}
@@ -34,6 +52,8 @@ services:
       - "127.0.0.1:8080:8080"
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]

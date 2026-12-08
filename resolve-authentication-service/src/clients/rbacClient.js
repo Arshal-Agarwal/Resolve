@@ -25,4 +25,27 @@ async function checkPermission({ userId, organizationId, permission }) {
   }
 }
 
-module.exports = { checkPermission };
+async function getUserPermissions({ accessToken, userId }) {
+  let res;
+  try {
+    res = await http.get(`/api/v1/rbac/users/${encodeURIComponent(userId)}/permissions`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+  } catch (err) {
+    logger.error({ err: err.message, userId }, 'RBAC permission bootstrap failed');
+    if (err.response?.status === 401) {
+      throw fromCode('AUTH_INVALID_TOKEN', 'Access token is no longer valid.');
+    }
+    throw fromCode('DEPENDENCY_UNAVAILABLE', 'RBAC Service is temporarily unavailable.');
+  }
+  if (
+    !Array.isArray(res.data?.permissions) ||
+    res.data.permissions.some((permission) => typeof permission !== 'string')
+  ) {
+    logger.error({ userId }, 'RBAC returned an invalid effective-permissions response');
+    throw fromCode('DEPENDENCY_UNAVAILABLE', 'RBAC Service returned an invalid response.');
+  }
+  return res.data.permissions;
+}
+
+module.exports = { checkPermission, getUserPermissions };

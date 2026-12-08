@@ -1,13 +1,22 @@
-const axios = require('axios');
 const config = require('../config');
 const logger = require('../utils/logger');
 const { fromCode } = require('../errors/AppError');
+const { createInternalHttpClient } = require('./internalHttp');
 
-const http = axios.create({
-  baseURL: config.dependencies.organizationServiceUrl,
-  timeout: 3000,
-  headers: { 'X-Internal-Service-Token': config.dependencies.internalServiceToken },
-});
+const http = createInternalHttpClient(config.dependencies.organizationServiceUrl);
+
+function isOrganizationMembership(value) {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      typeof value.profileUserId === 'string' &&
+      value.organization &&
+      typeof value.organization.id === 'string' &&
+      typeof value.organization.name === 'string' &&
+      typeof value.organization.slug === 'string' &&
+      ['ACTIVE', 'SUSPENDED'].includes(value.organization.status),
+  );
+}
 
 /**
  * GET /internal/v1/organizations/by-slug/{slug} — Contract §14.0
@@ -31,4 +40,54 @@ async function findOrganizationBySlug(slug) {
   }
 }
 
-module.exports = { findOrganizationBySlug };
+async function findOrganizationById(organizationId) {
+  try {
+    const res = await http.get(`/internal/v1/organizations/${encodeURIComponent(organizationId)}`);
+    return res.data;
+  } catch (err) {
+    if (err.response?.status === 404) return null;
+    logger.error({ err: err.message, organizationId }, 'Organization Service lookup failed');
+    throw fromCode('DEPENDENCY_UNAVAILABLE', 'Organization Service is temporarily unavailable.');
+  }
+}
+
+async function findMembership(principalUserId, organizationId) {
+  try {
+    const res = await http.get(
+      `/internal/v1/organizations/${encodeURIComponent(organizationId)}/memberships/${encodeURIComponent(principalUserId)}`,
+    );
+    if (!isOrganizationMembership(res.data)) {
+      throw new Error('Invalid membership response');
+    }
+    return res.data;
+  } catch (err) {
+    if (err.response?.status === 404) return null;
+    logger.error({ err: err.message, principalUserId, organizationId }, 'Organization membership lookup failed');
+    throw fromCode('DEPENDENCY_UNAVAILABLE', 'Organization Service is temporarily unavailable.');
+  }
+}
+
+async function listMemberships(principalUserId) {
+  try {
+    const res = await http.get(
+      `/internal/v1/organizations/memberships/${encodeURIComponent(principalUserId)}`,
+    );
+    if (
+      !Array.isArray(res.data?.memberships) ||
+      !res.data.memberships.every(isOrganizationMembership)
+    ) {
+      throw new Error('Invalid membership response');
+    }
+    return res.data.memberships;
+  } catch (err) {
+    logger.error({ err: err.message, principalUserId }, 'Organization memberships lookup failed');
+    throw fromCode('DEPENDENCY_UNAVAILABLE', 'Organization Service is temporarily unavailable.');
+  }
+}
+
+module.exports = {
+  findOrganizationBySlug,
+  findOrganizationById,
+  findMembership,
+  listMemberships,
+};

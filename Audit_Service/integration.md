@@ -33,26 +33,43 @@ The canonical topic names, event envelope, payload schemas, consumer-group
 guidance, and delivery semantics are owned by
 `Resolve_Documentation/Contracts/kafka.md`. The Audit Service configuration
 uses the contract's `resolve-audit-service` consumer group and subscribes to
-all ten documented topics:
+all documented topics:
 
-| Topic                        | Event type          |
-| ---------------------------- | ------------------- |
-| `resolve.case.created`       | `CaseCreated`       |
-| `resolve.case.assigned`      | `CaseAssigned`      |
+| Topic | Event type |
+| --- | --- |
+| `resolve.organization.created` | `OrganizationCreated` |
+| `resolve.organization.updated` | `OrganizationUpdated` |
+| `resolve.organization.statuschanged` | `OrganizationStatusChanged` |
+| `resolve.organization.provisioningfailed` | `OrganizationProvisioningFailed` |
+| `resolve.organization.membershipgranted` | `OrganizationMembershipGranted` |
+| `resolve.organization.membershiprevoked` | `OrganizationMembershipRevoked` |
+| `resolve.user.created` | `UserCreated` |
+| `resolve.user.updated` | `UserUpdated` |
+| `resolve.user.statuschanged` | `UserStatusChanged` |
+| `resolve.user.invitationrequested` | `UserInvitationRequested` |
+| `resolve.user.roleassigned` | `UserRoleAssigned` |
+| `resolve.user.rolerevoked` | `UserRoleRevoked` |
+| `resolve.team.created` | `TeamCreated` |
+| `resolve.team.updated` | `TeamUpdated` |
+| `resolve.team.archived` | `TeamArchived` |
+| `resolve.team.memberadded` | `TeamMemberAdded` |
+| `resolve.team.memberremoved` | `TeamMemberRemoved` |
+| `resolve.case.created` | `CaseCreated` |
+| `resolve.case.assigned` | `CaseAssigned` |
 | `resolve.case.statuschanged` | `CaseStatusChanged` |
-| `resolve.case.resolved`      | `CaseResolved`      |
-| `resolve.task.created`       | `TaskCreated`       |
-| `resolve.task.completed`     | `TaskCompleted`     |
-| `resolve.document.uploaded`  | `DocumentUploaded`  |
-| `resolve.document.scanned`   | `DocumentScanned`   |
+| `resolve.case.resolved` | `CaseResolved` |
+| `resolve.task.created` | `TaskCreated` |
+| `resolve.task.completed` | `TaskCompleted` |
+| `resolve.document.uploaded` | `DocumentUploaded` |
+| `resolve.document.scanned` | `DocumentScanned` |
 | `resolve.approval.requested` | `ApprovalRequested` |
 | `resolve.approval.completed` | `ApprovalCompleted` |
 
-Do not add or rename topics in this repository.
+Update this table with the schema whenever a topic is added or renamed.
 
-Kafka can be disabled for local foundation work because this workspace does not
-contain a shared Kafka deployment. Production configuration rejects a disabled
-Kafka connection.
+Kafka can be disabled for standalone local Audit Service development. The
+root Docker Compose stack enables Kafka and provisions every documented topic.
+Production configuration rejects a disabled Kafka connection.
 
 ### Consumer group and initial replay
 
@@ -105,6 +122,17 @@ partition key (`key`).
 
 | Topic                        | Event type          | `resourceType` | Required metadata                                                                                                        | Optional metadata                                                  |
 | ---------------------------- | ------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `resolve.user.created` | `UserCreated` | `USER` | `userId: UUID`, `status: ACTIVE \| INACTIVE \| SUSPENDED` | — |
+| `resolve.user.updated` | `UserUpdated` | `USER` | `userId: UUID`, non-empty `changedFields` | — |
+| `resolve.user.statuschanged` | `UserStatusChanged` | `USER` | `userId: UUID`, `previousStatus`, `newStatus` | — |
+| `resolve.user.invitationrequested` | `UserInvitationRequested` | `USER` | `userId: UUID`, `deliveryStatus: string` | — |
+| `resolve.user.roleassigned` | `UserRoleAssigned` | `USER` | `userId: UUID`, `roleId: UUID`, `isPrimary: boolean` | — |
+| `resolve.user.rolerevoked` | `UserRoleRevoked` | `USER` | `userId: UUID`, `roleId: UUID`, `wasPrimary: boolean`, `promotedRoleId: UUID \| null` | — |
+| `resolve.team.created` | `TeamCreated` | `TEAM` | `teamId: UUID`, `name: string` | — |
+| `resolve.team.updated` | `TeamUpdated` | `TEAM` | `teamId: UUID`, non-empty `changedFields` | — |
+| `resolve.team.archived` | `TeamArchived` | `TEAM` | `teamId: UUID`, `name: string`, `memberCount: integer` | — |
+| `resolve.team.memberadded` | `TeamMemberAdded` | `TEAM` | `teamId: UUID`, `userId: UUID`, `isPrimary: boolean` | — |
+| `resolve.team.memberremoved` | `TeamMemberRemoved` | `TEAM` | `teamId: UUID`, `userId: UUID`, `wasPrimary: boolean` | — |
 | `resolve.case.created`       | `CaseCreated`       | `CASE`         | `caseId: UUID`                                                                                                           | —                                                                  |
 | `resolve.case.assigned`      | `CaseAssigned`      | `CASE`         | `caseId: UUID`, `newAssignee: UUID`                                                                                      | `previousAssignee: UUID \| null`                                   |
 | `resolve.case.statuschanged` | `CaseStatusChanged` | `CASE`         | `caseId: UUID`, `newStatus: OPEN \| ASSIGNED \| INVESTIGATION \| REVIEW \| APPROVED \| REJECTED \| RESOLVED \| REOPENED` | `previousStatus`: same status enum or `null`                       |
@@ -150,7 +178,7 @@ query parameters:
 | `resourceId`   | Resource UUID                                                                                                          |
 | `actorId`      | Actor UUID                                                                                                             |
 | `eventType`    | Original PascalCase event type                                                                                         |
-| `resourceType` | `CASE`, `TASK`, `DOCUMENT`, or `APPROVAL`                                                                              |
+| `resourceType` | `ORGANIZATION`, `USER`, `TEAM`, `CASE`, `TASK`, `DOCUMENT`, or `APPROVAL`                                                |
 | `from`, `to`   | Inclusive ISO-8601 timestamp bounds                                                                                    |
 | `page`, `size` | Zero-based page and page size; size is limited to 1–100                                                                |
 | `sort`         | `<field>,<direction>`; fields `timestamp`, `createdAt`, `action`, `resourceType`, `actorId`; direction `asc` or `desc` |
@@ -299,7 +327,7 @@ Supported selected event types: `CaseCreated`, `CaseAssigned`,
 `CaseStatusChanged`, `CaseResolved`, `TaskCreated`, `TaskCompleted`,
 `DocumentUploaded`, `DocumentScanned`, `ApprovalRequested`, and
 `ApprovalCompleted`. `events:one-each` publishes one per type; the batch
-commands rotate through all ten types. Duplicate mode publishes the same
+commands rotate through all documented types. Duplicate mode publishes the same
 eventId and exact payload repeatedly at distinct offsets.
 
 Deliberately invalid scenarios are separate commands and are intended only for
@@ -361,7 +389,7 @@ the consumer can durably quarantine them before committing.
 ## Integration checklist
 
 - [ ] Provision the Audit-owned PostgreSQL database and apply migrations.
-- [ ] Provision all ten Kafka topics with the Resolve contract's partition and
+- [ ] Provision all documented Kafka topics with the Resolve contract's partition and
       retention policy; do not rely on consumer auto-topic creation.
 - [ ] Grant the Audit consumer read/group permissions and keep group ID
       `resolve-audit-service` stable.

@@ -7,11 +7,8 @@ import type { TokenRevocationChecker } from '../../security/auth.types.js';
  *
  *   session:revoked:{tokenId}
  *
- * The Authentication contract and the Authentication schema disagree on the
- * key prefix (`session:revoked:{tokenId}` vs `resolve:auth:session:revoked:
- * {tokenId}`); this service follows the contract (§3 and §15), which is the
- * document every other service's itegration is written against. Note for the
- * Task 0 freeze: the namespace should be reconciled in one place.
+ * Authentication stores markers at `session:revoked:{tokenId}` in the
+ * shared Redis instance. Every token consumer checks this same key.
  *
  * Fail-closed: any Redis error propagates to the JWT verifier, which rejects
  * the token — a token whose revocation state cannot be verified is never
@@ -22,6 +19,14 @@ export function createRedisRevocationChecker(redis: Pick<Redis, 'get'>): TokenRe
     async isRevoked(tokenId) {
       const marker = await redis.get(`session:revoked:${tokenId}`);
       return marker !== null;
+    },
+    async isTenantSuspended(tenantId) {
+      return (await redis.get(`organization:suspended:${tenantId}`)) !== null;
+    },
+    async isMembershipRevoked(principalId, tenantId) {
+      return (
+        (await redis.get(`organization:membership-revoked:${principalId}:${tenantId}`)) !== null
+      );
     },
   };
 }

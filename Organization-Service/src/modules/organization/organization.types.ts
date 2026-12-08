@@ -5,11 +5,21 @@ export const OrganizationStatus = {
 
 export type OrganizationStatus = (typeof OrganizationStatus)[keyof typeof OrganizationStatus];
 
+export const OrganizationProvisioningStatus = {
+  PENDING: 'PENDING',
+  COMPLETE: 'COMPLETE',
+  FAILED: 'FAILED',
+} as const;
+
+export type OrganizationProvisioningStatus =
+  (typeof OrganizationProvisioningStatus)[keyof typeof OrganizationProvisioningStatus];
+
 export interface Organization {
   id: string;
   name: string;
   slug: string;
   status: OrganizationStatus;
+  provisioningStatus: OrganizationProvisioningStatus;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -17,6 +27,18 @@ export interface Organization {
 export interface CreateOrganizationInput {
   name: string;
   slug: string;
+  initialAdministratorEmail: string;
+}
+
+export interface OrganizationMembership {
+  principalUserId: string;
+  organizationId: string;
+  profileUserId: string;
+  grantedAt: Date;
+}
+
+export interface OrganizationMembershipView extends OrganizationMembership {
+  organization: Organization;
 }
 
 export interface UpdateOrganizationInput {

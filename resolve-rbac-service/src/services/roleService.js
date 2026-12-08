@@ -1,7 +1,31 @@
 const { getPool } = require('../db/pool');
 const { fromCode } = require('../errors/AppError');
 const { permissionCodeExists } = require('./permissionService');
+const permissionService = require('./permissionService');
 const permissionCache = require('../cache/permissionCache');
+
+const PLATFORM_ONLY_PERMISSIONS = new Set([
+  'ORG_CREATE',
+  'ORG_LIST',
+  'ORG_READ_ALL',
+  'ORG_UPDATE_ALL',
+  'ORG_SUSPEND',
+  'PLATFORM_ADMIN_ASSIGN',
+]);
+
+async function assertCanManagePlatformPermissions(organizationId, actorId, codes) {
+  if (!codes.some((code) => PLATFORM_ONLY_PERMISSIONS.has(code))) return;
+  const allowed = actorId
+    ? await permissionService.checkPermission({
+        userId: actorId,
+        organizationId,
+        permission: 'PLATFORM_ADMIN_ASSIGN',
+      })
+    : false;
+  if (!allowed) {
+    throw fromCode('AUTHZ_FORBIDDEN', 'Only a Platform Administrator may grant platform permissions.');
+  }
+}
 
 async function attachPermissions(pool, role) {
   const { rows } = await pool.query(
@@ -57,10 +81,15 @@ async function validatePermissionCodes(codes) {
 }
 
 /** POST /api/v1/rbac/roles - always scoped to the caller's own tenant. */
-async function createRole(organizationId, { name, description, permissionCodes: rawCodes }) {
+async function createRole(
+  organizationId,
+  { name, description, permissionCodes: rawCodes },
+  actorId,
+) {
   // Contract §12: duplicate codes are silently de-duplicated, not an error.
   const permissionCodes = [...new Set(rawCodes || [])];
   await validatePermissionCodes(permissionCodes || []);
+  await assertCanManagePlatformPermissions(organizationId, actorId, permissionCodes);
 
   const pool = getPool();
   const client = await pool.connect();
@@ -126,13 +155,19 @@ async function assertRoleEditable(pool, organizationId, roleId) {
  * user who holds this role (Contract §10) - a permission-set edit must not
  * leave stale grants cached for up to 60 seconds after being tightened.
  */
-async function updateRole(organizationId, roleId, { name, description, permissionCodes: rawCodes }) {
+async function updateRole(
+  organizationId,
+  roleId,
+  { name, description, permissionCodes: rawCodes },
+  actorId,
+) {
   const permissionCodes = rawCodes ? [...new Set(rawCodes)] : undefined;
   const pool = getPool();
   await assertRoleEditable(pool, organizationId, roleId);
 
   if (permissionCodes) {
     await validatePermissionCodes(permissionCodes);
+    await assertCanManagePlatformPermissions(organizationId, actorId, permissionCodes);
   }
 
   const client = await pool.connect();

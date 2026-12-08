@@ -1,6 +1,7 @@
 const { jwtVerify, createRemoteJWKSet, errors } = require('jose');
 const config = require('../config');
 const { fromCode } = require('../errors/AppError');
+const { getRedisClient } = require('../cache/client');
 
 /**
  * jose's createRemoteJWKSet handles fetch + cache + refresh-on-kid-miss
@@ -39,9 +40,8 @@ function isJwksUnavailable(err) {
 /**
  * Contract §3's verification: signature (via the fetched public key),
  * exp, and that this is an access token, not a refresh token misused as
- * a bearer credential. Does NOT check Authentication's revocation list -
- * Contract §3 explicitly documents this as a known, bounded latency
- * window, not an oversight.
+ * a bearer credential. It also checks the shared Authentication revocation
+ * key so revoked sessions are rejected immediately.
  */
 async function authenticate(req, res, next) {
   const header = req.headers.authorization;
@@ -51,10 +51,36 @@ async function authenticate(req, res, next) {
   const token = header.slice('Bearer '.length);
 
   try {
-    const { payload } = await jwtVerify(token, getJwks(), { issuer: config.auth.issuer });
+    const { payload } = await jwtVerify(token, getJwks(), {
+      issuer: config.auth.issuer,
+      algorithms: ['RS256'],
+    });
 
-    if (payload.type !== 'access') {
-      return next(fromCode('AUTHZ_INVALID_TOKEN', 'Token is not an access token.'));
+    if (
+      payload.type !== 'access' ||
+      typeof payload.sub !== 'string' ||
+      typeof payload.tenantId !== 'string' ||
+      typeof payload.tokenId !== 'string' ||
+      typeof payload.iat !== 'number' ||
+      typeof payload.exp !== 'number' ||
+      (payload.principalId !== undefined && typeof payload.principalId !== 'string')
+    ) {
+      return next(fromCode('AUTHZ_INVALID_TOKEN', 'Access token claims are invalid.'));
+    }
+
+    if ((await getRedisClient().get(`session:revoked:${payload.tokenId}`)) !== null) {
+      return next(fromCode('AUTHZ_INVALID_TOKEN', 'Access token has been revoked.'));
+    }
+    if ((await getRedisClient().get(`organization:suspended:${payload.tenantId}`)) !== null) {
+      return next(fromCode('ORGANIZATION_INACTIVE', 'Organization is not active.'));
+    }
+    const principalId = payload.principalId || payload.sub;
+    if (
+      (await getRedisClient().get(
+        `organization:membership-revoked:${principalId}:${payload.tenantId}`,
+      )) !== null
+    ) {
+      return next(fromCode('ORG_MEMBERSHIP_REVOKED', 'Organization membership is no longer active.'));
     }
 
     req.auth = payload; // { sub, tenantId, email, tokenId, type, iat, exp, iss }
@@ -62,6 +88,13 @@ async function authenticate(req, res, next) {
   } catch (err) {
     if (isJwksUnavailable(err)) {
       return next(fromCode('DEPENDENCY_UNAVAILABLE', 'Authentication Service is temporarily unavailable.'));
+    }
+    if (
+      err.code === 'ECONNREFUSED' ||
+      err.name === 'MaxRetriesPerRequestError' ||
+      /Connection is closed/.test(err.message || '')
+    ) {
+      return next(fromCode('DEPENDENCY_UNAVAILABLE', 'Authentication state is temporarily unavailable.'));
     }
     return next(
       fromCode('AUTHZ_INVALID_TOKEN', 'Access token is missing, malformed, expired, or invalid.', {

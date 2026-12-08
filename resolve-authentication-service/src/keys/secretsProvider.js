@@ -43,18 +43,36 @@ class LocalFileSecretsProvider {
   }
 }
 
+class EnvironmentSecretsProvider {
+  constructor(privatePem, publicPem) {
+    this.privatePem = privatePem;
+    this.publicPem = publicPem;
+  }
+
+  async load() {
+    return { privatePem: this.privatePem, publicPem: this.publicPem };
+  }
+
+  async persist() {
+    throw new Error('Environment-provided signing keys cannot be persisted by the service.');
+  }
+}
+
 function resolvePath(p) {
   return path.isAbsolute(p) ? p : path.join(process.cwd(), p);
 }
 
 function getSecretsProvider(config) {
-  // Only one provider exists today. When a real backend is chosen, branch
-  // here on a config value (e.g. config.secrets.provider) rather than
-  // changing keyManager.js at all.
+  if (config.env === 'production') {
+    if (!config.jwt.privateKeyPem || !config.jwt.publicKeyPem) {
+      throw new Error('Production requires JWT_PRIVATE_KEY_PEM and JWT_PUBLIC_KEY_PEM from a secret manager.');
+    }
+    return new EnvironmentSecretsProvider(config.jwt.privateKeyPem, config.jwt.publicKeyPem);
+  }
   return new LocalFileSecretsProvider(
     resolvePath(config.jwt.privateKeyPath),
     resolvePath(config.jwt.publicKeyPath),
   );
 }
 
-module.exports = { getSecretsProvider, LocalFileSecretsProvider };
+module.exports = { getSecretsProvider, LocalFileSecretsProvider, EnvironmentSecretsProvider };

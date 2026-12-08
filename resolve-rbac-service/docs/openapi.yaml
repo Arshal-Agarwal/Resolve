@@ -149,9 +149,11 @@ paths:
             schema:
               type: object
               required: [roleId]
-              properties: { roleId: { type: string, format: uuid } }
+              properties:
+                roleId: { type: string, format: uuid }
+                isPrimary: { type: boolean, description: First assignment is primary; true promotes the requested role }
       responses:
-        '201': { description: Assigned }
+        '201': { description: Assigned with primary-role marker }
         '409': { description: Already assigned }
 
   /api/v1/rbac/users/{userId}/roles/{roleId}:
