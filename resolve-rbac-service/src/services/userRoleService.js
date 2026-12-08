@@ -8,6 +8,7 @@ const EVENT_TOPICS = {
   UserRoleAssigned: 'resolve.user.roleassigned',
   UserRoleRevoked: 'resolve.user.rolerevoked',
 };
+const ORG_ADMIN_ROLE_NAME = 'ORG_ADMIN';
 
 function buildAuditEvent({
   eventType,
@@ -55,6 +56,13 @@ async function lockUserAssignments(client, organizationId, userId) {
   );
 }
 
+async function lockOrganizationAdminAssignments(client, organizationId) {
+  await client.query(
+    `SELECT pg_advisory_xact_lock(hashtextextended('org-admin:' || $1, 0))`,
+    [organizationId],
+  );
+}
+
 /** GET /api/v1/rbac/users/{userId}/roles */
 async function listUserRoles(organizationId, userId) {
   const { rows } = await getPool().query(
@@ -72,6 +80,30 @@ async function listUserRoles(organizationId, userId) {
     isSystemRole: row.is_system_role,
     isPrimary: row.is_primary,
   }));
+}
+
+async function ensureOrganizationAdminRole(organizationId, userId, requestId, traceId) {
+  const pool = getPool();
+  const role = await pool.query(
+    `SELECT id FROM roles
+      WHERE name = $1 AND organization_id IS NULL AND is_system_role = TRUE`,
+    [ORG_ADMIN_ROLE_NAME],
+  );
+  if (role.rowCount === 0) throw new Error('The system ORG_ADMIN role is not seeded');
+
+  const existing = await listUserRoles(organizationId, userId);
+  const assigned = existing.find((assignment) => assignment.id === role.rows[0].id);
+  if (assigned) return assigned;
+
+  try {
+    await assignRole(organizationId, userId, role.rows[0].id, null, false, requestId, traceId);
+  } catch (error) {
+    if (error.code !== 'AUTHZ_ROLE_ALREADY_ASSIGNED') throw error;
+  }
+  const assignments = await listUserRoles(organizationId, userId);
+  const result = assignments.find((assignment) => assignment.id === role.rows[0].id);
+  if (!result) throw new Error('Failed to provision the ORG_ADMIN role');
+  return result;
 }
 
 /** POST /api/v1/rbac/users/{userId}/roles */
@@ -92,11 +124,24 @@ async function assignRole(
     await lockUserAssignments(client, organizationId, userId);
 
     const roleCheck = await client.query(
-      'SELECT name FROM roles WHERE id = $1 AND (organization_id IS NULL OR organization_id = $2)',
+      `SELECT name, organization_id, is_system_role
+         FROM roles
+        WHERE id = $1 AND (organization_id IS NULL OR organization_id = $2)`,
       [roleId, organizationId],
     );
     if (roleCheck.rowCount === 0) throw fromCode('NOT_FOUND', 'Role not found.');
-    if (roleCheck.rows[0].name === 'PLATFORM_ADMIN') {
+    if (
+      roleCheck.rows[0].name === ORG_ADMIN_ROLE_NAME &&
+      roleCheck.rows[0].organization_id === null &&
+      roleCheck.rows[0].is_system_role
+    ) {
+      await lockOrganizationAdminAssignments(client, organizationId);
+    }
+    if (
+      roleCheck.rows[0].name === 'PLATFORM_ADMIN' &&
+      roleCheck.rows[0].organization_id === null &&
+      roleCheck.rows[0].is_system_role
+    ) {
       const mayAssignPlatformAdmin = assignedBy
         ? await permissionService.checkPermission({
             userId: assignedBy,
@@ -115,29 +160,6 @@ async function assignRole(
     );
     if (existing.rowCount > 0) {
       throw fromCode('AUTHZ_ROLE_ALREADY_ASSIGNED', 'User already holds this role.');
-    }
-
-    async function ensureOrganizationAdminRole(organizationId, userId, requestId, traceId) {
-      const pool = getPool();
-      const role = await pool.query(
-        `SELECT id FROM roles
-          WHERE name = 'ORG_ADMIN' AND organization_id IS NULL AND is_system_role = TRUE`,
-      );
-      if (role.rowCount === 0) throw new Error('The system ORG_ADMIN role is not seeded');
-
-      const existing = await listUserRoles(organizationId, userId);
-      const assigned = existing.find((assignment) => assignment.id === role.rows[0].id);
-      if (assigned) return assigned;
-
-      try {
-        await assignRole(organizationId, userId, role.rows[0].id, null, false, requestId, traceId);
-      } catch (error) {
-        if (error.code !== 'AUTHZ_ROLE_ALREADY_ASSIGNED') throw error;
-      }
-      const assignments = await listUserRoles(organizationId, userId);
-      const result = assignments.find((assignment) => assignment.id === role.rows[0].id);
-      if (!result) throw new Error('Failed to provision the ORG_ADMIN role');
-      return result;
     }
 
     const currentPrimary = await client.query(
@@ -199,6 +221,21 @@ async function revokeRole(organizationId, userId, roleId, revokedBy, requestId, 
   try {
     await client.query('BEGIN');
     await lockUserAssignments(client, organizationId, userId);
+    const roleCheck = await client.query(
+      `SELECT name, organization_id, is_system_role
+         FROM roles
+        WHERE id = $1 AND (organization_id IS NULL OR organization_id = $2)`,
+      [roleId, organizationId],
+    );
+    if (roleCheck.rowCount === 0) throw fromCode('NOT_FOUND', 'Role assignment not found.');
+    if (
+      roleCheck.rows[0].name === ORG_ADMIN_ROLE_NAME &&
+      roleCheck.rows[0].organization_id === null &&
+      roleCheck.rows[0].is_system_role
+    ) {
+      await lockOrganizationAdminAssignments(client, organizationId);
+    }
+
     const result = await client.query(
       `DELETE FROM user_roles
        WHERE user_id = $1 AND organization_id = $2 AND role_id = $3
@@ -207,6 +244,29 @@ async function revokeRole(organizationId, userId, roleId, revokedBy, requestId, 
     );
     if (result.rowCount === 0) throw fromCode('NOT_FOUND', 'Role assignment not found.');
     found = true;
+
+    if (
+      roleCheck.rows[0].name === ORG_ADMIN_ROLE_NAME &&
+      roleCheck.rows[0].organization_id === null &&
+      roleCheck.rows[0].is_system_role
+    ) {
+      const { rows } = await client.query(
+        `SELECT COUNT(DISTINCT ur.user_id)::int AS count
+           FROM user_roles ur
+           JOIN roles role ON role.id = ur.role_id
+          WHERE ur.organization_id = $1
+            AND role.name = $2
+            AND role.organization_id IS NULL
+            AND role.is_system_role = TRUE`,
+        [organizationId, ORG_ADMIN_ROLE_NAME],
+      );
+      if (rows[0].count === 0) {
+        throw fromCode(
+          'AUTHZ_LAST_ORG_ADMIN',
+          'The last organization administrator cannot be removed. Assign another administrator first.',
+        );
+      }
+    }
 
     let promotedRoleId = null;
     if (result.rows[0].is_primary) {

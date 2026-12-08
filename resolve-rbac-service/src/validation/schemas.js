@@ -1,18 +1,30 @@
 const { z } = require('zod');
 
-const createRoleSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  description: z.string().max(1000).optional(),
-  permissionCodes: z.array(z.string()).default([]),
-});
+const permissionFields = {
+  permissionCodes: z.array(z.string()).optional(),
+  permissionIds: z.array(z.string().uuid()).optional(),
+};
+
+const createRoleSchema = z
+  .object({
+    name: z.string().trim().min(1).max(100),
+    description: z.string().max(1000).optional(),
+    ...permissionFields,
+  })
+  .refine((body) => !(body.permissionCodes !== undefined && body.permissionIds !== undefined), {
+    message: 'Provide permissionCodes or permissionIds, not both.',
+  });
 
 const updateRoleSchema = z
   .object({
     name: z.string().trim().min(1).max(100).optional(),
     description: z.string().max(1000).optional(),
-    permissionCodes: z.array(z.string()).optional(),
+    ...permissionFields,
   })
-  .refine((body) => Object.keys(body).length > 0, { message: 'At least one field is required.' });
+  .refine((body) => Object.keys(body).length > 0, { message: 'At least one field is required.' })
+  .refine((body) => !(body.permissionCodes !== undefined && body.permissionIds !== undefined), {
+    message: 'Provide permissionCodes or permissionIds, not both.',
+  });
 
 const assignRoleSchema = z.object({
   roleId: z.string().uuid(),

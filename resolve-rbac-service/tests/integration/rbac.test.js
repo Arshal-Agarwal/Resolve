@@ -34,7 +34,8 @@ describe('rbac-service integration (Contract §6-7)', () => {
     // ROLE_MANAGE-gated endpoint below.
     const { rows } = await pool.query('SELECT id FROM roles WHERE name = $1', ['ORG_ADMIN']);
     await pool.query(
-      'INSERT INTO user_roles (user_id, organization_id, role_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+      `INSERT INTO user_roles (user_id, organization_id, role_id, is_primary)
+       VALUES ($1, $2, $3, TRUE) ON CONFLICT DO NOTHING`,
       [ADMIN_USER_ID, ORG_ID, rows[0].id],
     );
   });
@@ -82,15 +83,70 @@ describe('rbac-service integration (Contract §6-7)', () => {
       expect(res.body.error.code).toBe('AUTHZ_FORBIDDEN');
     });
 
+    it('a user without ROLE_READ cannot read the permission catalog or roles', async () => {
+      const permissions = await request(app)
+        .get('/api/v1/rbac/permissions')
+        .set('Authorization', `Bearer ${plainToken}`);
+      const roles = await request(app)
+        .get('/api/v1/rbac/roles')
+        .set('Authorization', `Bearer ${plainToken}`);
+
+      expect(permissions.status).toBe(403);
+      expect(roles.status).toBe(403);
+    });
+
+    it('lists seeded roles with their stable prototype mappings and permission IDs', async () => {
+      const res = await request(app)
+        .get('/api/v1/rbac/roles')
+        .set('Authorization', `Bearer ${adminToken}`);
+      const platformAdmin = res.body.roles.find((role) => role.name === 'PLATFORM_ADMIN');
+
+      expect(res.status).toBe(200);
+      expect(platformAdmin).toMatchObject({
+        frontendRoleId: 'role-platform-admin',
+        isSystemRole: true,
+      });
+      expect(platformAdmin.permissionIds.length).toBeGreaterThan(0);
+    });
+
     it('ORG_ADMIN can create a custom role', async () => {
       const res = await request(app)
         .post('/api/v1/rbac/roles')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'Regional Reviewer', permissionCodes: ['CASE_READ', 'CASE_APPROVE'] });
+        .send({ name: 'Regional Reviewer', permissionCodes: ['CASE_READ', 'APPROVAL_APPROVE'] });
       expect(res.status).toBe(201);
       expect(res.body.organizationId).toBe(ORG_ID);
       expect(res.body.isSystemRole).toBe(false);
-      expect(res.body.permissions.sort()).toEqual(['CASE_APPROVE', 'CASE_READ']);
+      expect(res.body.permissions.sort()).toEqual(['APPROVAL_APPROVE', 'CASE_READ']);
+    });
+
+    it('accepts frontend permission IDs and returns the role ID mapping', async () => {
+      const catalog = await request(app)
+        .get('/api/v1/rbac/permissions')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(catalog.status).toBe(200);
+      const caseRead = catalog.body.permissions.find((permission) => permission.code === 'CASE_READ');
+
+      const role = await request(app)
+        .post('/api/v1/rbac/roles')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ name: 'ID-based role', permissionIds: [caseRead.id] });
+
+      expect(role.status).toBe(201);
+      expect(role.body.permissionIds).toEqual([caseRead.id]);
+      expect(role.body.permissions).toEqual(['CASE_READ']);
+      expect(role.body.frontendRoleId).toBeNull();
+
+      const caseUpdate = catalog.body.permissions.find(
+        (permission) => permission.code === 'CASE_UPDATE',
+      );
+      const updated = await request(app)
+        .patch(`/api/v1/rbac/roles/${role.body.id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ permissionIds: [caseUpdate.id] });
+      expect(updated.status).toBe(200);
+      expect(updated.body.permissionIds).toEqual([caseUpdate.id]);
+      expect(updated.body.permissions).toEqual(['CASE_UPDATE']);
     });
 
     it('rejects an unknown permission code', async () => {
@@ -141,6 +197,25 @@ describe('rbac-service integration (Contract §6-7)', () => {
       expect(res.status).toBe(403);
     });
 
+    it('rejects unauthorized custom-role updates and deletion', async () => {
+      const {
+        rows: [customRole],
+      } = await pool.query('SELECT id FROM roles WHERE name = $1 AND organization_id = $2', [
+        'Regional Reviewer',
+        ORG_ID,
+      ]);
+      const update = await request(app)
+        .patch(`/api/v1/rbac/roles/${customRole.id}`)
+        .set('Authorization', `Bearer ${plainToken}`)
+        .send({ name: 'Unauthorized Update' });
+      const deletion = await request(app)
+        .delete(`/api/v1/rbac/roles/${customRole.id}`)
+        .set('Authorization', `Bearer ${plainToken}`);
+
+      expect(update.status).toBe(403);
+      expect(deletion.status).toBe(403);
+    });
+
     it('a custom role from another tenant is invisible (anti-enumeration, 404 not 403)', async () => {
       const otherOrgToken = await tokenFor(randomUUID(), randomUUID());
       const {
@@ -180,6 +255,39 @@ describe('rbac-service integration (Contract §6-7)', () => {
       expect(res.body.assignedBy).toBe(ADMIN_USER_ID);
     });
 
+    it('prevents revoking the last ORG_ADMIN and allows revocation after a replacement is assigned', async () => {
+      const {
+        rows: [orgAdminRole],
+      } = await pool.query('SELECT id FROM roles WHERE name = $1 AND organization_id IS NULL', ['ORG_ADMIN']);
+
+      const blocked = await request(app)
+        .delete(`/api/v1/rbac/users/${ADMIN_USER_ID}/roles/${orgAdminRole.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(blocked.status).toBe(409);
+      expect(blocked.body.error.code).toBe('AUTHZ_LAST_ORG_ADMIN');
+
+      const replacementAdmin = randomUUID();
+      await pool.query(
+        `INSERT INTO user_roles (user_id, organization_id, role_id, is_primary)
+         VALUES ($1, $2, $3, TRUE)`,
+        [replacementAdmin, ORG_ID, orgAdminRole.id],
+      );
+      const allowed = await request(app)
+        .delete(`/api/v1/rbac/users/${ADMIN_USER_ID}/roles/${orgAdminRole.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(allowed.status).toBe(204);
+      await pool.query('DELETE FROM user_roles WHERE user_id = $1 AND organization_id = $2', [
+        replacementAdmin,
+        ORG_ID,
+      ]);
+      await pool.query(
+        `INSERT INTO user_roles (user_id, organization_id, role_id, is_primary)
+         VALUES ($1, $2, $3, TRUE)`,
+        [ADMIN_USER_ID, ORG_ID, orgAdminRole.id],
+      );
+    });
+
     it('rejects assigning the same role twice', async () => {
       const res = await request(app)
         .post(`/api/v1/rbac/users/${PLAIN_USER_ID}/roles`)
@@ -193,7 +301,7 @@ describe('rbac-service integration (Contract §6-7)', () => {
       const res = await request(app)
         .post('/internal/v1/authz/check')
         .set('X-Internal-Service-Token', 'dev-internal-service-token')
-        .send({ userId: PLAIN_USER_ID, organizationId: ORG_ID, permission: 'CASE_APPROVE' });
+        .send({ userId: PLAIN_USER_ID, organizationId: ORG_ID, permission: 'APPROVAL_APPROVE' });
       expect(res.status).toBe(200);
       expect(res.body.allowed).toBe(true);
     });
@@ -210,7 +318,7 @@ describe('rbac-service integration (Contract §6-7)', () => {
       const checkRes = await request(app)
         .post('/internal/v1/authz/check')
         .set('X-Internal-Service-Token', 'dev-internal-service-token')
-        .send({ userId: PLAIN_USER_ID, organizationId: ORG_ID, permission: 'CASE_APPROVE' });
+        .send({ userId: PLAIN_USER_ID, organizationId: ORG_ID, permission: 'APPROVAL_APPROVE' });
       expect(checkRes.body.allowed).toBe(false);
     });
 
@@ -224,7 +332,7 @@ describe('rbac-service integration (Contract §6-7)', () => {
       await request(app)
         .post('/internal/v1/authz/check')
         .set('X-Internal-Service-Token', 'dev-internal-service-token')
-        .send({ userId: PLAIN_USER_ID, organizationId: ORG_ID, permission: 'CASE_APPROVE' });
+        .send({ userId: PLAIN_USER_ID, organizationId: ORG_ID, permission: 'APPROVAL_APPROVE' });
 
       // Narrow the role down to just CASE_READ.
       await request(app)
@@ -235,7 +343,7 @@ describe('rbac-service integration (Contract §6-7)', () => {
       const res = await request(app)
         .post('/internal/v1/authz/check')
         .set('X-Internal-Service-Token', 'dev-internal-service-token')
-        .send({ userId: PLAIN_USER_ID, organizationId: ORG_ID, permission: 'CASE_APPROVE' });
+        .send({ userId: PLAIN_USER_ID, organizationId: ORG_ID, permission: 'APPROVAL_APPROVE' });
       expect(res.body.allowed).toBe(false); // would be stale-true if the cache wasn't invalidated on edit
     });
   });
@@ -276,6 +384,40 @@ describe('rbac-service integration (Contract §6-7)', () => {
         .send({ userId: 'not-a-uuid', organizationId: 'also-not-a-uuid', permission: 'CASE_READ' });
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('AUTHZ_VALIDATION_ERROR');
+    });
+
+    it('provisions the first ORG_ADMIN idempotently for Organization Service', async () => {
+      const { SignJWT } = require('jose');
+      const config = require('../../src/config');
+      const provisioningToken = await new SignJWT({
+        service: 'organization-service',
+        type: 'service',
+      })
+        .setProtectedHeader({ alg: 'HS256' })
+        .setIssuer(config.auth.internalJwtIssuer)
+        .setIssuedAt()
+        .setExpirationTime('1m')
+        .sign(new TextEncoder().encode(config.auth.internalJwtSecret));
+      const newTenantUser = randomUUID();
+      const provisioningRequest = () =>
+        request(app)
+          .post('/internal/v1/provisioning/organization-admin')
+          .set('Authorization', `Bearer ${provisioningToken}`)
+          .send({ userId: newTenantUser, organizationId: ORG_ID });
+
+      const first = await provisioningRequest();
+      const repeated = await provisioningRequest();
+
+      expect(first.status).toBe(200);
+      expect(repeated.status).toBe(200);
+      expect(repeated.body.roleId).toBe(first.body.roleId);
+      const { rows } = await pool.query(
+        `SELECT COUNT(*)::int AS count
+           FROM user_roles
+          WHERE organization_id = $1 AND user_id = $2`,
+        [ORG_ID, newTenantUser],
+      );
+      expect(rows[0].count).toBe(1);
     });
   });
 });

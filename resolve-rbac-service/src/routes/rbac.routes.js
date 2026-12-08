@@ -9,16 +9,16 @@ const router = Router();
 
 router.use(authenticate);
 
-router.get('/permissions', controller.listPermissions);
+router.get('/permissions', requirePermission('ROLE_READ'), controller.listPermissions);
 
-router.get('/roles', controller.listRoles);
+router.get('/roles', requirePermission('ROLE_READ'), controller.listRoles);
 router.post(
   '/roles',
   requirePermission('ROLE_MANAGE'),
   validateBody(createRoleSchema),
   controller.createRole,
 );
-router.get('/roles/:id', controller.getRole);
+router.get('/roles/:id', requirePermission('ROLE_READ'), controller.getRole);
 router.patch(
   '/roles/:id',
   requirePermission('ROLE_MANAGE'),
@@ -27,7 +27,7 @@ router.patch(
 );
 router.delete('/roles/:id', requirePermission('ROLE_MANAGE'), controller.deleteRole);
 
-router.get('/users/:userId/roles', controller.listUserRoles);
+router.get('/users/:userId/roles', requirePermission('ROLE_READ'), controller.listUserRoles);
 router.post(
   '/users/:userId/roles',
   requirePermission('ROLE_MANAGE'),

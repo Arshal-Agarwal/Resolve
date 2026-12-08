@@ -36,7 +36,7 @@ paths:
   /api/v1/rbac/permissions:
     get:
       tags: [Permissions]
-      summary: Full permission catalog
+      summary: Full permission catalog (requires ROLE_READ)
       security: [{ bearerAuth: [] }]
       responses:
         '200':
@@ -49,11 +49,12 @@ paths:
                   permissions:
                     type: array
                     items: { $ref: '#/components/schemas/Permission' }
+        '403': { description: ROLE_READ permission is required }
 
   /api/v1/rbac/roles:
     get:
       tags: [Roles]
-      summary: List roles visible to the caller's tenant
+      summary: List roles visible to the caller's tenant (requires ROLE_READ)
       security: [{ bearerAuth: [] }]
       responses:
         '200':
@@ -64,6 +65,7 @@ paths:
                 type: object
                 properties:
                   roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        '403': { description: ROLE_READ permission is required }
     post:
       tags: [Roles]
       summary: Create a custom role, scoped to the caller's tenant (requires ROLE_MANAGE)
@@ -89,11 +91,12 @@ paths:
             description: Role name conflict,
             content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } },
           }
+        '403': { description: Caller cannot grant platform-only permissions }
 
   /api/v1/rbac/roles/{id}:
     get:
       tags: [Roles]
-      summary: Get a role by id (404 if it belongs to a different tenant - anti-enumeration)
+      summary: Get a role by id (requires ROLE_READ; 404 if it belongs to another tenant)
       security: [{ bearerAuth: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
       responses:
@@ -103,6 +106,7 @@ paths:
             content: { application/json: { schema: { $ref: '#/components/schemas/Role' } } },
           }
         '404': { description: Not found }
+        '403': { description: ROLE_READ permission is required }
     patch:
       tags: [Roles]
       summary: Update a custom role (requires ROLE_MANAGE; 403 if system role)
@@ -119,7 +123,7 @@ paths:
             description: Updated,
             content: { application/json: { schema: { $ref: '#/components/schemas/Role' } } },
           }
-        '403': { description: System role immutable }
+        '403': { description: ROLE_MANAGE permission is required or the system role is immutable }
     delete:
       tags: [Roles]
       summary: Delete a custom role, cascades to user_roles (requires ROLE_MANAGE; 403 if system role)
@@ -127,16 +131,17 @@ paths:
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
       responses:
         '204': { description: Deleted }
-        '403': { description: System role immutable }
+        '403': { description: ROLE_MANAGE permission is required or the system role is immutable }
 
   /api/v1/rbac/users/{userId}/roles:
     get:
       tags: [UserRoles]
-      summary: List roles a user holds in the caller's tenant
+      summary: List roles a user holds in the caller's tenant (requires ROLE_READ)
       security: [{ bearerAuth: [] }]
       parameters: [{ name: userId, in: path, required: true, schema: { type: string } }]
       responses:
         '200': { description: Roles }
+        '403': { description: ROLE_READ permission is required }
     post:
       tags: [UserRoles]
       summary: Assign a role to a user (requires ROLE_MANAGE)
@@ -155,6 +160,7 @@ paths:
       responses:
         '201': { description: Assigned with primary-role marker }
         '409': { description: Already assigned }
+        '403': { description: Caller cannot assign PLATFORM_ADMIN }
 
   /api/v1/rbac/users/{userId}/roles/{roleId}:
     delete:
@@ -167,6 +173,7 @@ paths:
       responses:
         '204': { description: Revoked }
         '404': { description: Assignment not found }
+        '409': { description: Revoking the final ORG_ADMIN assignment is forbidden }
 
   /api/v1/rbac/users/{userId}/permissions:
     get:
@@ -192,7 +199,7 @@ paths:
               properties:
                 userId: { type: string }
                 organizationId: { type: string }
-                permission: { type: string, example: CASE_APPROVE }
+                permission: { type: string, example: CASE_READ }
       responses:
         '200':
           description: Always 200 with a boolean - never 403 (Contract §7.1)
@@ -247,6 +254,7 @@ components:
     Permission:
       type: object
       properties:
+        id: { type: string, format: uuid }
         code: { type: string, example: CASE_READ }
         description: { type: string }
 
@@ -255,22 +263,39 @@ components:
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
-        description: { type: string, nullable: true }
+        description: { type: string }
         organizationId: { type: string, nullable: true, description: 'null = global system role' }
         isSystemRole: { type: boolean }
+        frontendRoleId:
+          type: string
+          nullable: true
+          description: Prototype role identifier, null for tenant-defined custom roles.
+        permissionIds:
+          type: array
+          items: { type: string, format: uuid }
         permissions: { type: array, items: { type: string } }
 
     CreateRoleRequest:
       type: object
       required: [name]
+      not:
+        required: [permissionCodes, permissionIds]
       properties:
         name: { type: string }
         description: { type: string }
         permissionCodes: { type: array, items: { type: string } }
+        permissionIds:
+          type: array
+          items: { type: string, format: uuid }
 
     UpdateRoleRequest:
       type: object
+      not:
+        required: [permissionCodes, permissionIds]
       properties:
         name: { type: string }
         description: { type: string }
         permissionCodes: { type: array, items: { type: string } }
+        permissionIds:
+          type: array
+          items: { type: string, format: uuid }

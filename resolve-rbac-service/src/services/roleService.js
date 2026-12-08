@@ -6,12 +6,25 @@ const permissionCache = require('../cache/permissionCache');
 
 const PLATFORM_ONLY_PERMISSIONS = new Set([
   'ORG_CREATE',
+  'ORG_ARCHIVE',
   'ORG_LIST',
   'ORG_READ_ALL',
   'ORG_UPDATE_ALL',
   'ORG_SUSPEND',
   'PLATFORM_ADMIN_ASSIGN',
 ]);
+
+const FRONTEND_ROLE_IDS = Object.freeze({
+  PLATFORM_ADMIN: 'role-platform-admin',
+  ORG_ADMIN: 'role-org-admin',
+  SECURITY_ANALYST: 'role-security-analyst',
+  CASE_MANAGER: 'role-case-manager',
+  WORKFLOW_MANAGER: 'role-workflow-manager',
+  APPROVAL_MANAGER: 'role-approval-manager',
+  COMPLIANCE_ANALYST: 'role-compliance-analyst',
+  AUDITOR: 'role-auditor',
+  STANDARD_USER: 'role-standard-user',
+});
 
 async function assertCanManagePlatformPermissions(organizationId, actorId, codes) {
   if (!codes.some((code) => PLATFORM_ONLY_PERMISSIONS.has(code))) return;
@@ -29,7 +42,7 @@ async function assertCanManagePlatformPermissions(organizationId, actorId, codes
 
 async function attachPermissions(pool, role) {
   const { rows } = await pool.query(
-    `SELECT p.code FROM role_permissions rp
+    `SELECT p.id, p.code FROM role_permissions rp
        JOIN permissions p ON p.id = rp.permission_id
       WHERE rp.role_id = $1
       ORDER BY p.code`,
@@ -38,9 +51,11 @@ async function attachPermissions(pool, role) {
   return {
     id: role.id,
     name: role.name,
-    description: role.description,
+    description: role.description || '',
     organizationId: role.organization_id,
     isSystemRole: role.is_system_role,
+    frontendRoleId: FRONTEND_ROLE_IDS[role.name] || null,
+    permissionIds: rows.map((row) => row.id),
     permissions: rows.map((r) => r.code),
   };
 }
@@ -63,7 +78,9 @@ async function listRoles(organizationId) {
 async function getRoleById(organizationId, roleId) {
   const pool = getPool();
   const { rows } = await pool.query(
-    `SELECT * FROM roles WHERE id = $1 AND (organization_id IS NULL OR organization_id = $2)`,
+    `SELECT * FROM roles
+      WHERE id = $1 AND (organization_id IS NULL OR organization_id = $2)
+      FOR UPDATE`,
     [roleId, organizationId],
   );
   if (rows.length === 0) {
@@ -80,15 +97,34 @@ async function validatePermissionCodes(codes) {
   }
 }
 
+async function permissionCodesFromIds(ids) {
+  const uniqueIds = [...new Set(ids || [])];
+  if (uniqueIds.length === 0) return [];
+
+  const { rows } = await getPool().query(
+    'SELECT id, code FROM permissions WHERE id = ANY($1::uuid[])',
+    [uniqueIds],
+  );
+  if (rows.length !== uniqueIds.length) {
+    throw fromCode('AUTHZ_UNKNOWN_PERMISSION', 'One or more permission IDs are unknown.');
+  }
+  return rows.map((row) => row.code);
+}
+
+async function resolvePermissionCodes({ permissionCodes, permissionIds }) {
+  if (permissionIds !== undefined) return permissionCodesFromIds(permissionIds);
+  return [...new Set(permissionCodes || [])];
+}
+
 /** POST /api/v1/rbac/roles - always scoped to the caller's own tenant. */
 async function createRole(
   organizationId,
-  { name, description, permissionCodes: rawCodes },
+  { name, description, permissionCodes: rawCodes, permissionIds },
   actorId,
 ) {
-  // Contract §12: duplicate codes are silently de-duplicated, not an error.
-  const permissionCodes = [...new Set(rawCodes || [])];
-  await validatePermissionCodes(permissionCodes || []);
+  // Duplicate codes or IDs are de-duplicated, not an error.
+  const permissionCodes = await resolvePermissionCodes({ permissionCodes: rawCodes, permissionIds });
+  await validatePermissionCodes(permissionCodes);
   await assertCanManagePlatformPermissions(organizationId, actorId, permissionCodes);
 
   const pool = getPool();
@@ -158,12 +194,14 @@ async function assertRoleEditable(pool, organizationId, roleId) {
 async function updateRole(
   organizationId,
   roleId,
-  { name, description, permissionCodes: rawCodes },
+  { name, description, permissionCodes: rawCodes, permissionIds },
   actorId,
 ) {
-  const permissionCodes = rawCodes ? [...new Set(rawCodes)] : undefined;
+  const permissionCodes =
+    rawCodes !== undefined || permissionIds !== undefined
+      ? await resolvePermissionCodes({ permissionCodes: rawCodes, permissionIds })
+      : undefined;
   const pool = getPool();
-  await assertRoleEditable(pool, organizationId, roleId);
 
   if (permissionCodes) {
     await validatePermissionCodes(permissionCodes);
@@ -173,6 +211,7 @@ async function updateRole(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await assertRoleEditable(client, organizationId, roleId);
 
     if (name !== undefined) {
       const conflict = await client.query(
@@ -235,18 +274,36 @@ async function updateRole(
 /** DELETE /api/v1/rbac/roles/{id} - cascades to user_roles (Contract §6). */
 async function deleteRole(organizationId, roleId) {
   const pool = getPool();
-  await assertRoleEditable(pool, organizationId, roleId);
+  const client = await pool.connect();
+  let affectedUserIds;
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query(
+      `SELECT * FROM roles
+        WHERE id = $1 AND (organization_id IS NULL OR organization_id = $2)
+        FOR UPDATE`,
+      [roleId, organizationId],
+    );
+    if (rows.length === 0) throw fromCode('NOT_FOUND', 'Role not found.');
+    if (rows[0].is_system_role) {
+      throw fromCode('AUTHZ_SYSTEM_ROLE_IMMUTABLE', 'System roles cannot be modified.');
+    }
 
-  const affectedUsers = await pool.query('SELECT DISTINCT user_id FROM user_roles WHERE role_id = $1', [
-    roleId,
-  ]);
+    const affectedUsers = await client.query(
+      'SELECT DISTINCT user_id FROM user_roles WHERE role_id = $1',
+      [roleId],
+    );
+    affectedUserIds = affectedUsers.rows.map((row) => row.user_id);
+    await client.query('DELETE FROM roles WHERE id = $1', [roleId]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 
-  await pool.query('DELETE FROM roles WHERE id = $1', [roleId]);
-
-  await permissionCache.invalidateMany(
-    organizationId,
-    affectedUsers.rows.map((r) => r.user_id),
-  );
+  await permissionCache.invalidateMany(organizationId, affectedUserIds);
 }
 
 module.exports = { listRoles, getRoleById, createRole, updateRole, deleteRole };

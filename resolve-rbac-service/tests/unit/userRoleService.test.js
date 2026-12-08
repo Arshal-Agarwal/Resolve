@@ -116,6 +116,12 @@ describe('RBAC user role assignments', () => {
     const client = createDbClient(async (sql) => {
       if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rowCount: 0, rows: [] };
       if (sql.includes('pg_advisory_xact_lock')) return { rowCount: 1, rows: [] };
+      if (sql.includes('FROM roles')) {
+        return {
+          rowCount: 1,
+          rows: [{ name: 'CUSTOM_ROLE', organization_id: organizationId, is_system_role: false }],
+        };
+      }
       if (sql.includes('DELETE FROM user_roles')) return { rowCount: 1, rows: [{ is_primary: true }] };
       if (sql.includes('UPDATE user_roles')) return { rowCount: 1, rows: [{ role_id: promotedRoleId }] };
       if (sql.includes('INSERT INTO audit_outbox')) return { rowCount: 1, rows: [] };
@@ -134,5 +140,28 @@ describe('RBAC user role assignments', () => {
     );
     expect(client.query).toHaveBeenCalledWith('COMMIT');
     expect(permissionCache.invalidate).toHaveBeenCalledWith(organizationId, userId);
+  });
+
+  test('rolls back an attempt to revoke the last ORG_ADMIN assignment', async () => {
+    const client = createDbClient(async (sql) => {
+      if (sql === 'BEGIN' || sql === 'ROLLBACK') return { rowCount: 0, rows: [] };
+      if (sql.includes('pg_advisory_xact_lock')) return { rowCount: 1, rows: [] };
+      if (sql.includes('FROM roles')) {
+        return {
+          rowCount: 1,
+          rows: [{ name: 'ORG_ADMIN', organization_id: null, is_system_role: true }],
+        };
+      }
+      if (sql.includes('DELETE FROM user_roles')) return { rowCount: 1, rows: [{ is_primary: true }] };
+      if (sql.includes('COUNT(DISTINCT ur.user_id)')) return { rowCount: 1, rows: [{ count: 0 }] };
+      throw new Error(`Unexpected SQL: ${sql}`);
+    });
+
+    await expect(
+      userRoleService.revokeRole(organizationId, userId, roleId, actorId),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'AUTHZ_LAST_ORG_ADMIN' });
+
+    expect(client.query).toHaveBeenCalledWith('ROLLBACK');
+    expect(permissionCache.invalidate).not.toHaveBeenCalled();
   });
 });

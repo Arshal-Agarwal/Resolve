@@ -109,7 +109,7 @@ async function checkPermissionsBulk({ userId, organizationId, permissions: codes
 }
 
 async function listPermissionCatalog() {
-  const { rows } = await getPool().query('SELECT code, description FROM permissions ORDER BY code');
+  const { rows } = await getPool().query('SELECT id, code, description FROM permissions ORDER BY code');
   return rows;
 }
 

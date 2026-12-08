@@ -1,6 +1,10 @@
 module.exports = {
   testEnvironment: 'node',
-  setupFiles: ['<rootDir>/tests/setup/mockRedis.js', '<rootDir>/tests/setup/quietLogs.js'],
+  setupFiles: [
+    '<rootDir>/tests/setup/testEnv.js',
+    '<rootDir>/tests/setup/mockRedis.js',
+    '<rootDir>/tests/setup/quietLogs.js',
+  ],
   clearMocks: true,
   testMatch: ['**/tests/**/*.test.js'],
 };

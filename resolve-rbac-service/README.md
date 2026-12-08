@@ -5,11 +5,11 @@ Redis is a pure cache in front of it (§10), never a source of truth — if
 Redis is flushed entirely, this service keeps working correctly, just
 slower until the cache warms back up.
 
-Full API contract, edge-case table, and caching policy are the frozen
-source of truth in the shared docs repo:
+Full API contract, permission mappings, role definitions, edge-case table,
+and caching policy are in the shared docs repo:
 
 - `Contracts/RBAC_Service.md`
-- `Schemas/04_RBAC_Service_Schema.md`
+- `Contracts/Backend_Architecture_and_API_Contracts.md` §9
 
 ## Stack
 
@@ -88,20 +88,13 @@ tests/
 
 ## Status
 
-**Built and verified end-to-end:** permission catalog seed, role CRUD
-(including system-role immutability and cross-tenant anti-enumeration),
-user-role assignment/revocation, the internal hot-path check + bulk-check
-endpoints, and — the part most worth calling out — **cache invalidation is
-verified to actually happen on mutation**, not just assumed: the test suite
-checks a permission immediately after revoking/editing a role and confirms
-it's already correct, not stale for up to the 60-second TTL.
+**Built and verified:** canonical permission catalog, the nine prototype
+system-role mappings, custom role CRUD (including system-role immutability
+and cross-tenant anti-enumeration), user-role assignment/revocation, the
+internal hot-path check + bulk-check endpoints, first-tenant-administrator
+provisioning, last-administrator protection, and permission-cache
+invalidation after role/assignment changes.
 
-**Known gaps, carried over from the contract, not silently resolved:**
+**Remaining authorization scope:**
 
-- No mechanism yet grants the _first_ `ORG_ADMIN` when a new tenant is
-  onboarded (Schema §4) — Organization Service's contract doesn't call this
-  service at all yet.
-- The self-lockout scenario (last `ORG_ADMIN` revokes their own role) is not
-  prevented (Contract §6) — deliberately, since no recovery mechanism is
-  documented anywhere in this doc set either.
 - `FR-AUZ-06` (resource-level auth) and `FR-AUZ-07` (ABAC) are not implemented — both Could-have, both out of scope for this build.

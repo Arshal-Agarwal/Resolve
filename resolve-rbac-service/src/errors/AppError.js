@@ -18,6 +18,7 @@ const ErrorCodes = Object.freeze({
   AUTHZ_UNKNOWN_PERMISSION: { status: 400 },
   AUTHZ_ROLE_NAME_CONFLICT: { status: 409 },
   AUTHZ_ROLE_ALREADY_ASSIGNED: { status: 409 },
+  AUTHZ_LAST_ORG_ADMIN: { status: 409 },
   AUTHZ_VALIDATION_ERROR: { status: 400 },
   PAYLOAD_TOO_LARGE: { status: 413 },
   NOT_FOUND: { status: 404 },
