@@ -40,6 +40,12 @@ async function assertCanManagePlatformPermissions(organizationId, actorId, codes
   }
 }
 
+function assertCustomRoleScopes(dataScopes) {
+  if (dataScopes && dataScopes.includes('platform')) {
+    throw fromCode('AUTHZ_FORBIDDEN', 'Platform scope is reserved for the immutable PLATFORM_ADMIN role.');
+  }
+}
+
 async function attachPermissions(pool, role) {
   const { rows } = await pool.query(
     `SELECT p.id, p.code FROM role_permissions rp
@@ -55,6 +61,7 @@ async function attachPermissions(pool, role) {
     organizationId: role.organization_id,
     isSystemRole: role.is_system_role,
     frontendRoleId: FRONTEND_ROLE_IDS[role.name] || null,
+    dataScopes: role.data_scopes || [],
     permissionIds: rows.map((row) => row.id),
     permissions: rows.map((r) => r.code),
   };
@@ -119,12 +126,13 @@ async function resolvePermissionCodes({ permissionCodes, permissionIds }) {
 /** POST /api/v1/rbac/roles - always scoped to the caller's own tenant. */
 async function createRole(
   organizationId,
-  { name, description, permissionCodes: rawCodes, permissionIds },
+  { name, description, dataScopes, permissionCodes: rawCodes, permissionIds },
   actorId,
 ) {
   // Duplicate codes or IDs are de-duplicated, not an error.
   const permissionCodes = await resolvePermissionCodes({ permissionCodes: rawCodes, permissionIds });
   await validatePermissionCodes(permissionCodes);
+  assertCustomRoleScopes(dataScopes);
   await assertCanManagePlatformPermissions(organizationId, actorId, permissionCodes);
 
   const pool = getPool();
@@ -143,9 +151,9 @@ async function createRole(
     const {
       rows: [role],
     } = await client.query(
-      `INSERT INTO roles (organization_id, name, description, is_system_role)
-       VALUES ($1, $2, $3, FALSE) RETURNING *`,
-      [organizationId, name, description || null],
+      `INSERT INTO roles (organization_id, name, description, is_system_role, data_scopes)
+       VALUES ($1, $2, $3, FALSE, $4::text[]) RETURNING *`,
+      [organizationId, name, description || null, dataScopes || ['related']],
     );
 
     for (const code of permissionCodes || []) {
@@ -194,7 +202,7 @@ async function assertRoleEditable(pool, organizationId, roleId) {
 async function updateRole(
   organizationId,
   roleId,
-  { name, description, permissionCodes: rawCodes, permissionIds },
+  { name, description, dataScopes, permissionCodes: rawCodes, permissionIds },
   actorId,
 ) {
   const permissionCodes =
@@ -203,10 +211,11 @@ async function updateRole(
       : undefined;
   const pool = getPool();
 
-  if (permissionCodes) {
+  if (permissionCodes !== undefined) {
     await validatePermissionCodes(permissionCodes);
-    await assertCanManagePlatformPermissions(organizationId, actorId, permissionCodes);
   }
+  assertCustomRoleScopes(dataScopes);
+  await assertCanManagePlatformPermissions(organizationId, actorId, permissionCodes || []);
 
   const client = await pool.connect();
   try {
@@ -229,9 +238,10 @@ async function updateRole(
       `UPDATE roles SET
          name = COALESCE($1, name),
          description = COALESCE($2, description),
+         data_scopes = COALESCE($3::text[], data_scopes),
          updated_at = now()
-       WHERE id = $3 RETURNING *`,
-      [name ?? null, description ?? null, roleId],
+       WHERE id = $4 RETURNING *`,
+      [name ?? null, description ?? null, dataScopes ?? null, roleId],
     );
 
     if (permissionCodes) {

@@ -65,6 +65,65 @@ describe('rbac-service integration (Contract §6-7)', () => {
     });
   });
 
+  describe('record-level authorization (Task 7)', () => {
+    it('combines record scope with the required permission and fails closed for missing or cross-tenant access', async () => {
+      const { auth } = require('../../src/config');
+      const adminToken = await tokenFor(ADMIN_USER_ID);
+      const plainToken = await tokenFor(PLAIN_USER_ID);
+      const record = {
+        resourceType: 'case',
+        resourceId: randomUUID(),
+        organizationId: ORG_ID,
+        creatorUserId: PLAIN_USER_ID,
+      };
+      const body = {
+        permission: 'CASE_READ',
+        recordChain: [record],
+      };
+
+      const adminDecision = await request(app)
+        .post('/internal/v1/authz/record-check')
+        .set('X-Internal-Service-Token', auth.internalServiceToken)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send(body);
+      expect(adminDecision.status).toBe(200);
+      expect(adminDecision.body.allowed).toBe(true);
+
+      const plainDecision = await request(app)
+        .post('/internal/v1/authz/record-check')
+        .set('X-Internal-Service-Token', auth.internalServiceToken)
+        .set('Authorization', `Bearer ${plainToken}`)
+        .send(body);
+      expect(plainDecision.status).toBe(200);
+      expect(plainDecision.body.allowed).toBe(false);
+
+      const spoofedIdentity = await request(app)
+        .post('/internal/v1/authz/record-check')
+        .set('X-Internal-Service-Token', auth.internalServiceToken)
+        .set('Authorization', `Bearer ${plainToken}`)
+        .send({ ...body, userId: ADMIN_USER_ID, organizationId: ORG_ID });
+      expect(spoofedIdentity.status).toBe(200);
+      expect(spoofedIdentity.body.allowed).toBe(false);
+
+      const crossTenantDecision = await request(app)
+        .post('/internal/v1/authz/record-check')
+        .set('X-Internal-Service-Token', auth.internalServiceToken)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          ...body,
+          recordChain: [{ ...record, organizationId: randomUUID() }],
+        });
+      expect(crossTenantDecision.status).toBe(200);
+      expect(crossTenantDecision.body.allowed).toBe(false);
+
+      const unauthenticated = await request(app)
+        .post('/internal/v1/authz/record-check')
+        .set('X-Internal-Service-Token', auth.internalServiceToken)
+        .send(body);
+      expect(unauthenticated.status).toBe(401);
+    });
+  });
+
   describe('role CRUD (Contract §6)', () => {
     let adminToken;
     let plainToken;
@@ -105,6 +164,7 @@ describe('rbac-service integration (Contract §6-7)', () => {
       expect(platformAdmin).toMatchObject({
         frontendRoleId: 'role-platform-admin',
         isSystemRole: true,
+        dataScopes: ['platform'],
       });
       expect(platformAdmin.permissionIds.length).toBeGreaterThan(0);
     });
@@ -113,11 +173,25 @@ describe('rbac-service integration (Contract §6-7)', () => {
       const res = await request(app)
         .post('/api/v1/rbac/roles')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ name: 'Regional Reviewer', permissionCodes: ['CASE_READ', 'APPROVAL_APPROVE'] });
+        .send({
+          name: 'Regional Reviewer',
+          permissionCodes: ['CASE_READ', 'APPROVAL_APPROVE'],
+          dataScopes: ['team', 'related'],
+        });
       expect(res.status).toBe(201);
       expect(res.body.organizationId).toBe(ORG_ID);
       expect(res.body.isSystemRole).toBe(false);
+      expect(res.body.dataScopes).toEqual(['team', 'related']);
       expect(res.body.permissions.sort()).toEqual(['APPROVAL_APPROVE', 'CASE_READ']);
+    });
+
+    it('does not allow tenant custom roles to request platform scope', async () => {
+      const res = await request(app)
+        .post('/api/v1/rbac/roles')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ name: 'Platform Scope Attempt', permissionCodes: ['CASE_READ'], dataScopes: ['platform'] });
+
+      expect(res.status).toBe(400);
     });
 
     it('accepts frontend permission IDs and returns the role ID mapping', async () => {
@@ -143,10 +217,11 @@ describe('rbac-service integration (Contract §6-7)', () => {
       const updated = await request(app)
         .patch(`/api/v1/rbac/roles/${role.body.id}`)
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ permissionIds: [caseUpdate.id] });
+        .send({ permissionIds: [caseUpdate.id], dataScopes: ['assigned', 'related'] });
       expect(updated.status).toBe(200);
       expect(updated.body.permissionIds).toEqual([caseUpdate.id]);
       expect(updated.body.permissions).toEqual(['CASE_UPDATE']);
+      expect(updated.body.dataScopes).toEqual(['assigned', 'related']);
     });
 
     it('rejects an unknown permission code', async () => {

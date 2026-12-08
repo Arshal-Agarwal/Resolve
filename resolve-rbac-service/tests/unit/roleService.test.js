@@ -56,6 +56,7 @@ describe('RBAC role service', () => {
               description: null,
               organization_id: organizationId,
               is_system_role: false,
+              data_scopes: ['related'],
             }],
           };
         }
@@ -74,6 +75,7 @@ describe('RBAC role service', () => {
       id: roleId,
       name: 'Regional Reviewer',
       frontendRoleId: null,
+      dataScopes: ['related'],
       permissionIds: [permissionId],
       permissions: ['CASE_READ'],
     });
@@ -96,6 +98,7 @@ describe('RBAC role service', () => {
               description: null,
               organization_id: organizationId,
               is_system_role: false,
+              data_scopes: ['team', 'related'],
             }],
           };
         }
@@ -107,6 +110,7 @@ describe('RBAC role service', () => {
               description: null,
               organization_id: organizationId,
               is_system_role: false,
+              data_scopes: ['team'],
             }],
           };
         }
@@ -120,11 +124,12 @@ describe('RBAC role service', () => {
     const role = await roleService.updateRole(
       organizationId,
       roleId,
-      { permissionIds: [permissionId] },
+      { permissionIds: [permissionId], dataScopes: ['team'] },
       actorId,
     );
 
     expect(role.permissions).toEqual(['CASE_UPDATE']);
+    expect(role.dataScopes).toEqual(['team']);
     expect(permissionCache.invalidateMany).toHaveBeenCalledWith(organizationId, [userId]);
     expect(client.query).toHaveBeenCalledWith('COMMIT');
   });
@@ -149,5 +154,22 @@ describe('RBAC role service', () => {
       organizationId,
       permission: 'PLATFORM_ADMIN_ASSIGN',
     });
+  });
+
+  test('never grants platform scope to a tenant custom role', async () => {
+    createPool({
+      code: 'CASE_READ',
+      clientQuery: async () => {
+        throw new Error('Role transaction must not start');
+      },
+    });
+
+    await expect(
+      roleService.createRole(
+        organizationId,
+        { name: 'Cross-tenant Role', permissionIds: [permissionId], dataScopes: ['platform'] },
+        actorId,
+      ),
+    ).rejects.toMatchObject({ statusCode: 403, code: 'AUTHZ_FORBIDDEN' });
   });
 });

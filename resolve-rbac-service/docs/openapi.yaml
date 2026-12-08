@@ -234,6 +234,64 @@ paths:
                 properties:
                   results: { type: object, additionalProperties: { type: boolean } }
 
+  /internal/v1/authz/record-check:
+    post:
+      tags: [Authz]
+      summary: Evaluate permission and record visibility together using one assigned role
+      description: >
+        The user identity and active tenant are derived from the verified access
+        token, not request fields. Relationship facts and current team memberships
+        must be loaded by the resource owner from tenant-scoped storage, never
+        copied from caller input. recordChain starts with the target record and
+        continues through its protected parents.
+      security: [{ internalToken: [], bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordCheckRequest'
+      responses:
+        '200':
+          description: A non-disclosing authorization decision
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed]
+                properties:
+                  allowed: { type: boolean }
+        '400': { description: Invalid context or unknown permission code }
+
+  /internal/v1/authz/record-check-bulk:
+    post:
+      tags: [Authz]
+      summary: Batch record visibility checks for lists, search, and aggregates
+      description: >
+        The user identity and active tenant are derived from the verified access
+        token. The resource owner must apply results before pagination, counts,
+        facets, or search ranking are calculated.
+      security: [{ internalToken: [], bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordCheckBulkRequest'
+      responses:
+        '200':
+          description: Decisions aligned positionally with checks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: { type: boolean }
+        '400': { description: Invalid context or unknown permission code }
+
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -270,6 +328,14 @@ components:
           type: string
           nullable: true
           description: Prototype role identifier, null for tenant-defined custom roles.
+        dataScopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Platform scope is reserved for the immutable PLATFORM_ADMIN role.
+          items:
+            type: string
+            enum: [platform, organization, team, assigned, related, self]
         permissionIds:
           type: array
           items: { type: string, format: uuid }
@@ -283,6 +349,14 @@ components:
       properties:
         name: { type: string }
         description: { type: string }
+        dataScopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Custom roles may use non-platform scopes only.
+          items:
+            type: string
+            enum: [organization, team, assigned, related, self]
         permissionCodes: { type: array, items: { type: string } }
         permissionIds:
           type: array
@@ -295,7 +369,71 @@ components:
       properties:
         name: { type: string }
         description: { type: string }
+        dataScopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Custom roles may use non-platform scopes only.
+          items:
+            type: string
+            enum: [organization, team, assigned, related, self]
         permissionCodes: { type: array, items: { type: string } }
         permissionIds:
           type: array
           items: { type: string, format: uuid }
+
+    RecordSnapshot:
+      type: object
+      required: [resourceType, organizationId]
+      properties:
+        resourceType: { type: string, maxLength: 80 }
+        resourceId: { type: string, format: uuid }
+        organizationId: { type: string, format: uuid }
+        creatorUserId: { type: string, format: uuid }
+        ownerUserId: { type: string, format: uuid }
+        selfUserId: { type: string, format: uuid }
+        assignedUserIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+        assignedTeamIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+        assignedRoleIds: { type: array, maxItems: 100, items: { type: string } }
+        relatedUserIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }
+        relatedRoleIds: { type: array, maxItems: 100, items: { type: string } }
+
+    RecordCheckRequest:
+      type: object
+      required: [permission, recordChain]
+      properties:
+        teamIds:
+          type: array
+          maxItems: 100
+          items: { type: string, format: uuid }
+          description: Current memberships verified by the resource owner against User & Team.
+        permission: { type: string }
+        recordChain:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items: { $ref: '#/components/schemas/RecordSnapshot' }
+
+    RecordCheckBulkRequest:
+      type: object
+      required: [checks]
+      properties:
+        teamIds:
+          type: array
+          maxItems: 100
+          items: { type: string, format: uuid }
+          description: Current memberships verified by the resource owner against User & Team.
+        checks:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [permission, recordChain]
+            properties:
+              permission: { type: string }
+              recordChain:
+                type: array
+                minItems: 1
+                maxItems: 8
+                items: { $ref: '#/components/schemas/RecordSnapshot' }

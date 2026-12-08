@@ -4,7 +4,7 @@ const {
   ROLE_DEFINITIONS,
 } = require('../../migrations/1700000000005_align-frontend-permissions-and-roles');
 
-describe('RBAC seed migration (Task 6)', () => {
+describe('RBAC seed migrations (Tasks 6 and 7)', () => {
   let pool;
 
   beforeAll(() => {
@@ -25,7 +25,7 @@ describe('RBAC seed migration (Task 6)', () => {
 
   test('seeds all nine prototype roles with their exact permission mappings', async () => {
     const { rows: roles } = await pool.query(
-      `SELECT name, is_system_role
+      `SELECT name, is_system_role, data_scopes
          FROM roles
         WHERE organization_id IS NULL
         ORDER BY name`,
@@ -36,6 +36,8 @@ describe('RBAC seed migration (Task 6)', () => {
     expect(roles.every((role) => role.is_system_role)).toBe(true);
 
     for (const roleDefinition of ROLE_DEFINITIONS) {
+      const role = roles.find((item) => item.name === roleDefinition.name);
+      expect(role.data_scopes).toEqual(roleDefinition.dataScopes);
       const { rows } = await pool.query(
         `SELECT permission.code
            FROM role_permissions role_permission

@@ -88,6 +88,7 @@ describe('frontend permission mapping', () => {
 
       expect(mappedCodes.every(Boolean)).toBe(true);
       expect([...roleDefinition.permissionCodes].sort()).toEqual(expectedCodes.sort());
+      expect(roleDefinition.dataScopes).toEqual(frontendRole.dataScopes);
     }
   });
 });

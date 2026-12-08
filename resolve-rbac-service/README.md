@@ -74,7 +74,7 @@ src/
   config/       env loading
   db/           Postgres pool + health check
   cache/        Redis client + the flattened-permission cache (§10)
-  services/     permissionService (the hot-path check), roleService, userRoleService
+  services/     permissionService, recordAccessService, roleService, userRoleService
   controllers/  request/response glue
   routes/       public (/api/v1/rbac/*) and internal (/internal/v1/authz/*)
   middleware/   authenticate (JWT), internalAuth, requirePermission, error handling
@@ -88,13 +88,19 @@ tests/
 
 ## Status
 
-**Built and verified:** canonical permission catalog, the nine prototype
-system-role mappings, custom role CRUD (including system-role immutability
+**Implemented (unit tests pass; database integration pending):** canonical
+permission catalog, the nine prototype system-role mappings, custom role CRUD
+(including system-role immutability
 and cross-tenant anti-enumeration), user-role assignment/revocation, the
-internal hot-path check + bulk-check endpoints, first-tenant-administrator
-provisioning, last-administrator protection, and permission-cache
-invalidation after role/assignment changes.
+internal permission and bulk checks, first-tenant-administrator provisioning,
+last-administrator protection, permission-cache invalidation after
+role/assignment changes, and a fail-closed internal record-check policy that
+binds permissions and data scopes to the same role. Role scopes are persisted;
+record checks derive actor and tenant from a verified access token, enforce
+parent visibility, and support ordered bulk decisions.
 
-**Remaining authorization scope:**
-
-- `FR-AUZ-06` (resource-level auth) and `FR-AUZ-07` (ABAC) are not implemented — both Could-have, both out of scope for this build.
+**Domain integration still required:** resource owners must load relationship
+facts and current team memberships from tenant-scoped service data, call the
+record-check endpoint on every protected operation, and apply bulk decisions
+before pagination/counting. Case and Workflow services are introduced in
+later implementation tasks; Document Service integration is Task 8.

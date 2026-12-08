@@ -20,15 +20,20 @@ migration rules.
   tenant where the user holds it.
 - The authenticated tenant comes from the verified `tenantId` claim. A
   request parameter cannot select another tenant's roles or assignments.
-- Role data scopes such as `platform`, `organization`, `assigned`, and
-  `related` are record-access policies, not permission codes. Record-level
-  enforcement is owned by the resource service and the centralized
-  authorization contract.
+- Role data scopes are persisted on the role and are evaluated together with
+  the required permission. A scope is not a permission and never grants an
+  action by itself.
+- Resource services own record facts and tenant-scoped retrieval. They call
+  RBAC's internal record-check endpoint with the verified caller access token
+  and their service token; RBAC derives subject and tenant from the JWT rather
+  than trusting body fields. Resource services must load creator, owner,
+  assignee, team, role and related-user facts from storage, not caller input.
 
 ## 2. Permission catalog
 
 The catalog is seeded by migration
-`1700000000005_align-frontend-permissions-and-roles.js`. It includes every
+`1700000000005_align-frontend-permissions-and-roles.js`; data-scope assignments
+are added by `1700000000006_add-role-data-scopes.js`. The catalog includes every
 frontend permission plus backend-only operations needed by service APIs.
 The permission groups and canonical codes are:
 
@@ -71,6 +76,15 @@ The nine frontend role identifiers map to immutable, global system roles:
 | `role-auditor` | `AUDITOR` | Organization, team, related |
 | `role-standard-user` | `STANDARD_USER` | Self, related |
 
+Scopes have the exact meanings in architecture contract §10: `platform`
+allows cross-tenant records only to the immutable `PLATFORM_ADMIN` system role;
+`organization` allows otherwise-authorized records in the active tenant;
+`team` requires assignment to one of the caller's current teams; `assigned`
+matches the caller, a current team, or any role the caller holds; `related`
+matches creator/owner or explicitly related user/role; `self` is limited to
+the caller's own profile/self-service record. Parent records in a
+`recordChain` must also pass the same role's scope check.
+
 System role API objects retain their database UUID as `id`, expose the stable
 prototype identifier as `frontendRoleId`, and use the backend role code as
 `name`. Their permission sets exactly match
@@ -82,6 +96,8 @@ the backend-only tenant administration permissions `TEAM_READ`, `TEAM_MANAGE`,
 `AUTH_SETTINGS_MANAGE`. `PLATFORM_ADMIN` receives the complete catalog.
 
 System roles cannot be renamed, edited, or deleted through the public API.
+Custom roles default to `related` and may be configured with any non-platform
+scope. Platform scope cannot be granted to a tenant custom role.
 Platform-only codes (`ORG_CREATE`, `ORG_ARCHIVE`, `ORG_LIST`, `ORG_READ_ALL`,
 `ORG_UPDATE_ALL`, `ORG_SUSPEND`, and `PLATFORM_ADMIN_ASSIGN`) may only be
 granted by a caller who has `PLATFORM_ADMIN_ASSIGN`. Assigning the
@@ -124,6 +140,14 @@ permissions; retrieving another user's permissions requires `ROLE_MANAGE`.
 Authentication uses this permission result in session/bootstrap responses;
 JWTs do not embed roles or permissions.
 
+`POST /internal/v1/authz/record-check` and `record-check-bulk` additionally
+require both the internal service token and the caller's verified access
+token. They evaluate the requested action permission and record scope on the
+same role assignment. The bulk response aligns with checks by array position;
+the owning service must apply decisions before pagination, totals, facets,
+dashboard counts, or search ranking are calculated. A missing role grant,
+tenant mismatch, invisible parent, or non-matching scope returns `false`.
+
 Redis key format is
 `resolve:rbac:permissions:{organizationId}:{userId}` (prefix configurable).
 The configured TTL is 60 seconds by default. Assignment/revocation and role
@@ -146,6 +170,7 @@ and provisioning routes are under `/internal/v1`.
 | Read own effective permissions | Self |
 | Read another user's effective permissions | `ROLE_MANAGE` |
 | Internal permission check / provisioning | Service authentication |
+| Internal record-level check | Service authentication and verified delegated access token; role permission and scope must match on the same role |
 
 Relevant errors include `AUTHZ_FORBIDDEN` (403),
 `AUTHZ_SYSTEM_ROLE_IMMUTABLE` (403), `AUTHZ_UNKNOWN_PERMISSION` (400),
@@ -161,4 +186,6 @@ preserves tenant custom-role permissions where an explicit canonical mapping
 exists. `CASE_APPROVE` and `APPROVAL_DECIDE` are translated to both
 `APPROVAL_APPROVE` and `APPROVAL_REJECT`; `DOCUMENT_READ` retains its metadata
 meaning and existing assignments also retain the legacy download behavior
-through `DOCUMENT_DOWNLOAD`.
+through `DOCUMENT_DOWNLOAD`. Migration
+`1700000000006_add-role-data-scopes.js` persists the exact frontend scope
+arrays and defaults tenant-defined roles to `related`.

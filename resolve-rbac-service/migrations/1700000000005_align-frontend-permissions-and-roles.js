@@ -114,12 +114,14 @@ const ROLE_DEFINITIONS = [
     frontendRoleId: 'role-platform-admin',
     name: 'PLATFORM_ADMIN',
     description: 'Platform-wide administration and oversight.',
+    dataScopes: ['platform'],
     permissionCodes: PERMISSIONS.map(([code]) => code),
   },
   {
     frontendRoleId: 'role-org-admin',
     name: 'ORG_ADMIN',
     description: 'Administers users, teams, roles, and operations in one organization.',
+    dataScopes: ['organization', 'team'],
     permissionCodes: [
       'DASHBOARD_READ',
       'USER_READ', 'USER_CREATE', 'USER_UPDATE', 'USER_ARCHIVE',
@@ -137,6 +139,7 @@ const ROLE_DEFINITIONS = [
     frontendRoleId: 'role-security-analyst',
     name: 'SECURITY_ANALYST',
     description: 'Works assigned security cases and supporting evidence.',
+    dataScopes: ['organization', 'team', 'assigned'],
     permissionCodes: [
       'DASHBOARD_READ', 'CASE_READ', 'CASE_UPDATE',
       'TASK_READ', 'TASK_CREATE', 'TASK_UPDATE',
@@ -148,6 +151,7 @@ const ROLE_DEFINITIONS = [
     frontendRoleId: 'role-case-manager',
     name: 'CASE_MANAGER',
     description: 'Creates and manages cases and related tasks.',
+    dataScopes: ['organization', 'team', 'assigned', 'related'],
     permissionCodes: [
       'DASHBOARD_READ', 'CASE_READ', 'CASE_CREATE', 'CASE_UPDATE', 'CASE_ASSIGN',
       'TASK_READ', 'TASK_CREATE', 'TASK_UPDATE', 'TASK_DELETE',
@@ -159,6 +163,7 @@ const ROLE_DEFINITIONS = [
     frontendRoleId: 'role-workflow-manager',
     name: 'WORKFLOW_MANAGER',
     description: 'Creates and manages workflows and workflow tasks.',
+    dataScopes: ['organization', 'related'],
     permissionCodes: [
       'DASHBOARD_READ', 'CASE_READ',
       'WORKFLOW_READ', 'WORKFLOW_CREATE', 'WORKFLOW_UPDATE', 'WORKFLOW_MANAGE',
@@ -169,6 +174,7 @@ const ROLE_DEFINITIONS = [
     frontendRoleId: 'role-approval-manager',
     name: 'APPROVAL_MANAGER',
     description: 'Approves or rejects requests assigned to the user or approval role.',
+    dataScopes: ['organization', 'assigned', 'related'],
     permissionCodes: [
       'DASHBOARD_READ', 'CASE_READ', 'APPROVAL_READ', 'APPROVAL_APPROVE', 'APPROVAL_REJECT',
       'DOCUMENT_READ', 'DOCUMENT_DOWNLOAD', 'AUDIT_READ',
@@ -178,6 +184,7 @@ const ROLE_DEFINITIONS = [
     frontendRoleId: 'role-compliance-analyst',
     name: 'COMPLIANCE_ANALYST',
     description: 'Reviews compliance cases, documents, and reports.',
+    dataScopes: ['organization', 'team', 'assigned', 'related'],
     permissionCodes: [
       'DASHBOARD_READ', 'CASE_READ', 'CASE_UPDATE',
       'TASK_READ', 'TASK_UPDATE', 'WORKFLOW_READ',
@@ -188,6 +195,7 @@ const ROLE_DEFINITIONS = [
     frontendRoleId: 'role-auditor',
     name: 'AUDITOR',
     description: 'Read-only access to permitted operational and audit records.',
+    dataScopes: ['organization', 'team', 'related'],
     permissionCodes: [
       'DASHBOARD_READ', 'CASE_READ', 'TASK_READ', 'WORKFLOW_READ', 'APPROVAL_READ',
       'DOCUMENT_READ', 'DOCUMENT_DOWNLOAD', 'AUDIT_READ',
@@ -197,6 +205,7 @@ const ROLE_DEFINITIONS = [
     frontendRoleId: 'role-standard-user',
     name: 'STANDARD_USER',
     description: 'Access limited to self-service and explicitly related records.',
+    dataScopes: ['self', 'related'],
     permissionCodes: ['DASHBOARD_READ', 'CASE_READ', 'TASK_READ', 'DOCUMENT_READ', 'DOCUMENT_DOWNLOAD'],
   },
 ];
