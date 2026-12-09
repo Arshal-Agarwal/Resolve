@@ -41,6 +41,9 @@ const environmentSchema = z
     JWT_ISSUER: z.string().min(1).default("resolve-authentication-service"),
     JWT_JWKS_URL: z.string().url("JWT_JWKS_URL must be a valid URL"),
     JWT_AUDIENCE: z.string().min(1).optional(),
+    RBAC_SERVICE_URL: z.string().url().default("http://localhost:4300"),
+    RBAC_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(3000),
+    INTERNAL_SERVICE_TOKEN: z.string().min(32).optional(),
     KAFKA_ENABLED: booleanFromEnvironment("false"),
     KAFKA_FROM_BEGINNING: booleanFromEnvironment("true"),
     KAFKA_BOOTSTRAP_SERVERS: listFromEnvironment("localhost:9092"),
@@ -91,6 +94,14 @@ const environmentSchema = z
         code: z.ZodIssueCode.custom,
         path: ["KAFKA_ENABLED"],
         message: "Kafka must be enabled in production",
+      });
+    }
+
+    if (config.NODE_ENV === "production" && !config.INTERNAL_SERVICE_TOKEN) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["INTERNAL_SERVICE_TOKEN"],
+        message: "INTERNAL_SERVICE_TOKEN is required in production",
       });
     }
   });

@@ -367,6 +367,20 @@ async function listMembers({ teamId, limit, offset }) {
   return { rows: result.rows.map(toTeamMemberUser), totalElements: count.rows[0].total };
 }
 
+async function listActiveMemberIds(teamId, organizationId) {
+  const result = await pool.query(
+    `SELECT tm.user_id
+       FROM team_members tm
+       JOIN teams t ON t.id = tm.team_id
+       JOIN users u ON u.id = tm.user_id
+      WHERE tm.team_id = $1 AND t.organization_id = $2
+        AND tm.left_at IS NULL AND u.status = 'ACTIVE'
+      ORDER BY tm.user_id`,
+    [teamId, organizationId],
+  );
+  return result.rows.map((row) => row.user_id);
+}
+
 async function removeMember(teamId, userId, organizationId, auditContext) {
   const client = await pool.connect();
   try {
@@ -440,6 +454,7 @@ module.exports = {
   archiveTeam,
   findUserByIdInOrg,
   isTeamMember,
+  listActiveMemberIds,
   addMember,
   listMembers,
   removeMember,

@@ -3,6 +3,18 @@ const { pool } = require("../db/pool");
 const { HttpError } = require("../errors/HttpError");
 const { toCaseResponse, toHistoryResponse } = require("./caseMapper");
 const { assertValidTransition, requiresWorkflowGate } = require("./caseLifecycle");
+const { enqueueCaseEvent } = require("../events/eventOutbox");
+
+function caseRecipients(row, includeCreator = false) {
+    return {
+        recipientUserIds: [...new Set([
+            row.owner_user_id,
+            ...(row.assigned_user_ids || []),
+            ...(includeCreator ? [row.created_by] : [])
+        ].filter(Boolean))],
+        recipientTeamIds: [...new Set(row.assigned_team_ids || [])]
+    };
+}
 
 const CASE_COLUMNS = `
     id, tenant_id, case_ref, title, summary, priority, lifecycle_state,
@@ -226,6 +238,18 @@ async function createCase({
                 [tenantId, caseId, actorId, JSON.stringify(emptyAssignments),
                     JSON.stringify(initialAssignments), assignmentFields, requestId, traceId]
             );
+            const recipients = caseRecipients(row);
+            await enqueueCaseEvent(client, {
+                tenantId, actorId, caseId, eventType: "CaseAssigned", requestId, traceId,
+                metadata: {
+                    caseId,
+                    previousAssignee: null,
+                    newAssignee: row.owner_user_id || row.assigned_user_ids?.[0] || null,
+                    assignedUserIds: row.assigned_user_ids || [],
+                    assignedTeamIds: row.assigned_team_ids || [],
+                    ...recipients
+                }
+            });
         }
         await client.query(
             `INSERT INTO case_idempotency_keys (
@@ -234,6 +258,10 @@ async function createCase({
              ) VALUES ($1, $2, $3, $4, 201, $5::jsonb)`,
             [tenantId, idempotencyKey, requestFingerprint, caseId, JSON.stringify(responseBody)]
         );
+        await enqueueCaseEvent(client, {
+            tenantId, actorId, caseId, eventType: "CaseCreated", requestId, traceId,
+            metadata: { caseId, ...caseRecipients(row) }
+        });
         await client.query("COMMIT");
         return { replayed: false, statusCode: 201, case: responseBody };
     } catch (error) {
@@ -291,6 +319,10 @@ async function updateCase({
             });
         }
         await assertNoPendingWorkflowAdvance(client, tenantId, caseId);
+        if (current.workflow_id && Object.hasOwn(changes, "workflowId") &&
+            changes.workflowId !== current.workflow_id) {
+            throw new HttpError(409, "CASE_WORKFLOW_IMMUTABLE", "The assigned workflow cannot be changed after it is set");
+        }
 
         const columns = {
             title: "title",
@@ -344,6 +376,10 @@ async function updateCase({
                 traceId
             ]
         );
+        await enqueueCaseEvent(client, {
+            tenantId, actorId, caseId, eventType: "CaseUpdated", requestId, traceId,
+            metadata: { caseId, changedFields, ...caseRecipients(updated) }
+        });
         await client.query("COMMIT");
         return toCaseResponse(updated);
     } catch (error) {
@@ -398,6 +434,10 @@ async function archiveCase({ tenantId, caseId, actorId, expectedVersion, request
                 traceId
             ]
         );
+        await enqueueCaseEvent(client, {
+            tenantId, actorId, caseId, eventType: "CaseArchived", requestId, traceId,
+            metadata: { caseId }
+        });
         await client.query("COMMIT");
         return toCaseResponse(archived);
     } catch (error) {
@@ -487,6 +527,18 @@ async function updateAssignments({
             [tenantId, caseId, actorId, changedFields, JSON.stringify(toCaseResponse(current)),
                 JSON.stringify(response), requestId, traceId]
         );
+        const recipients = caseRecipients(updated);
+        await enqueueCaseEvent(client, {
+             tenantId, actorId, caseId, eventType: "CaseAssigned", requestId, traceId,
+             metadata: {
+                 caseId,
+                 previousAssignee: current.owner_user_id || current.assigned_user_ids?.[0] || null,
+                 newAssignee: updated.owner_user_id || updated.assigned_user_ids?.[0] || null,
+                 assignedUserIds: updated.assigned_user_ids || [],
+                 assignedTeamIds: updated.assigned_team_ids || [],
+                 ...recipients
+             }
+        });
         await client.query("COMMIT");
         return response;
     } catch (error) {
@@ -547,6 +599,21 @@ async function transitionCase({
              ) VALUES ($1, $2, $3, $4, ARRAY['lifecycleState', 'status'], $5::jsonb, $6::jsonb, $7, $8)`,
             [tenantId, caseId, actorId, eventType, JSON.stringify(before), JSON.stringify(after), requestId, traceId]
         );
+        await enqueueCaseEvent(client, {
+             tenantId, actorId, caseId, eventType: "CaseStatusChanged", requestId, traceId,
+             metadata: {
+                 caseId,
+                 previousStatus: current.lifecycle_state,
+                 newStatus: updated.lifecycle_state,
+                 ...caseRecipients(updated)
+             }
+        });
+        if (updated.lifecycle_state === "RESOLVED") {
+             await enqueueCaseEvent(client, {
+                 tenantId, actorId, caseId, eventType: "CaseResolved", requestId, traceId,
+                 metadata: { caseId, ...caseRecipients(updated, true) }
+             });
+        }
         await client.query("COMMIT");
         return after;
     } catch (error) {
@@ -612,6 +679,12 @@ async function setCaseBlocked({
              ) VALUES ($1, $2, $3, $4, ARRAY['status', 'blockReason'], $5::jsonb, $6::jsonb, $7, $8)`,
             [tenantId, caseId, actorId, eventType, JSON.stringify(before), JSON.stringify(after), requestId, traceId]
         );
+        await enqueueCaseEvent(client, {
+             tenantId, actorId, caseId,
+             eventType: blocked ? "CaseBlocked" : "CaseUnblocked",
+             requestId, traceId,
+             metadata: { caseId, ...caseRecipients(updated) }
+        });
         await client.query("COMMIT");
         return after;
     } catch (error) {

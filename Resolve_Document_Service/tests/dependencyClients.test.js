@@ -3,6 +3,7 @@ require("./testEnv");
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const { getCaseAuthorizationContext } = require("../src/services/caseClient");
+const { getDocumentResource } = require("../src/services/workflowClient");
 const { getCurrentTeamIds } = require("../src/services/userTeamClient");
 const { checkPermission, checkRecordAccess } = require("../src/services/permissionClient");
 const { AppError } = require("../src/errors/AppError");
@@ -29,6 +30,69 @@ function caseResponse(overrides = {}) {
 }
 
 describe("Document Service dependency clients", () => {
+    it("validates Workflow resources against the requested tenant and forwards its service credential", async () => {
+        const originalFetch = global.fetch;
+        let request;
+        global.fetch = async (url, options) => {
+            request = { url, options };
+            return new Response(JSON.stringify({
+                resourceType: "workflow_task",
+                resourceId: caseId,
+                organizationId: tenantId,
+                caseId
+            }), { status: 200 });
+        };
+        try {
+            const result = await getDocumentResource({
+                resourceType: "workflow_task",
+                resourceId: caseId,
+                tenantId
+            });
+            assert.equal(result.caseId, caseId);
+            assert.match(request.url, /\/internal\/v1\/document-resources\/workflow_task\//);
+            assert.match(request.url, new RegExp(`organizationId=${tenantId}`));
+            assert.equal(request.options.headers["x-internal-service-token"], process.env.INTERNAL_SERVICE_TOKEN);
+
+            global.fetch = async () => new Response(JSON.stringify({
+                resourceType: "workflow_task",
+                resourceId: caseId,
+                organizationId: "66666666-6666-4666-8666-666666666666",
+                caseId
+            }), { status: 200 });
+            await assert.rejects(
+                getDocumentResource({ resourceType: "workflow_task", resourceId: caseId, tenantId }),
+                (error) => error instanceof AppError && error.status === 502
+            );
+        } finally {
+            global.fetch = originalFetch;
+        }
+    });
+
+    it("treats missing Workflow resources as not found and rejects incomplete ownership context", async () => {
+        const originalFetch = global.fetch;
+        try {
+            global.fetch = async () => new Response(null, { status: 404 });
+            assert.equal(await getDocumentResource({
+                resourceType: "approval",
+                resourceId: caseId,
+                tenantId
+            }), null);
+
+            global.fetch = async () => new Response(JSON.stringify({
+                resourceType: "approval",
+                resourceId: caseId,
+                organizationId: tenantId,
+                caseId: null
+            }), { status: 200 });
+            await assert.rejects(
+                getDocumentResource({ resourceType: "approval", resourceId: caseId, tenantId }),
+                (error) => error instanceof AppError && error.status === 502
+            );
+        } finally {
+            global.fetch = originalFetch;
+        }
+    });
+
     it("validates the Case snapshot and forwards both internal and caller credentials", async () => {
         const originalFetch = global.fetch;
         let request;

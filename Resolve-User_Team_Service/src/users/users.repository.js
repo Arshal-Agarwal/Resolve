@@ -72,6 +72,33 @@ async function findPublicUser(executor, id, organizationId, lock = false) {
   return toPublicUser(result.rows[0]);
 }
 
+async function provisionInitialAdmin({ organizationId, email, fullName }) {
+  const existing = await findForInternalLookup({ organizationId, email });
+  if (existing) {
+    if (existing.status !== 'ACTIVE') {
+      throw new HttpError(409, 'USER_INACTIVE', 'The initial administrator account is not active');
+    }
+    return { profile: await findByIdInOrg(existing.id, organizationId), created: false };
+  }
+
+  try {
+    const profile = await insertUser({
+      organizationId,
+      email,
+      fullName,
+      status: 'ACTIVE',
+      teamId: null,
+      actorId: null,
+    });
+    return { profile, created: true };
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    const raced = await findForInternalLookup({ organizationId, email });
+    if (!raced || raced.status !== 'ACTIVE') throw error;
+    return { profile: await findByIdInOrg(raced.id, organizationId), created: false };
+  }
+}
+
 async function insertUser({
   organizationId,
   email,
@@ -94,33 +121,6 @@ async function insertUser({
       if (team.rowCount === 0) throw new HttpError(404, 'TEAM_NOT_FOUND', 'Team not found');
       if (team.rows[0].status !== 'ACTIVE') {
         throw new HttpError(409, 'TEAM_INACTIVE', 'Cannot add a user to an inactive team');
-      }
-    }
-
-    async function provisionInitialAdmin({ organizationId, email, fullName }) {
-      const existing = await findForInternalLookup({ organizationId, email });
-      if (existing) {
-        if (existing.status !== 'ACTIVE') {
-          throw new HttpError(409, 'USER_INACTIVE', 'The initial administrator account is not active');
-        }
-        return { profile: await findByIdInOrg(existing.id, organizationId), created: false };
-      }
-
-      try {
-        const profile = await insertUser({
-          organizationId,
-          email,
-          fullName,
-          status: 'ACTIVE',
-          teamId: null,
-          actorId: null,
-        });
-        return { profile, created: true };
-      } catch (error) {
-        if (!isUniqueViolation(error)) throw error;
-        const raced = await findForInternalLookup({ organizationId, email });
-        if (!raced || raced.status !== 'ACTIVE') throw error;
-        return { profile: await findByIdInOrg(raced.id, organizationId), created: false };
       }
     }
 

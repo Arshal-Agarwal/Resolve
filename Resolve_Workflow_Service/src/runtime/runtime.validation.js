@@ -70,7 +70,13 @@ const updateTaskSchema = z.object({
     }
 });
 
-const createInstanceSchema = z.object({ workflowId: uuid }).strict();
+const createInstanceSchema = z.object({
+    workflowId: uuid,
+    approvalReasons: z.record(
+        z.string().uuid(),
+        z.string().trim().min(1).max(4000)
+    ).optional().default({})
+}).strict();
 const taskListFields = {
     page: z.coerce.number().int().min(0).max(1000000).default(0),
     size: z.coerce.number().int().min(1).max(100).default(20),

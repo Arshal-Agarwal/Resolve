@@ -17,10 +17,13 @@ const taskConfigSchema = z.object({
     }).strict().optional()
 }).strict();
 const approvalConfigSchema = z.object({
-    approver: z.object({
-        type: z.enum(["user", "role"]),
-        id: z.string().trim().min(1).max(100)
-    }).strict().optional(),
+    approver: z.discriminatedUnion("type", [
+        z.object({ type: z.literal("user"), id: uuid }).strict(),
+        z.object({
+            type: z.literal("role"),
+            id: z.string().trim().min(1).max(100)
+        }).strict()
+    ]).optional(),
     reasonRequired: z.boolean().optional().default(true),
     expiresInHours: z.number().int().min(1).max(8760).optional()
 }).strict();

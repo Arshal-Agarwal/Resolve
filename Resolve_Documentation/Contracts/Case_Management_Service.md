@@ -51,7 +51,9 @@ cross-tenant records are returned as `404`.
 
 Case Management persists:
 
-- Tenant, creator, optional owner, optional workflow reference.
+- Tenant, creator, optional owner, optional workflow reference. Once a workflow
+  is assigned, that reference is immutable so existing and future runtime
+  instances cannot silently diverge from the case's selected definition.
 - Title, summary, canonical priority, lifecycle state, and optional blocking
   facts.
 - Assigned user/team/role IDs and explicit related user/role IDs.
@@ -91,10 +93,11 @@ The stage-advance endpoint requires a non-empty conviction note and delegates
 runtime progression to Workflow. It persists an operation ID and idempotency
 record before calling the Workflow internal contract. Retried requests reuse
 the operation ID; conflicting Case writes are rejected while a command is
-pending. Workflow definitions and runtime stages are not copied into Case
-columns. The Workflow service is not yet runnable in this repository; until it
-is deployed and `WORKFLOW_SERVICE_URL` is configured, stage advances fail
-closed with `503 WORKFLOW_UNAVAILABLE`.
+pending. Retrying the same request reconciles an uncertain upstream outcome
+against Workflow's durable operation record. Workflow definitions and runtime
+stages are not copied into Case columns. Workflow checks required task and
+approval gates and commits its stage mutation atomically; Case increments its
+version and records success only after Workflow confirms the operation.
 
 ## 5. Concurrency and request safety
 
@@ -123,9 +126,12 @@ It must send `X-Internal-Service-Token` and the delegated caller's access
 `Authorization: Bearer ...` token. Case Management validates both credentials,
 derives the tenant from the delegated token, and returns `404` for missing or
 cross-tenant cases. The response includes `resourceType`, `resourceId`,
-`organizationId`, `creatorUserId`, nullable `ownerUserId`, and all assigned and
-related identity arrays. Document Service remains responsible for applying
-the appropriate RBAC permission and parent-case access decision.
+`organizationId`, nullable `workflowId`, `creatorUserId`, nullable
+`ownerUserId`, and all assigned and related identity arrays. Workflow uses
+`workflowId` to verify that an instance starts from the case's assigned
+workflow; it is excluded from the relationship snapshot sent to RBAC.
+Document Service remains responsible for applying the appropriate RBAC
+permission and parent-case access decision.
 
 ## 7. Internal User & Team, RBAC, and Workflow contracts
 
@@ -152,9 +158,9 @@ expectedCaseVersion, convictionNote }`. The Workflow response must be
 `{ workflowInstanceId, stageId, stageName, advancedAt }`. Workflow owns stage
 eligibility and runtime state; it must process an operation ID idempotently and
 reject unmet task/approval gates. Case Management records the response and
-increments its case version only after Workflow succeeds. This contract is
-defined for integration; the Workflow service is not currently deployed, so
-the Case endpoint returns `503 WORKFLOW_UNAVAILABLE` until it is available.
+increments its case version only after Workflow succeeds. A retry with the
+same key resumes the recorded operation rather than advancing twice. The
+Workflow endpoint accepts only a signed `case-management-service` JWT.
 
 ## 8. Errors and operational endpoints
 

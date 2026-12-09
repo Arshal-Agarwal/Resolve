@@ -1,8 +1,8 @@
 # Resolve — Kafka Event Schemas & Topic Contracts
 
 **Scope:** every Kafka topic in the system, its producer, its consumer(s), the shared envelope, and the per-event payload schema.
-**Status:** Task 0 candidate for sign-off. Previously-open decisions (marked `[x]` below) have been resolved here; ratify or override them as a team, but nothing below is silently ambiguous anymore.
-**Nature:** all publishing goes through the transactional outbox; all topics share one envelope, differing only in `metadata`.
+**Status:** Current event contract for the implemented services. Update this document and topic provisioning together when adding or changing events.
+**Nature:** business event publishing uses transactional outboxes; all topics share one envelope, differing only in `metadata`.
 
 ---
 
@@ -19,15 +19,19 @@ Topic creation (partition counts, DLQ config) is a one-time Task 1 job. Once a t
 | `resolve.organization.membershipgranted` | Organization | Audit | Explicit cross-tenant membership grant trail |
 | `resolve.organization.membershiprevoked` | Organization | Audit | Explicit cross-tenant membership revocation trail |
 | `resolve.case.created` | Case Management | Audit, Search Indexer | Audit trail; search projection (FR-SRCH-03) |
+| `resolve.case.updated` | Case Management | Audit | Case profile-change trail |
 | `resolve.case.assigned` | Case Management | Workflow, Notification, Audit | Rule triggers; "case assigned" alert (FR-NOT-01); trail |
 | `resolve.case.statuschanged` | Case Management | Workflow, **Notification (filtered)**, Audit, Search Indexer | Workflow's main rule trigger; **Notification alerts only when `newStatus == REJECTED`** (FR-NOT-02); trail; search projection |
 | `resolve.case.resolved` | Case Management | Notification, Audit | "Case resolved" alert (FR-NOT-02); trail |
+| `resolve.case.archived` | Case Management | Audit | Archive trail |
+| `resolve.case.blocked` | Case Management | Audit | Case-block trail |
+| `resolve.case.unblocked` | Case Management | Audit | Case-unblock trail |
 | `resolve.task.created` | Workflow | Notification, Audit | Assignment alert (assignee in payload); trail |
 | `resolve.task.completed` | Workflow | Audit | Case Management checks completion synchronously, not via this event |
-| `resolve.document.uploaded` | Document | Audit, **Virus Scanner Worker**, **OCR Worker**, **Metadata Processor**, Search Indexer | Trail; async scan (BR-14); OCR text extraction (FR-DOC-08, C); metadata enrichment; search projection |
-| `resolve.document.scanned` *(new — see §4.10)* | Document *(publishes on the Virus Scanner Worker's behalf)* | Audit | Gives the system an actual event for the scan result, instead of only a DB column flip |
+| `resolve.document.uploaded` | Document | Audit, **OCR Worker**, **Metadata Processor**, Search Indexer | Trail; OCR text extraction (FR-DOC-08, C); metadata enrichment; search projection |
+| `resolve.document.scanned` *(new — see §4.10)* | Document Service scan relay | Audit | Persisted malware scan result and outcome |
 | `resolve.approval.requested` | Workflow | Notification, Audit | "Approval needed" alert (FR-NOT-02); trail |
-| `resolve.approval.completed` | Workflow | Audit | Left audit-only — see §7 item 6 for why this stays as-is |
+| `resolve.approval.completed` | Workflow | Notification, Audit | Decision or expiration alert to requester; trail |
 | `resolve.user.created` | User & Team | Audit | Provisioning trail |
 | `resolve.user.updated` | User & Team | Audit | Profile-change trail |
 | `resolve.user.statuschanged` | User & Team | Audit | Activation/deactivation trail |
@@ -43,7 +47,7 @@ Topic creation (partition counts, DLQ config) is a one-time Task 1 job. Once a t
 **The pattern:**
 - **Producers** — Organization, Case Management, Workflow, Document, User & Team, and RBAC. Administrative identity changes use service-local transactional audit outboxes.
 - **Audit** — universal subscriber.
-- **Notification** — subscribes only to what a human needs to know about, including the `statuschanged→REJECTED` filter above.
+- **Notification** — subscribes to assignment, rejection, resolution, task creation, and approval request/decision events. Recipient expansion is tenant-scoped through User & Team and RBAC internal APIs.
 - **Workflow** — both producer (task/approval events) and consumer (`case.*`).
 - **Search Indexer, OCR Worker, Metadata Processor, Virus Scanner Worker** — decoupled background workers, not among the 9 numbered service tasks; fold each into its owning service (Document/Case Management) or run as its own small consumer — team's choice, but the consumer relationship itself is real per `SRS.md` §1.2 and must be accounted for in Task 1's consumer-group list.
 - **Authentication** — no Kafka involvement. Organization, User & Team, and RBAC publish administrative audit events.
@@ -127,7 +131,7 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
     "eventVersion": { "type": "integer", "minimum": 1 },
     "tenantId": { "type": "string", "format": "uuid" },
     "actorId": { "type": ["string", "null"], "format": "uuid" },
-    "resourceType": { "type": "string", "enum": ["USER", "TEAM", "CASE", "TASK", "DOCUMENT", "APPROVAL"] },
+    "resourceType": { "type": "string", "enum": ["ORGANIZATION", "USER", "TEAM", "CASE", "TASK", "DOCUMENT", "APPROVAL"] },
     "resourceId": { "type": "string", "format": "uuid" },
     "timestamp": { "type": "string", "format": "date-time" },
     "metadata": { "type": "object" }
@@ -135,7 +139,7 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
 }
 ```
 
-**Topic naming:** `resolve.{aggregate_type}.{event_type}`, lowercase aggregate, e.g. `resolve.case.assigned`. Fixed mapping — update both this doc and Task 1's topic list together.
+**Topic naming:** `resolve.{aggregate_type}.{event_type}`, lowercase aggregate, e.g. `resolve.case.assigned`. Producers and `scripts/create-topics.sh` are kept in sync with this contract.
 
 ---
 
@@ -177,7 +181,11 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
   "properties": {
     "caseId": { "type": "string", "format": "uuid" },
     "previousAssignee": { "type": ["string", "null"], "format": "uuid", "description": "Null on first assignment." },
-    "newAssignee": { "type": "string", "format": "uuid" }
+    "newAssignee": { "type": ["string", "null"], "format": "uuid" },
+    "assignedUserIds": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+    "assignedTeamIds": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+    "recipientUserIds": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+    "recipientTeamIds": { "type": "array", "items": { "type": "string", "format": "uuid" } }
   }
 }
 ```
@@ -216,7 +224,9 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
   "properties": {
     "caseId": { "type": "string", "format": "uuid" },
     "previousStatus": { "type": ["string", "null"], "enum": ["OPEN","ASSIGNED","INVESTIGATION","REVIEW","APPROVED","REJECTED","RESOLVED","REOPENED", null] },
-    "newStatus": { "type": "string", "enum": ["OPEN","ASSIGNED","INVESTIGATION","REVIEW","APPROVED","REJECTED","RESOLVED","REOPENED"] }
+    "newStatus": { "type": "string", "enum": ["OPEN","ASSIGNED","INVESTIGATION","REVIEW","APPROVED","REJECTED","RESOLVED","REOPENED"] },
+    "recipientUserIds": { "type": "array", "items": { "type": "string", "format": "uuid" } },
+    "recipientTeamIds": { "type": "array", "items": { "type": "string", "format": "uuid" } }
   }
 }
 ```
@@ -241,10 +251,10 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
 ### 4.4 `resolve.case.resolved` — `CaseResolved`
 **Producer:** Case Management. **Consumers:** Notification (FR-NOT-02 — alerts creator + assignee, BR-07), Audit.
 
-**Metadata schema:**
-```json
-{ "type": "object", "required": ["caseId"], "properties": { "caseId": { "type": "string", "format": "uuid" } } }
-```
+**Metadata schema:** `caseId` is required. `recipientUserIds` and
+`recipientTeamIds` contain same-tenant assignees and owner; the creator is
+included when the case is resolved. Notification expands team recipients and
+excludes the actor.
 
 **Example:**
 ```json
@@ -257,10 +267,13 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
   "resourceType": "CASE",
   "resourceId": "c1a2b3d4-0000-4000-8000-000000000042",
   "timestamp": "2026-09-08T15:00:00Z",
-  "metadata": { "caseId": "c1a2b3d4-0000-4000-8000-000000000042" }
+  "metadata": {
+    "caseId": "c1a2b3d4-0000-4000-8000-000000000042",
+    "recipientUserIds": ["9e1071ea-9a3b-4a2f-9e2e-1a2b3c4d5e6f"],
+    "recipientTeamIds": []
+  }
 }
 ```
-*(Notification is expected to look up the case's `created_by` and current assignee itself — the event doesn't carry either.)*
 
 ---
 
@@ -276,7 +289,8 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
     "taskId": { "type": "string", "format": "uuid" },
     "caseId": { "type": "string", "format": "uuid" },
     "assignedToUserId": { "type": ["string", "null"], "format": "uuid" },
-    "assignedToTeamId": { "type": ["string", "null"], "format": "uuid" }
+    "assignedToTeamId": { "type": ["string", "null"], "format": "uuid" },
+    "recipientUserIds": { "type": "array", "items": { "type": "string", "format": "uuid" } }
   }
 }
 ```
@@ -338,17 +352,26 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
 ---
 
 ### 4.7 `resolve.document.uploaded` — `DocumentUploaded`
-**Producer:** Document. **Consumers:** Audit, Virus Scanner Worker, OCR Worker (Could-have), Metadata Processor, Search Indexer.
+**Producer:** Document. **Consumers:** Audit, OCR Worker (Could-have), Metadata Processor, Search Indexer.
 
 **Metadata schema:**
 ```json
 {
   "type": "object",
-  "required": ["documentId", "caseId", "storageKey"],
+  "required": ["documentId", "association", "storageKey"],
   "properties": {
     "documentId": { "type": "string", "format": "uuid" },
-    "caseId": { "type": "string", "format": "uuid" },
-    "storageKey": { "type": "string", "description": "S3-compatible object key; documents/{tenant_id}/{case_id}/{document_id}/{filename}" }
+    "caseId": { "type": "string", "format": "uuid", "description": "Present for legacy case associations." },
+    "association": {
+      "type": "object",
+      "required": ["resourceType", "resourceId"],
+      "properties": {
+        "resourceType": { "type": "string", "enum": ["document", "case", "case_task", "workflow_task", "workflow", "approval"] },
+        "resourceId": { "type": "string", "format": "uuid" }
+      }
+    },
+    "storageKey": { "type": "string", "description": "Opaque S3-compatible object key; documents/{tenant_id}/{document_id}/{object_id}" },
+    "checksum": { "type": "string", "description": "SHA-256 checksum of the uploaded file." }
   }
 }
 ```
@@ -367,7 +390,12 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
   "metadata": {
     "documentId": "e1f2a3b4-0000-4000-8000-000000000077",
     "caseId": "c1a2b3d4-0000-4000-8000-000000000042",
-    "storageKey": "documents/3fa85f64-5717-4562-b3fc-2c963f66afa6/c1a2b3d4-0000-4000-8000-000000000042/e1f2a3b4-0000-4000-8000-000000000077/statement.pdf"
+    "association": {
+      "resourceType": "case",
+      "resourceId": "c1a2b3d4-0000-4000-8000-000000000042"
+    },
+    "storageKey": "documents/3fa85f64-5717-4562-b3fc-2c963f66afa6/e1f2a3b4-0000-4000-8000-000000000077/8d62c61b-18de-47ba-9e2d-3d7920ed8404",
+    "checksum": "a5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4"
   }
 }
 ```
@@ -385,7 +413,11 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
   "properties": {
     "approvalId": { "type": "string", "format": "uuid" },
     "caseId": { "type": "string", "format": "uuid" },
-    "approverId": { "type": ["string", "null"], "format": "uuid", "description": "Null if only required_role is resolved, not yet a specific approver (FR-APR-06)." }
+    "approverId": { "type": ["string", "null"], "format": "uuid", "description": "Null for role-based approvers." },
+    "requiredRole": { "type": "string", "format": "uuid" },
+    "requesterUserId": { "type": "string", "format": "uuid" },
+    "reason": { "type": ["string", "null"] },
+    "expiresAt": { "type": ["string", "null"], "format": "date-time" }
   }
 }
 ```
@@ -408,7 +440,7 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
 ---
 
 ### 4.9 `resolve.approval.completed` — `ApprovalCompleted`
-**Producer:** Workflow. **Consumers:** Audit only (kept as-is — see §7 item 6).
+**Producer:** Workflow. **Consumers:** Notification (requester decision/expiration alert), Audit.
 
 **Metadata schema:**
 ```json
@@ -418,7 +450,13 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
   "properties": {
     "approvalId": { "type": "string", "format": "uuid" },
     "caseId": { "type": "string", "format": "uuid" },
-    "decision": { "type": "string", "enum": ["APPROVED", "REJECTED", "EXPIRED"] }
+    "decision": { "type": "string", "enum": ["APPROVED", "REJECTED", "EXPIRED"] },
+    "requesterUserId": { "type": "string", "format": "uuid", "description": "Decision notification recipient." },
+    "approverId": { "type": ["string", "null"], "format": "uuid" },
+    "requiredRole": { "type": "string", "format": "uuid" },
+    "decisionNote": { "type": ["string", "null"] },
+    "decidedAt": { "type": ["string", "null"], "format": "date-time" },
+    "expiredAt": { "type": ["string", "null"], "format": "date-time" }
   }
 }
 ```
@@ -441,19 +479,29 @@ Core writes never depend on Kafka (FR-EVT-09, NFR-REL-01) — a stuck row blocks
 ---
 
 ### 4.10 `resolve.document.scanned` — `DocumentScanned` *(new)*
-**Producer:** Document (published once the Virus Scanner Worker reports a result — the worker calls back into Document Service, or Document Service subscribes to the scanner's own completion signal and republishes via its outbox). **Consumers:** Audit.
+**Producer:** Document Service's scan relay. **Consumers:** Audit.
 
-This closes a real gap: previously `documents.scan_status` was updated out-of-band with no event at all, so nothing downstream could react to a scan finishing except by polling the column.
+The scan result and outbox row are committed in the same PostgreSQL transaction.
+The event is routed to `resolve.document.scanned`; delivery is at-least-once,
+and consumers deduplicate by `eventId`.
 
 **Metadata schema:**
 ```json
 {
   "type": "object",
-  "required": ["documentId", "caseId", "scanStatus"],
+  "required": ["documentId", "versionNumber", "checksum", "scanStatus"],
   "properties": {
     "documentId": { "type": "string", "format": "uuid" },
-    "caseId": { "type": "string", "format": "uuid" },
-    "scanStatus": { "type": "string", "enum": ["CLEAN", "INFECTED", "FAILED"] }
+    "versionNumber": { "type": "integer", "minimum": 1 },
+    "caseId": { "type": "string", "format": "uuid", "description": "Present when the document has a direct case association." },
+    "checksum": { "type": "string", "description": "SHA-256 checksum of the scanned version." },
+    "scanStatus": { "type": "string", "enum": ["CLEAN", "INFECTED", "FAILED"] },
+    "scanResult": {
+      "type": "object",
+      "properties": {
+        "signatures": { "type": "array", "items": { "type": "string" } }
+      }
+    }
   }
 }
 ```
@@ -469,7 +517,14 @@ This closes a real gap: previously `documents.scan_status` was updated out-of-ba
   "resourceType": "DOCUMENT",
   "resourceId": "e1f2a3b4-0000-4000-8000-000000000077",
   "timestamp": "2026-09-08T12:01:30Z",
-  "metadata": { "documentId": "e1f2a3b4-0000-4000-8000-000000000077", "caseId": "c1a2b3d4-0000-4000-8000-000000000042", "scanStatus": "CLEAN" }
+  "metadata": {
+    "documentId": "e1f2a3b4-0000-4000-8000-000000000077",
+    "caseId": "c1a2b3d4-0000-4000-8000-000000000042",
+    "versionNumber": 1,
+    "checksum": "a5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4",
+    "scanStatus": "CLEAN",
+    "scanResult": { "signatures": [] }
+  }
 }
 ```
 
@@ -504,6 +559,21 @@ directly to the Audit Service database.
 User statuses in these events are the canonical `ACTIVE`, `INACTIVE`, or
 `SUSPENDED` values. Team archival sets status to `INACTIVE` and ends current
 memberships without deleting team, user, role, or historical membership IDs.
+
+### 4.12 Case update, archive, block, and unblock events
+
+These Case Management events use `resourceType: "CASE"` and include the common
+envelope. Their `metadata.caseId` is required; `CaseUpdated` also includes
+`changedFields`. Block/unblock events include `recipientUserIds` and
+`recipientTeamIds`, matching the case's current owner and assignees. They are
+consumed by Audit; none creates a user notification.
+
+| Topic | Event | Required metadata |
+|---|---|---|
+| `resolve.case.updated` | `CaseUpdated` | `caseId`, `changedFields` |
+| `resolve.case.archived` | `CaseArchived` | `caseId` |
+| `resolve.case.blocked` | `CaseBlocked` | `caseId`, `recipientUserIds`, `recipientTeamIds` |
+| `resolve.case.unblocked` | `CaseUnblocked` | `caseId`, `recipientUserIds`, `recipientTeamIds` |
 
 ---
 
@@ -549,17 +619,17 @@ memberships without deleting team, user, role, or historical membership IDs.
 
 [x] Virus Scanner Worker, OCR Worker, Metadata Processor, Search Indexer → added as real
     consumers per SRS §1.2, even though none is one of the 9 numbered service tasks in
-    tasks.md. Recommend folding Virus Scanner Worker + Metadata Processor into Document
-    Service, OCR Worker as its own Could-have worker (FR-DOC-08), Search Indexer as its
+    tasks.md. Virus Scanner Worker is implemented as Document Service's polling worker
+    (it does not consume this upload topic); Metadata Processor may be folded into
+    Document Service, OCR Worker as its own Could-have worker (FR-DOC-08), Search Indexer as its
     own Should-have worker (FR-SRCH-03).
 
 [x] DocumentScanned event → added (§4.10). Document Service publishes it once a scan
     completes, so scan_status changes are observable as an event, not only a DB column.
 
-[x] Should Notification also consume resolve.task.completed / resolve.approval.completed?
-    → Left Audit-only. Neither FR-NOT-01 nor FR-NOT-02 requires it, so adding it isn't
-    needed to satisfy any written requirement — revisit only as a Phase 4 nice-to-have
-    ("your approval was approved/rejected").
+[x] Notification consumes resolve.approval.completed for requester decision alerts.
+    resolve.task.completed remains Audit-only; task-completion alerts are not currently
+    part of the inbox contract.
 
 [x] FR-NOT-02 also requires a notification when a case reaches REJECTED, not only
     RESOLVED. REJECTED is only ever emitted via resolve.case.statuschanged, which
@@ -580,7 +650,7 @@ memberships without deleting team, user, role, or historical membership IDs.
 
 | Concern | Traces to |
 |---|---|
-| Event catalog (10 event types, incl. DocumentScanned) | FR-EVT-01 |
+| Event catalog (including DocumentScanned and Case lifecycle events) | FR-EVT-01 |
 | Same-transaction outbox write | FR-EVT-02 |
 | Reliable relay + backoff | FR-EVT-03 |
 | Idempotent consumers | FR-EVT-04, BR-16 |

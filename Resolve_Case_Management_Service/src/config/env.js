@@ -43,6 +43,13 @@ function positiveInteger(name, fallback) {
     return value;
 }
 
+function kafkaBrokers() {
+    return (process.env.KAFKA_BOOTSTRAP_SERVERS || "localhost:9092")
+        .split(",")
+        .map((broker) => broker.trim())
+        .filter(Boolean);
+}
+
 const databaseUrl = required("DATABASE_URL");
 if (!/^postgres(?:ql)?:\/\//i.test(databaseUrl)) {
     throw new Error("DATABASE_URL must use the PostgreSQL protocol");
@@ -90,5 +97,8 @@ module.exports = {
     authServiceTimeoutMs: positiveInteger("AUTH_SERVICE_TIMEOUT_MS", 3000),
     rbacServiceTimeoutMs: positiveInteger("RBAC_SERVICE_TIMEOUT_MS", 3000),
     userTeamServiceTimeoutMs: positiveInteger("USER_TEAM_SERVICE_TIMEOUT_MS", 3000),
-    workflowServiceTimeoutMs: positiveInteger("WORKFLOW_SERVICE_TIMEOUT_MS", 3000)
+    workflowServiceTimeoutMs: positiveInteger("WORKFLOW_SERVICE_TIMEOUT_MS", 3000),
+    kafkaBootstrapServers: kafkaBrokers(),
+    kafkaClientId: process.env.KAFKA_CLIENT_ID || "case-management-service",
+    outboxPollIntervalMs: positiveInteger("OUTBOX_POLL_INTERVAL_MS", 5000)
 };

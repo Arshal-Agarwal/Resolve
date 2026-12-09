@@ -7,6 +7,21 @@ import { createAuditQueryController } from './audit-query.controller.js';
 import type { AuditQueryRepository } from './audit-query.repository.js';
 import { createAuditQueryService } from './audit-query.service.js';
 import { parseAuditQuery } from './audit-query.schema.js';
+import { z } from 'zod';
+
+const uuid = z.string().uuid();
+
+function validateCaseId(): RequestHandler {
+  return (request, response, next) => {
+    const result = uuid.safeParse(request.params.caseId);
+    if (!result.success) {
+      next(new AppError(400, 'AUDIT_VALIDATION_ERROR', 'Case ID is invalid'));
+      return;
+    }
+    response.locals.caseId = result.data;
+    next();
+  };
+}
 
 function validateAuditQuery(): RequestHandler {
   return (request, response, next) => {
@@ -37,6 +52,15 @@ export function createAuditRouter(dependencies: {
     '/',
     authenticate(dependencies.verifier),
     requireAuditReadAccess(dependencies.authorization),
+    validateAuditQuery(),
+    controller,
+  );
+
+  router.get(
+    '/cases/:caseId/timeline',
+    authenticate(dependencies.verifier),
+    requireAuditReadAccess(dependencies.authorization),
+    validateCaseId(),
     validateAuditQuery(),
     controller,
   );

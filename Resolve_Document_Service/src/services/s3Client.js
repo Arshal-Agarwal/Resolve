@@ -1,4 +1,4 @@
-const { S3Client, PutObjectCommand, GetObjectCommand, HeadBucketCommand } = require("@aws-sdk/client-s3");
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, HeadBucketCommand } = require("@aws-sdk/client-s3");
 const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 const env = require("../config/env");
 
@@ -52,13 +52,30 @@ async function downloadBuffer(storageKey)
     return Buffer.concat(chunks);
 }
 
-async function getPresignedDownloadUrl(storageKey, filename)
+async function deleteObject(storageKey)
+{
+    await s3.send(new DeleteObjectCommand({
+        Bucket: env.s3Bucket,
+        Key: storageKey
+    }));
+}
+
+function contentDisposition(filename, disposition)
+{
+    const safeName = filename.replace(/[\r\n"\\]/g, "_").replace(/[^\x20-\x7E]/g, "_");
+    const encodedName = encodeURIComponent(filename).replace(/['()*]/g, (character) =>
+        `%${character.charCodeAt(0).toString(16).toUpperCase()}`
+    );
+    return `${disposition}; filename="${safeName}"; filename*=UTF-8''${encodedName}`;
+}
+
+async function getPresignedDownloadUrl(storageKey, filename, disposition = "attachment")
 {
     const command = new GetObjectCommand(
         {
             Bucket: env.s3Bucket,
             Key: storageKey,
-            ResponseContentDisposition: `attachment; filename="${filename}"`
+            ResponseContentDisposition: contentDisposition(filename, disposition)
         });
 
     return await getSignedUrl(s3, command, { expiresIn: 60 });
@@ -69,4 +86,4 @@ async function checkBucketHealth()
     await s3.send(new HeadBucketCommand({ Bucket: env.s3Bucket }));
 }
 
-module.exports = { uploadBuffer, downloadBuffer, getPresignedDownloadUrl, checkBucketHealth };
+module.exports = { uploadBuffer, downloadBuffer, deleteObject, getPresignedDownloadUrl, checkBucketHealth };

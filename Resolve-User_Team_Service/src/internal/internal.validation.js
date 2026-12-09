@@ -14,6 +14,7 @@ const assignmentTargetsSchema = z.object({
   userIds: z.array(uuid).max(100).default([]),
   teamIds: z.array(uuid).max(100).default([]),
 }).strict();
+const teamMemberIdsSchema = z.object({ organizationId: uuid }).strict();
 function fieldErrors(err) {
   return err.issues.map((issue) => ({ field: issue.path.join('.') || 'body', code: issue.code === 'invalid_string' ? 'INVALID_FORMAT' : 'INVALID_VALUE', message: issue.message }));
 }
@@ -29,11 +30,17 @@ function validateUserIdParam(req, res, next) {
   if (!uuid.safeParse(req.params.id).success) return next(new HttpError(404, 'USER_NOT_FOUND', 'User not found'));
   return next();
 }
+function validateTeamIdParam(req, res, next) {
+  if (!uuid.safeParse(req.params.id).success) return next(new HttpError(404, 'TEAM_NOT_FOUND', 'Team not found'));
+  return next();
+}
 module.exports = {
   validateLookupQuery: validate(lookupSchema, 'query', 'validatedQuery'),
   validateProvisionInitialAdminBody: validate(provisionInitialAdminSchema, 'body', 'validatedBody'),
   validateCredentialBody: validate(credentialSchema, 'body', 'validatedBody'),
   validatePasswordUpdateBody: validate(passwordSchema, 'body', 'validatedBody'),
   validateAssignmentTargets: validate(assignmentTargetsSchema, 'body', 'validatedBody'),
+  validateTeamMemberIds: validate(teamMemberIdsSchema, 'query', 'validatedQuery'),
   validateUserIdParam,
+  validateTeamIdParam,
 };

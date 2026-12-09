@@ -154,6 +154,24 @@ function auditValues(event: ValidatedAuditEvent): {
   return { oldValue: undefined, newValue: undefined };
 }
 
+function auditCaseId(event: ValidatedAuditEvent): string | null {
+  if (event.resourceType === 'CASE') return event.resourceId;
+  const metadata = event.metadata as Record<string, unknown>;
+  if (typeof metadata.caseId === 'string') return metadata.caseId;
+  const association = metadata.association;
+  if (
+    typeof association === 'object' &&
+    association !== null &&
+    'resourceType' in association &&
+    association.resourceType === 'case' &&
+    'resourceId' in association &&
+    typeof association.resourceId === 'string'
+  ) {
+    return association.resourceId;
+  }
+  return null;
+}
+
 function isUniqueViolation(error: unknown, targetFragment: string): boolean {
   if (
     !(error instanceof Prisma.PrismaClientKnownRequestError) ||
@@ -336,6 +354,8 @@ export function createAuditRepository(prisma: PrismaClient): AuditRepository {
               eventVersion: event.eventVersion,
               resourceType: event.resourceType,
               resourceId: event.resourceId,
+              caseId: auditCaseId(event),
+              details: JSON.stringify(event.metadata),
               timestamp: new Date(event.timestamp),
               payload: toPrismaJsonObject(event),
               ...(oldValue !== undefined

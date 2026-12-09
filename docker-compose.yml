@@ -153,6 +153,23 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  notification-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${NOTIFICATION_POSTGRES_DB:-resolve_notifications}
+      POSTGRES_USER: ${NOTIFICATION_POSTGRES_USER:-resolve_notifications}
+      POSTGRES_PASSWORD: ${NOTIFICATION_POSTGRES_PASSWORD:?Set NOTIFICATION_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5438:5432"
+    volumes:
+      - notification-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   seaweedfs:
     image: chrislusf/seaweedfs:3.80
     command: ["server", "-s3", "-dir=/data", "-s3.port=8333"]
@@ -382,7 +399,7 @@ services:
       JWT_ISSUER: resolve-authentication-service
       INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
       INTERNAL_JWT_ISSUER: resolve-internal-services
-      INTERNAL_ALLOWED_SERVICES: authentication-service,organization-service,case-management-service,workflow-service
+      INTERNAL_ALLOWED_SERVICES: authentication-service,organization-service,case-management-service,workflow-service,notification-service
       ORGANIZATION_SERVICE_URL: http://organization-service:3000
       RBAC_SERVICE_URL: http://rbac-service:4300
       AUTH_SERVICE_URL: http://auth-service:4001
@@ -449,6 +466,9 @@ services:
       RBAC_SERVICE_URL: http://rbac-service:4300
       USER_TEAM_SERVICE_URL: http://user-team-service:8080
       WORKFLOW_SERVICE_URL: ${WORKFLOW_SERVICE_URL:-}
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      KAFKA_CLIENT_ID: case-management-service
+      OUTBOX_POLL_INTERVAL_MS: 5000
       AUTH_SERVICE_TIMEOUT_MS: ${CASE_AUTH_SERVICE_TIMEOUT_MS:-3000}
       RBAC_SERVICE_TIMEOUT_MS: ${CASE_RBAC_SERVICE_TIMEOUT_MS:-3000}
       USER_TEAM_SERVICE_TIMEOUT_MS: ${CASE_USER_TEAM_SERVICE_TIMEOUT_MS:-3000}
@@ -468,6 +488,8 @@ services:
         condition: service_healthy
       user-team-service:
         condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
@@ -509,6 +531,9 @@ services:
       RBAC_SERVICE_TIMEOUT_MS: ${WORKFLOW_RBAC_SERVICE_TIMEOUT_MS:-3000}
       USER_TEAM_SERVICE_TIMEOUT_MS: ${WORKFLOW_USER_TEAM_SERVICE_TIMEOUT_MS:-3000}
       CASE_SERVICE_TIMEOUT_MS: ${WORKFLOW_CASE_SERVICE_TIMEOUT_MS:-3000}
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      KAFKA_CLIENT_ID: workflow-service
+      OUTBOX_POLL_INTERVAL_MS: 5000
     ports:
       - "127.0.0.1:3004:3004"
     depends_on:
@@ -526,6 +551,8 @@ services:
         condition: service_healthy
       case-management-service:
         condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3004/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
@@ -550,28 +577,36 @@ services:
       JWT_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
       JWT_ISSUER: resolve-authentication-service
       REDIS_URL: redis://redis:6379
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
       RBAC_SERVICE_URL: http://rbac-service:4300
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
       USER_TEAM_SERVICE_URL: http://user-team-service:8080
       CASE_MANAGEMENT_SERVICE_URL: ${CASE_MANAGEMENT_SERVICE_URL:-http://case-management-service:3002}
+      WORKFLOW_SERVICE_URL: http://workflow-service:3004
       AUTH_SERVICE_TIMEOUT_MS: ${DOCUMENT_AUTH_SERVICE_TIMEOUT_MS:-3000}
       RBAC_SERVICE_TIMEOUT_MS: ${DOCUMENT_RBAC_SERVICE_TIMEOUT_MS:-3000}
       USER_TEAM_SERVICE_TIMEOUT_MS: ${DOCUMENT_USER_TEAM_SERVICE_TIMEOUT_MS:-3000}
       CASE_SERVICE_TIMEOUT_MS: ${DOCUMENT_CASE_SERVICE_TIMEOUT_MS:-3000}
+      WORKFLOW_SERVICE_TIMEOUT_MS: ${DOCUMENT_WORKFLOW_SERVICE_TIMEOUT_MS:-3000}
       MAX_UPLOAD_BYTES: ${DOCUMENT_MAX_UPLOAD_BYTES:-10485760}
       BLOCKED_MIME_TYPES: application/x-msdownload,application/x-executable
-      ENFORCE_SCAN_GATE: "true"
       CLAMAV_HOST: clamav
       CLAMAV_PORT: 3310
+      SCAN_TIMEOUT_MS: 120000
       KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
       KAFKA_TOPIC: resolve.document.uploaded
+      KAFKA_SCANNED_TOPIC: resolve.document.scanned
       KAFKA_CLIENT_ID: document-service
       OUTBOX_POLL_INTERVAL_MS: 5000
       SCAN_POLL_INTERVAL_MS: 5000
+      SCAN_MAX_ATTEMPTS: 5
+      SCAN_RETRY_BASE_MS: 5000
+      SCAN_STALE_AFTER_MS: 300000
     ports:
       - "127.0.0.1:3001:3000"
     depends_on:
       document-db:
+        condition: service_healthy
+      workflow-service:
         condition: service_healthy
       document-storage-init:
         condition: service_completed_successfully
@@ -618,6 +653,9 @@ services:
       REDIS_URL: redis://redis:6379
       JWT_ISSUER: resolve-authentication-service
       JWT_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
+      RBAC_SERVICE_URL: http://rbac-service:4300
+      RBAC_TIMEOUT_MS: ${AUDIT_RBAC_TIMEOUT_MS:-3000}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
       KAFKA_ENABLED: "true"
       KAFKA_FROM_BEGINNING: "true"
       KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
@@ -634,8 +672,53 @@ services:
         condition: service_completed_successfully
       auth-service:
         condition: service_healthy
+      rbac-service:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: ./Notification_Service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 3007
+      DATABASE_URL: postgresql://${NOTIFICATION_POSTGRES_USER:-resolve_notifications}:${NOTIFICATION_POSTGRES_PASSWORD:?Set NOTIFICATION_POSTGRES_PASSWORD in .env}@notification-db:5432/${NOTIFICATION_POSTGRES_DB:-resolve_notifications}
+      REDIS_URL: redis://redis:6379
+      JWT_ISSUER: resolve-authentication-service
+      JWT_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
+      RBAC_SERVICE_URL: http://rbac-service:4300
+      USER_TEAM_SERVICE_URL: http://user-team-service:8080
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
+      INTERNAL_JWT_ISSUER: ${INTERNAL_JWT_ISSUER:-resolve-internal-services}
+      KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+      KAFKA_CLIENT_ID: notification-service
+      KAFKA_CONSUMER_GROUP_ID: resolve-notification-service
+      WEB_ORIGINS: ${WEB_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    ports:
+      - "127.0.0.1:3007:3007"
+    depends_on:
+      notification-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      rbac-service:
+        condition: service_healthy
+      user-team-service:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3007/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -652,6 +735,7 @@ volumes:
   case-postgres-data:
   workflow-postgres-data:
   audit-postgres-data:
+  notification-postgres-data:
   seaweedfs-data:
   clamav-data:
   auth-signing-keys:

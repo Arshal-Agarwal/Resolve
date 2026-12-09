@@ -13,6 +13,8 @@ const sortValues = sortFields.flatMap((field) =>
 const querySchema = z
   .object({
     id: uuid.optional(),
+    search: z.string().trim().min(1).max(200).optional(),
+    details: z.string().trim().min(1).max(200).optional(),
     resourceId: uuid.optional(),
     actorId: uuid.optional(),
     eventType: z.enum(getAuditEventTypes() as [string, ...string[]]).optional(),
@@ -46,6 +48,8 @@ export function parseAuditQuery(value: unknown): AuditQuery {
   ];
   return {
     ...(result.data.id ? { id: result.data.id } : {}),
+    ...(result.data.search ? { search: result.data.search } : {}),
+    ...(result.data.details ? { details: result.data.details } : {}),
     ...(result.data.resourceId ? { resourceId: result.data.resourceId } : {}),
     ...(result.data.actorId ? { actorId: result.data.actorId } : {}),
     ...(result.data.eventType ? { eventType: result.data.eventType as AuditQuery['eventType'] } : {}),

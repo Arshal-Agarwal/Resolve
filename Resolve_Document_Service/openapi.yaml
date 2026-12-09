@@ -5,16 +5,16 @@ info:
     Secure document metadata, uploads, downloads and versioning. Access
     tokens are verified against Authentication JWKS and Redis revocation
     state. Each operation requires its canonical RBAC permission and an
-    authorized parent Case context.
+    authorized parent resource context. Associations are normalized and
+    tenant-bound; legacy case-nested routes remain compatibility aliases.
 
 
     Note: the outbox relay (Phase 4) is a background worker with no REST
-    endpoint of its own. Every successful POST to /documents or
-    /documents/{documentId}/versions writes an outbox row in the same
-    transaction as the database insert; a separate poller then publishes
-    a DocumentUploaded event to the resolve.document.uploaded Kafka topic
-    within a few seconds. This is async and eventually-consistent — a
-    201 response does not guarantee the event has been published yet.
+    endpoint of its own. A successful POST to /documents writes its
+    DocumentUploaded outbox row in the same transaction as the document,
+    first version and association. A separate poller publishes the event to
+    resolve.document.uploaded asynchronously; a 201 response does not
+    guarantee that delivery has completed.
   version: "1.0.0"
 
 servers:
@@ -56,7 +56,285 @@ paths:
           description: Database, object storage and authorization Redis are available
         "503":
           description: A required dependency is unavailable
-
+  /api/v1/documents:
+    post:
+      summary: Upload and associate a document
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, resourceType, resourceId]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                resourceType:
+                  $ref: "#/components/schemas/AssociationType"
+                resourceId:
+                  type: string
+                  format: uuid
+                description:
+                  type: string
+                  maxLength: 1000
+      responses:
+        "201":
+          description: Document, first version and association were committed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "400":
+          description: File or association validation failed
+        "403":
+          description: Caller lacks upload or parent-resource access
+        "404":
+          description: Association target is missing, cross-tenant or not visible
+        "409":
+          description: Idempotency key was reused with a different request
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+    get:
+      summary: Search the document library
+      description: Returns documents only when at least one of their associated resources is visible to the caller. Association filters require both resourceType and resourceId.
+      parameters:
+        - in: query
+          name: resourceType
+          schema:
+            $ref: "#/components/schemas/AssociationType"
+        - in: query
+          name: resourceId
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: q
+          schema:
+            type: string
+            maxLength: 200
+        - in: query
+          name: includeArchived
+          schema:
+            type: boolean
+            default: false
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - in: query
+          name: size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Authorized, filtered library page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentPage"
+        "400":
+          description: Invalid search or association filters
+        "403":
+          description: Caller lacks document read or archive-management permission
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+  /api/v1/documents/{documentId}:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+    get:
+      summary: Read document metadata and visible associations
+      responses:
+        "200":
+          description: Document metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "403":
+          description: Caller lacks DOCUMENT_READ
+        "404":
+          description: Document or associated resource is not visible
+        "503":
+          $ref: "#/components/responses/DependencyUnavailable"
+    delete:
+      summary: Archive a document without deleting its stored bytes
+      responses:
+        "200":
+          description: Document archived
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "403":
+          description: Caller lacks DOCUMENT_DELETE
+        "404":
+          description: Document or associated resource is not visible
+  /api/v1/documents/{documentId}/associations:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+    get:
+      summary: List visible associations for a document
+      responses:
+        "200":
+          description: Visible association rows
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [content]
+                properties:
+                  content:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DocumentAssociation"
+        "403":
+          description: Caller lacks DOCUMENT_READ
+        "404":
+          description: Document or associated resource is not visible
+    post:
+      summary: Associate an existing document with a resource
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentAssociationInput"
+      responses:
+        "201":
+          description: Association added; the document and bytes are unchanged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentAssociation"
+        "400":
+          description: Invalid association
+        "403":
+          description: Caller lacks upload or parent-resource access
+        "404":
+          description: Resource target is missing or belongs to another tenant
+  /api/v1/documents/{documentId}/associations/{associationId}:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+      - in: path
+        name: associationId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      summary: Unlink one resource without deleting the document or binary
+      responses:
+        "204":
+          description: Association removed; shared document storage is retained
+        "403":
+          description: Caller lacks DOCUMENT_DELETE or resource visibility
+        "404":
+          description: Document or association not found
+  /api/v1/documents/{documentId}/download:
+    get:
+      summary: Download a document through a short-lived signed URL
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "302":
+          description: Redirect to a short-lived S3-compatible URL
+        "403":
+          description: Caller lacks DOCUMENT_DOWNLOAD or current version is not CLEAN
+        "404":
+          description: Document or associated resource is not visible
+        "410":
+          description: Archived documents cannot be downloaded
+  /api/v1/documents/{documentId}/preview:
+    get:
+      summary: Preview a document inline through a short-lived signed URL
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "302":
+          description: Redirect to a short-lived inline S3-compatible URL
+        "403":
+          description: Caller lacks DOCUMENT_DOWNLOAD or current version is not CLEAN
+        "404":
+          description: Document or associated resource is not visible
+        "410":
+          description: Archived documents cannot be previewed
+  /api/v1/documents/{documentId}/versions:
+    parameters:
+      - $ref: "#/components/parameters/DocumentId"
+    post:
+      summary: Upload a new immutable document version
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: New version stored with its own checksum
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "403":
+          description: Caller lacks DOCUMENT_UPLOAD or resource visibility
+        "404":
+          description: Document not found
+        "409":
+          description: Idempotency key was reused with a different request
+        "410":
+          description: Archived documents cannot receive new versions
+    get:
+      summary: List immutable document versions
+      responses:
+        "200":
+          description: Version history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DocumentVersion"
+        "403":
+          description: Caller lacks DOCUMENT_READ or resource visibility
+  /api/v1/documents/{documentId}/versions/{versionNumber}/download:
+    get:
+      summary: Download a historical version
+      parameters:
+        - $ref: "#/components/parameters/DocumentId"
+        - in: path
+          name: versionNumber
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "302":
+          description: Redirect to the selected version's short-lived signed URL
+        "403":
+          description: Caller lacks DOCUMENT_DOWNLOAD or selected version is not CLEAN
+        "404":
+          description: Document or version not found
+        "410":
+          description: Archived documents cannot be downloaded
   /api/v1/cases/{caseId}/documents:
     post:
       summary: Upload a document to a case
@@ -252,8 +530,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           description: >
-            Caller lacks DOCUMENT_DOWNLOAD, or the document's scan status
-            isn't CLEAN (when ENFORCE_SCAN_GATE=true)
+            Caller lacks DOCUMENT_DOWNLOAD, or the current version has not
+            completed a clean scan
           content:
             application/json:
               schema:
@@ -408,7 +686,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          description: Caller lacks DOCUMENT_DOWNLOAD or scan gate denied the download
+          description: Caller lacks DOCUMENT_DOWNLOAD or this version has not completed a clean scan
           content:
             application/json:
               schema:
@@ -423,6 +701,23 @@ paths:
           $ref: "#/components/responses/DependencyUnavailable"
 
 components:
+  parameters:
+    DocumentId:
+      in: path
+      name: documentId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      description: Replays the original response only after current permission and resource visibility checks pass.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
   securitySchemes:
     bearerAuth:
       type: http
@@ -432,8 +727,40 @@ components:
         suspended-tenant and revoked-membership tokens are rejected.
 
   schemas:
+    AssociationType:
+      type: string
+      enum: [document, case, case_task, workflow_task, workflow, approval]
+    DocumentAssociationInput:
+      type: object
+      additionalProperties: false
+      required: [resourceType, resourceId]
+      properties:
+        resourceType:
+          $ref: "#/components/schemas/AssociationType"
+        resourceId:
+          type: string
+          format: uuid
+        description:
+          type: string
+          maxLength: 1000
+    DocumentAssociation:
+      allOf:
+        - $ref: "#/components/schemas/DocumentAssociationInput"
+        - type: object
+          required: [id, createdBy, createdAt]
+          properties:
+            id:
+              type: string
+              format: uuid
+            createdBy:
+              type: string
+              format: uuid
+            createdAt:
+              type: string
+              format: date-time
     Document:
       type: object
+      required: [id, organizationId, filename, mimeType, sizeBytes, checksum, scanStatus, currentVersion, uploadedBy, createdAt, associations]
       properties:
         id:
           type: string
@@ -441,6 +768,7 @@ components:
         caseId:
           type: string
           format: uuid
+          nullable: true
         organizationId:
           type: string
           format: uuid
@@ -452,10 +780,10 @@ components:
           type: integer
         checksum:
           type: string
-          description: SHA-256 hex digest of the file content
         scanStatus:
           type: string
-          enum: [PENDING, CLEAN, INFECTED, FAILED]
+          description: State of the current immutable version's malware scan.
+          enum: [PENDING, SCANNING, CLEAN, INFECTED, FAILED]
         currentVersion:
           type: integer
         uploadedBy:
@@ -464,16 +792,51 @@ components:
         createdAt:
           type: string
           format: date-time
+        archivedAt:
+          type: string
+          format: date-time
+          nullable: true
+        associations:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentAssociation"
+
+    DocumentPage:
+      type: object
+      required: [content, page, size, totalElements, totalPages]
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/Document"
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
 
     DocumentVersion:
       type: object
       properties:
         versionNumber:
           type: integer
+        filename:
+          type: string
         sizeBytes:
           type: integer
         checksum:
           type: string
+          description: SHA-256 hex digest of the file content
+        scanStatus:
+          type: string
+          enum: [PENDING, SCANNING, CLEAN, INFECTED, FAILED]
+        scannedAt:
+          type: string
+          format: date-time
+          nullable: true
         uploadedBy:
           type: string
           format: uuid
@@ -511,7 +874,7 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     DependencyUnavailable:
-      description: Authentication, RBAC, User & Team, Case Service or Redis is unavailable
+      description: Authentication, RBAC, User & Team, Case, Workflow or Redis is unavailable
       content:
         application/json:
           schema:

@@ -130,6 +130,30 @@ describe('GET /api/v1/audit', () => {
     });
   });
 
+  it('supports global details search and a tenant-scoped case activity timeline', async () => {
+    const { app, repository } = setup();
+    const caseId = '00000000-0000-4000-8000-000000000007';
+    const search = await request(app)
+      .get('/api/v1/audit')
+      .query({ search: 'approval', details: 'budget' })
+      .set('Authorization', 'Bearer valid');
+    expect(search.status).toBe(200);
+    expect(repository.findPage).toHaveBeenCalledWith(
+      auth.tenantId,
+      expect.objectContaining({ search: 'approval', details: 'budget' }),
+    );
+
+    const timeline = await request(app)
+      .get(`/api/v1/audit/cases/${caseId}/timeline`)
+      .query({ page: '1', size: '10' })
+      .set('Authorization', 'Bearer valid');
+    expect(timeline.status).toBe(200);
+    expect(repository.findPage).toHaveBeenLastCalledWith(
+      auth.tenantId,
+      expect.objectContaining({ caseId, page: 1, size: 10 }),
+    );
+  });
+
   it('accepts user and team resources for audit filtering', async () => {
     const { app, repository } = setup();
     const response = await request(app)

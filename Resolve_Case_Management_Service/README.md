@@ -74,11 +74,18 @@ limitations are documented in the
   non-empty `convictionNote`, `Idempotency-Key`, `If-Match`, and `CASE_UPDATE`.
   The Case service records an operation before calling Workflow. Retries reuse
   the same operation ID; pending operations prevent conflicting case writes.
+  Retrying the same request reconciles an uncertain upstream outcome with
+  Workflow's durable operation record.
   The service returns `503 WORKFLOW_UNAVAILABLE` instead of simulating success
   when the Workflow service is missing or unavailable.
 - `DELETE` archives rather than destroys the case. Case snapshots and history
   remain available in storage; archived cases are omitted from normal lists
   and detail reads.
+- Case creation, edits, assignments, lifecycle changes, blocking, resolution,
+  and archive write versioned events to `case_event_outbox` in the same
+  PostgreSQL transaction as the mutation. The Kafka relay retries and
+  dead-letters failed deliveries; a Kafka outage does not roll back a case
+  command.
 - List authorization is evaluated across tenant-scoped candidates before the
   service returns visible records, totals, or pages.
 - Case lifecycle and UI status are distinct. UI status is projected from

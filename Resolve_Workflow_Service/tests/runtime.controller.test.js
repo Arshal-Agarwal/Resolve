@@ -1,0 +1,244 @@
+process.env.DATABASE_URL = process.env.DATABASE_URL || "postgresql://workflow:workflow@localhost:5432/workflow";
+process.env.JWT_JWKS_URL = process.env.JWT_JWKS_URL || "http://localhost:4001/.well-known/jwks.json";
+process.env.JWT_ISSUER = process.env.JWT_ISSUER || "resolve-authentication-service";
+process.env.REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
+process.env.RBAC_SERVICE_URL = process.env.RBAC_SERVICE_URL || "http://localhost:4300";
+process.env.USER_TEAM_SERVICE_URL = process.env.USER_TEAM_SERVICE_URL || "http://localhost:8080";
+process.env.CASE_MANAGEMENT_SERVICE_URL = process.env.CASE_MANAGEMENT_SERVICE_URL || "http://localhost:3002";
+process.env.INTERNAL_SERVICE_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || "test-internal-service-token-at-least-32";
+process.env.INTERNAL_JWT_SECRET = process.env.INTERNAL_JWT_SECRET || "test-internal-jwt-secret-at-least-32-chars";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createRuntimeController } = require("../src/runtime/runtime.controller");
+
+const caseId = "11111111-1111-4111-8111-111111111111";
+const workflowId = "22222222-2222-4222-8222-222222222222";
+const otherWorkflowId = "33333333-3333-4333-8333-333333333333";
+
+function request() {
+    return {
+        params: { caseId },
+        validatedBody: { workflowId, approvalReasons: {} },
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        userId: "55555555-5555-4555-8555-555555555555",
+        permissions: ["CASE_UPDATE"]
+    };
+}
+
+function response() {
+    return {
+        statusCode: undefined,
+        body: undefined,
+        status(code) {
+            this.statusCode = code;
+            return this;
+        },
+        json(body) {
+            this.body = body;
+            return this;
+        }
+    };
+}
+
+function dependencies(assignedWorkflowId) {
+    let instanceCreated = false;
+    return {
+        wasInstanceCreated: () => instanceCreated,
+        controller: createRuntimeController({
+            authorizeCaseRecord: async () => ({ workflowId: assignedWorkflowId }),
+            definitionRepository: {
+                async getWorkflow() {
+                    return { id: workflowId, status: "active", version: 1 };
+                },
+                async getVersion() {
+                    return { stages: [] };
+                }
+            },
+            validateAssignmentTargets: async () => undefined,
+            repository: {
+                async createWorkflowInstance() {
+                    instanceCreated = true;
+                    return { id: "instance-id", workflowId };
+                }
+            }
+        })
+    };
+}
+
+test("workflow instances must use the case's assigned workflow", async () => {
+    const mismatch = dependencies(otherWorkflowId);
+    await assert.rejects(mismatch.controller.createWorkflowInstance(request(), response()), {
+        status: 409,
+        code: "CASE_WORKFLOW_MISMATCH"
+    });
+    assert.equal(mismatch.wasInstanceCreated(), false);
+
+    const matching = dependencies(workflowId);
+    const res = response();
+    await matching.controller.createWorkflowInstance(request(), res);
+    assert.equal(matching.wasInstanceCreated(), true);
+    assert.equal(res.statusCode, 201);
+});
+
+test("workflow approval nodes require reasons and store resolved role assignments", async () => {
+    const approvalNodeId = "99999999-9999-4999-8999-999999999999";
+    const roleId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const createCalls = [];
+    const controller = createRuntimeController({
+        authorizeCaseRecord: async () => ({ workflowId }),
+        definitionRepository: {
+            async getWorkflow() {
+                return { id: workflowId, status: "active", version: 1 };
+            },
+            async getVersion() {
+                return {
+                    stages: [{
+                        nodes: [{
+                            id: approvalNodeId,
+                            kind: "approval",
+                            config: {
+                                approver: { type: "role", id: "approval-manager" },
+                                reasonRequired: true
+                            }
+                        }]
+                    }]
+                };
+            }
+        },
+        validateAssignmentTargets: async () => undefined,
+        resolveRoles: async () => new Map([["approval-manager", roleId]]),
+        repository: {
+            async createWorkflowInstance(input) {
+                createCalls.push(input);
+                return { id: "instance-id", workflowId };
+            }
+        }
+    });
+    const req = request();
+    req.validatedBody.approvalReasons = { [approvalNodeId]: "Review the investigation" };
+    const res = response();
+    await controller.createWorkflowInstance(req, res);
+    assert.equal(createCalls[0].approvalReasons[approvalNodeId], "Review the investigation");
+    assert.equal(createCalls[0].approvalRoleIds["approval-manager"], roleId);
+
+    req.validatedBody.approvalReasons = {};
+    await assert.rejects(controller.createWorkflowInstance(req, response()), {
+        status: 400,
+        code: "APPROVAL_REASON_REQUIRED"
+    });
+});
+
+test("approval decisions require the assigned user or role", async () => {
+    const approvalId = "66666666-6666-4666-8666-666666666666";
+    const approverId = "77777777-7777-4777-8777-777777777777";
+    let decisionCount = 0;
+    const controller = createRuntimeController({
+        authorizeCaseRecord: async () => ({ id: caseId }),
+        repository: {
+            async getApprovalReference() {
+                return { caseId };
+            },
+            async getApproval() {
+                return {
+                    id: approvalId,
+                    caseId,
+                    approverType: "user",
+                    approverId
+                };
+            },
+            async decideApproval(input) {
+                decisionCount += 1;
+                return { id: approvalId, status: input.decision };
+            }
+        }
+    });
+    const req = {
+        params: { approvalId },
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        userId: "88888888-8888-4888-8888-888888888888",
+        permissions: ["CASE_READ", "APPROVAL_APPROVE"],
+        validatedBody: { decisionNote: "Reviewed" },
+        idempotencyKey: "approval-decision-1"
+    };
+    await assert.rejects(controller.approveApproval(req, response()), {
+        status: 403,
+        code: "APPROVAL_NOT_ASSIGNED"
+    });
+    assert.equal(decisionCount, 0);
+
+    req.userId = approverId;
+    const res = response();
+    await controller.approveApproval(req, res);
+    assert.equal(decisionCount, 1);
+    assert.equal(res.body.status, "approved");
+});
+
+test("approval requests persist the requester and canonical role assignment", async () => {
+    const roleId = "77777777-7777-4777-8777-777777777777";
+    let created;
+    const controller = createRuntimeController({
+        authorizeCaseRecord: async () => ({ id: caseId }),
+        resolveRoles: async () => new Map([["approval-manager", roleId]]),
+        repository: {
+            async createApproval(input) {
+                created = input;
+                return { id: "approval-id", requestedBy: input.actorId };
+            }
+        }
+    });
+    const req = {
+        params: { caseId },
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        userId: "55555555-5555-4555-8555-555555555555",
+        permissions: ["APPROVAL_REQUEST"],
+        validatedBody: {
+            workflowInstanceId: "88888888-8888-4888-8888-888888888888",
+            stageId: "99999999-9999-4999-8999-999999999999",
+            title: "Manager approval",
+            approver: { type: "role", id: "approval-manager" },
+            reason: "Review the case"
+        }
+    };
+    const res = response();
+    await controller.createApproval(req, res);
+    assert.equal(created.actorId, req.userId);
+    assert.equal(created.input.approver.id, roleId);
+    assert.equal(res.statusCode, 201);
+});
+
+test("role-based approval decisions check current RBAC role membership", async () => {
+    const approvalId = "66666666-6666-4666-8666-666666666666";
+    const roleId = "77777777-7777-4777-8777-777777777777";
+    let membershipChecked = false;
+    const controller = createRuntimeController({
+        authorizeCaseRecord: async () => ({ id: caseId }),
+        checkRoleMembership: async ({ roleId: checkedRoleId }) => {
+            membershipChecked = true;
+            return checkedRoleId === roleId;
+        },
+        repository: {
+            async getApprovalReference() {
+                return { caseId };
+            },
+            async getApproval() {
+                return { id: approvalId, caseId, approverType: "role", approverId: roleId };
+            },
+            async decideApproval(input) {
+                return { id: approvalId, status: input.decision };
+            }
+        }
+    });
+    const req = {
+        params: { approvalId },
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        userId: "88888888-8888-4888-8888-888888888888",
+        permissions: ["CASE_READ", "APPROVAL_REJECT"],
+        validatedBody: { decisionNote: "Not approved" },
+        idempotencyKey: "approval-decision-2"
+    };
+    const res = response();
+    await controller.rejectApproval(req, res);
+    assert.equal(membershipChecked, true);
+    assert.equal(res.body.status, "rejected");
+});

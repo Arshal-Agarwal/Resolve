@@ -1,5 +1,6 @@
 const permissionService = require('../services/permissionService');
 const userRoleService = require('../services/userRoleService');
+const roleMembershipService = require('../services/roleMembershipService');
 const recordAccessService = require('../services/recordAccessService');
 
 async function check(req, res, next) {
@@ -15,6 +16,15 @@ async function checkBulk(req, res, next) {
   try {
     const results = await permissionService.checkPermissionsBulk(req.body);
     res.status(200).json({ results });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function roleMembers(req, res, next) {
+  try {
+    const userIds = await roleMembershipService.listRoleMemberUserIds(req.body);
+    res.status(200).json({ userIds });
   } catch (err) {
     next(err);
   }
@@ -63,6 +73,7 @@ async function provisionOrganizationAdmin(req, res, next) {
 module.exports = {
   check,
   checkBulk,
+  roleMembers,
   checkRecord,
   checkRecordBulk,
   provisionOrganizationAdmin,

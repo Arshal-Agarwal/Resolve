@@ -16,6 +16,9 @@ describe('audit query repository', () => {
     const query: AuditQuery = {
       resourceId: '00000000-0000-4000-8000-000000000004',
       actorId: '00000000-0000-4000-8000-000000000005',
+      caseId: '00000000-0000-4000-8000-000000000006',
+      search: 'approval',
+      details: 'budget',
       eventType: 'CaseCreated',
       resourceType: 'CASE',
       from: new Date('2026-01-01T00:00:00Z'),
@@ -30,10 +33,19 @@ describe('audit query repository', () => {
 
     const where = {
       tenantId: '00000000-0000-4000-8000-000000000002',
+      caseId: query.caseId,
       resourceId: query.resourceId,
       actorId: query.actorId,
       action: query.eventType,
       resourceType: query.resourceType,
+      details: { contains: query.details, mode: 'insensitive' },
+      OR: [
+        { action: { contains: query.search, mode: 'insensitive' } },
+        { resourceType: { contains: query.search, mode: 'insensitive' } },
+        { resourceId: query.search },
+        { actorId: query.search },
+        { details: { contains: query.search, mode: 'insensitive' } },
+      ],
       timestamp: { gte: query.from, lte: query.to },
     };
     expect(findMany).toHaveBeenCalledWith(

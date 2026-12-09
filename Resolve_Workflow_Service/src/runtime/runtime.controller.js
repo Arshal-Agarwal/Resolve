@@ -2,6 +2,7 @@ const runtimeRepository = require("./runtime.repository");
 const workflowsRepository = require("../workflows/workflows.repository");
 const { authorizeCase } = require("../security/caseClient");
 const { resolveAssignmentTargets } = require("../security/assignmentTargetClient");
+const { resolveRoleReferences, isUserAssignedToRole } = require("../security/roleClient");
 const { HttpError } = require("../errors/HttpError");
 
 function requirePermission(req, permission) {
@@ -28,32 +29,85 @@ function assertBodyCaseMatchesPath(req) {
 function assignmentTargetsFromDefinition(definition) {
     const userIds = [];
     const teamIds = [];
+    const roleReferences = [];
     for (const stage of definition.stages) {
         for (const node of stage.nodes) {
-            const rule = node.kind === "task" && node.config && node.config.assigneeRule;
+            const config = node.config || {};
+            const rule = node.kind === "task" && config.assigneeRule;
             if (rule && rule.type === "user") {
                 userIds.push(rule.id);
             } else if (rule && rule.type === "team") {
                 teamIds.push(rule.id);
+            } else if (node.kind === "approval") {
+                if (!config.approver) {
+                    throw new HttpError(409, "APPROVAL_APPROVER_REQUIRED", "Every approval node requires an assigned user or role");
+                }
+                if (config.approver.type === "user") {
+                    userIds.push(config.approver.id);
+                } else {
+                    roleReferences.push(config.approver.id);
+                }
             }
         }
     }
-    return { userIds, teamIds };
+    return { userIds, teamIds, roleReferences };
 }
 
 function createRuntimeController({
     repository = runtimeRepository,
     definitionRepository = workflowsRepository,
     authorizeCaseRecord = authorizeCase,
-    validateAssignmentTargets = resolveAssignmentTargets
+    validateAssignmentTargets = resolveAssignmentTargets,
+    resolveRoles = resolveRoleReferences,
+    checkRoleMembership = isUserAssignedToRole
 } = {}) {
+    async function loadAuthorizedApproval(req, approvalId) {
+        const reference = await repository.getApprovalReference(req.organizationId, approvalId);
+        await authorizeCaseRecord(req, reference.caseId, "CASE_READ");
+        return repository.getApproval(req.organizationId, approvalId);
+    }
+
+    async function decideApproval(req, res, decision) {
+        const approval = await loadAuthorizedApproval(req, req.params.approvalId);
+        const permission = decision === "approved" ? "APPROVAL_APPROVE" : "APPROVAL_REJECT";
+        requirePermission(req, permission);
+        let assigned = approval.approverType === "user" &&
+            approval.approverId &&
+            approval.approverId.toLowerCase() === req.userId.toLowerCase();
+        if (approval.approverType === "role") {
+            assigned = await checkRoleMembership({
+                organizationId: req.organizationId,
+                userId: req.userId,
+                roleId: approval.approverId
+            });
+        }
+        if (!assigned) {
+            throw new HttpError(403, "APPROVAL_NOT_ASSIGNED", "Approval is not assigned to the current user");
+        }
+        const result = await repository.decideApproval({
+            tenantId: req.organizationId,
+            approvalId: req.params.approvalId,
+            actorId: req.userId,
+            decision,
+            decisionNote: req.validatedBody.decisionNote,
+            idempotencyKey: req.idempotencyKey,
+            requestId: req.requestId,
+            traceId: req.traceId
+        });
+        return res.status(200).json(result);
+    }
+
     return {
         async createWorkflowInstance(req, res) {
             const requestedCaseId = caseId(req);
-            assertBodyCaseMatchesPath(req);
             requirePermission(req, "CASE_UPDATE");
-            await authorizeCaseRecord(req, requestedCaseId, "CASE_UPDATE");
+            const caseContext = await authorizeCaseRecord(req, requestedCaseId, "CASE_UPDATE");
             const workflow = await definitionRepository.getWorkflow(req.organizationId, req.validatedBody.workflowId);
+            if (!caseContext ||
+                !caseContext.workflowId ||
+                caseContext.workflowId.toLowerCase() !== workflow.id.toLowerCase()) {
+                throw new HttpError(409, "CASE_WORKFLOW_MISMATCH", "Workflow must match the case's assigned workflow");
+            }
             if (workflow.status !== "active") {
                 throw new HttpError(409, "WORKFLOW_NOT_ACTIVE", "Only active workflows can be started");
             }
@@ -63,13 +117,41 @@ function createRuntimeController({
                 workflow.version
             );
             const targets = assignmentTargetsFromDefinition(definition);
-            await validateAssignmentTargets(req.organizationId, targets);
+            const reasonEntries = Object.entries(req.validatedBody.approvalReasons)
+                .map(([nodeId, reason]) => [nodeId.toLowerCase(), reason]);
+            const reasons = new Map(reasonEntries);
+            const approvalNodeIds = new Set();
+            for (const stage of definition.stages) {
+                for (const node of stage.nodes) {
+                    if (node.kind !== "approval") {
+                        continue;
+                    }
+                    approvalNodeIds.add(node.id.toLowerCase());
+                    const config = node.config || {};
+                    if (config.reasonRequired !== false && !reasons.has(node.id.toLowerCase())) {
+                        throw new HttpError(400, "APPROVAL_REASON_REQUIRED", "A reason is required for every approval request");
+                    }
+                }
+            }
+            if (reasonEntries.some(([nodeId]) => !approvalNodeIds.has(nodeId))) {
+                throw new HttpError(400, "APPROVAL_REASON_INVALID", "Approval reasons must reference an approval node in the workflow version");
+            }
+            await validateAssignmentTargets(req.organizationId, {
+                userIds: targets.userIds,
+                teamIds: targets.teamIds
+            });
+            const resolvedRoles = await resolveRoles(req.organizationId, targets.roleReferences);
+            const approvalRoleIds = Object.fromEntries(resolvedRoles);
             const instance = await repository.createWorkflowInstance({
                 tenantId: req.organizationId,
                 caseId: requestedCaseId,
                 workflowId: workflow.id,
                 workflowVersion: workflow.version,
-                actorId: req.userId
+                actorId: req.userId,
+                approvalReasons: Object.fromEntries(reasons),
+                approvalRoleIds,
+                requestId: req.requestId,
+                traceId: req.traceId
             });
             return res.status(201).json(instance);
         },
@@ -85,12 +167,16 @@ function createRuntimeController({
         },
 
         async getWorkflowInstance(req, res) {
+            requirePermission(req, "CASE_READ");
+            const reference = await repository.getWorkflowInstanceReference(
+                req.organizationId,
+                req.params.instanceId
+            );
+            await authorizeCaseRecord(req, reference.caseId, "CASE_READ");
             const instance = await repository.getWorkflowInstance(
                 req.organizationId,
                 req.params.instanceId
             );
-            requirePermission(req, "CASE_READ");
-            await authorizeCaseRecord(req, instance.caseId, "CASE_READ");
             return res.status(200).json(instance);
         },
 
@@ -110,7 +196,9 @@ function createRuntimeController({
                 tenantId: req.organizationId,
                 caseId: input.caseId,
                 actorId: req.userId,
-                input
+                input,
+                requestId: req.requestId,
+                traceId: req.traceId
             });
             return res.status(201).json(task);
         },
@@ -163,7 +251,10 @@ function createRuntimeController({
             await authorizeCaseRecord(req, existing.caseId, "CASE_UPDATE");
             const task = await repository.completeTask({
                 tenantId: req.organizationId,
-                taskId: taskId(req)
+                taskId: taskId(req),
+                actorId: req.userId,
+                requestId: req.requestId,
+                traceId: req.traceId
             });
             return res.status(200).json(task);
         },
@@ -177,6 +268,69 @@ function createRuntimeController({
                 taskId: taskId(req)
             });
             return res.status(200).json(task);
+        },
+
+        async createApproval(req, res) {
+            const input = req.validatedBody;
+            requirePermission(req, "APPROVAL_REQUEST");
+            const caseContext = await authorizeCaseRecord(req, req.params.caseId, "CASE_READ");
+            if (!caseContext) {
+                throw new HttpError(404, "CASE_NOT_FOUND", "Case not found");
+            }
+            let approverId = input.approver.id;
+            if (input.approver.type === "user") {
+                await validateAssignmentTargets(req.organizationId, {
+                    userIds: [approverId],
+                    teamIds: []
+                });
+            } else {
+                const resolved = await resolveRoles(req.organizationId, [approverId]);
+                approverId = resolved.get(approverId.toLowerCase());
+                if (!approverId) {
+                    throw new HttpError(400, "WORKFLOW_APPROVER_INVALID", "Approval role is not available in this organization");
+                }
+            }
+            const approval = await repository.createApproval({
+                tenantId: req.organizationId,
+                caseId: req.params.caseId,
+                actorId: req.userId,
+                input: {
+                    ...input,
+                    approver: { type: input.approver.type, id: approverId },
+                    expiresAt: input.expiresAt ? new Date(input.expiresAt) : null
+                },
+                requestId: req.requestId,
+                traceId: req.traceId
+            });
+            return res.status(201).json(approval);
+        },
+
+        async listApprovals(req, res) {
+            requirePermission(req, "APPROVAL_READ");
+            await authorizeCaseRecord(req, req.params.caseId, "CASE_READ");
+            const { page, size, status } = req.validatedQuery;
+            const result = await repository.listApprovals({
+                tenantId: req.organizationId,
+                caseId: req.params.caseId,
+                page,
+                size,
+                status
+            });
+            return res.status(200).json(result);
+        },
+
+        async getApproval(req, res) {
+            requirePermission(req, "APPROVAL_READ");
+            const approval = await loadAuthorizedApproval(req, req.params.approvalId);
+            return res.status(200).json(approval);
+        },
+
+        async approveApproval(req, res) {
+            return decideApproval(req, res, "approved");
+        },
+
+        async rejectApproval(req, res) {
+            return decideApproval(req, res, "rejected");
         }
     };
 }

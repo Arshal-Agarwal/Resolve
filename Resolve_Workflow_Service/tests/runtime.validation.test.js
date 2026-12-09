@@ -53,6 +53,18 @@ test("runtime task assignments are limited to one user or team", async () => {
     assert.equal(parsed.assigneeUserId, null);
 });
 
+test("workflow instance validation accepts per-approval reasons and rejects invalid node IDs", async () => {
+    const parsed = await parseBody(validation.validateCreateInstance, {
+        workflowId: uuidA,
+        approvalReasons: { [uuidB]: "Review the evidence" }
+    });
+    assert.equal(parsed.approvalReasons[uuidB], "Review the evidence");
+    await assert.rejects(parseBody(validation.validateCreateInstance, {
+        workflowId: uuidA,
+        approvalReasons: { invalid: "Review the evidence" }
+    }), { code: "TASK_VALIDATION_ERROR" });
+});
+
 test("dependency graph checks reject cycles and permit acyclic dependencies", () => {
     const edges = [
         { task_id: uuidA, depends_on_task_id: uuidB },

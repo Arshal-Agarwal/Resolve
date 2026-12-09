@@ -139,6 +139,12 @@ const eventCases: Array<{
     metadata: { caseId: ids.case },
   },
   {
+    type: "CaseUpdated",
+    resourceType: "CASE",
+    resourceId: ids.case,
+    metadata: { caseId: ids.case, changedFields: ["title"] },
+  },
+  {
     type: "CaseAssigned",
     resourceType: "CASE",
     resourceId: ids.case,
@@ -160,6 +166,24 @@ const eventCases: Array<{
   },
   {
     type: "CaseResolved",
+    resourceType: "CASE",
+    resourceId: ids.case,
+    metadata: { caseId: ids.case },
+  },
+  {
+    type: "CaseArchived",
+    resourceType: "CASE",
+    resourceId: ids.case,
+    metadata: { caseId: ids.case },
+  },
+  {
+    type: "CaseBlocked",
+    resourceType: "CASE",
+    resourceId: ids.case,
+    metadata: { caseId: ids.case },
+  },
+  {
+    type: "CaseUnblocked",
     resourceType: "CASE",
     resourceId: ids.case,
     metadata: { caseId: ids.case },
@@ -287,7 +311,7 @@ describe("Resolve Kafka event contracts", () => {
   );
 
   it("declares exactly the documented topic subscriptions", () => {
-    expect(getAuditEventTypes()).toHaveLength(27);
+    expect(getAuditEventTypes()).toHaveLength(31);
     expect(Object.values(auditEventTopics)).toEqual([
       "resolve.organization.created",
       "resolve.organization.updated",
@@ -307,9 +331,13 @@ describe("Resolve Kafka event contracts", () => {
       "resolve.team.memberadded",
       "resolve.team.memberremoved",
       "resolve.case.created",
+      "resolve.case.updated",
       "resolve.case.assigned",
       "resolve.case.statuschanged",
       "resolve.case.resolved",
+      "resolve.case.archived",
+      "resolve.case.blocked",
+      "resolve.case.unblocked",
       "resolve.task.created",
       "resolve.task.completed",
       "resolve.document.uploaded",
@@ -360,7 +388,7 @@ describe("Resolve Kafka event contracts", () => {
     expect(() =>
       validateAuditEvent("resolve.case.created", {
         ...createEvent("CaseCreated"),
-        eventType: "CaseArchived",
+        eventType: "UnsupportedCaseEvent",
       }),
     ).toThrow(expect.objectContaining({ reason: "UNKNOWN_EVENT_TYPE" }));
 
@@ -377,6 +405,40 @@ describe("Resolve Kafka event contracts", () => {
         createEvent("CaseCreated"),
       ),
     ).toThrow(expect.objectContaining({ reason: "TOPIC_EVENT_TYPE_MISMATCH" }));
+  });
+
+  it("accepts versioned scan events without a direct Case association", () => {
+    const event = validateAuditEvent(
+      auditEventTopics.DocumentScanned,
+      createEvent("DocumentScanned", "DOCUMENT", ids.document, {
+        documentId: ids.document,
+        versionNumber: 2,
+        checksum: "a".repeat(64),
+        scanStatus: "INFECTED",
+        scanResult: { signatures: ["Eicar-Test-Signature"] },
+      }),
+    );
+    expect(event.metadata).toMatchObject({
+      documentId: ids.document,
+      versionNumber: 2,
+      scanStatus: "INFECTED",
+    });
+  });
+
+  it("accepts generic document uploads without a direct Case association", () => {
+    const event = validateAuditEvent(
+      auditEventTopics.DocumentUploaded,
+      createEvent("DocumentUploaded", "DOCUMENT", ids.document, {
+        documentId: ids.document,
+        association: { resourceType: "workflow_task", resourceId: ids.task },
+        storageKey: "documents/private/object",
+        checksum: "b".repeat(64),
+      }),
+    );
+    expect(event.metadata).toMatchObject({
+      documentId: ids.document,
+      association: { resourceType: "workflow_task", resourceId: ids.task },
+    });
   });
 
   it("allows actorId to be absent or null as specified by the contract", () => {

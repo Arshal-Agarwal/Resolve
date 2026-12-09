@@ -10,7 +10,11 @@ export function createAuditQueryController(service: AuditQueryService): RequestH
       if (!auth || !query) {
         throw new AppError(500, 'INTERNAL_SERVER_ERROR', 'Audit request context is unavailable');
       }
-      response.status(200).json(await service.list(auth.tenantId, query));
+      const caseId = response.locals.caseId;
+      response.status(200).json(await service.list(auth.tenantId, {
+        ...query,
+        ...(typeof caseId === 'string' ? { caseId } : {}),
+      }));
     } catch (error) {
       next(error);
     }

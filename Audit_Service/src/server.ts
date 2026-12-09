@@ -13,7 +13,7 @@ import { createLogger } from './shared/logger.js';
 import Redis from 'ioredis';
 import { createRedisRevocationChecker } from './infrastructure/redis/revocation.js';
 import { createJwksJwtVerifier } from './security/jwt.js';
-import { auditAuthorizationUnavailable } from './modules/audit/audit.authorization.js';
+import { createRbacAuditAuthorizationService } from './modules/audit/audit.authorization.js';
 import { createAuditQueryRepository } from './modules/audit/audit-query.repository.js';
 
 const config = loadConfig();
@@ -34,6 +34,11 @@ const auditRepository = createAuditRepository(prisma);
 const auditQueryRepository = createAuditQueryRepository(prisma);
 const ingestionService = createAuditIngestionService(auditRepository);
 const kafkaConnection = createKafkaConnection(config, ingestionService, logger);
+const authorization = createRbacAuditAuthorizationService({
+  baseUrl: config.RBAC_SERVICE_URL,
+  internalServiceToken: config.INTERNAL_SERVICE_TOKEN,
+  timeoutMs: config.RBAC_TIMEOUT_MS,
+});
 const app = createApp(config, {
   checkDatabase: checkDatabaseHealth,
   checkKafka: () => kafkaConnection.checkHealth(),
@@ -43,7 +48,7 @@ const app = createApp(config, {
   auditApi: {
     repository: auditQueryRepository,
     verifier: jwtVerifier,
-    authorization: auditAuthorizationUnavailable,
+    authorization,
   },
 });
 

@@ -16,8 +16,8 @@ function errorHandler(error, req, res, next) {
 
     if (error && error.name === "MulterError") {
         if (error.code === "LIMIT_FILE_SIZE") {
-            return res.status(400).json({
-                status: 400,
+            return res.status(413).json({
+                status: 413,
                 code: "DOCUMENT_FILE_TOO_LARGE",
                 message: "Request validation failed",
                 path: req.path,

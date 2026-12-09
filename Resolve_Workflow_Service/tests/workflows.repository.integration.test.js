@@ -21,6 +21,7 @@ test("workflow definitions and immutable runtime task instances persist independ
     const { runMigrations } = require("../src/db/migrate");
     const repository = require("../src/workflows/workflows.repository");
     const runtimeRepository = require("../src/runtime/runtime.repository");
+    const documentResources = require("../src/runtime/documentResources.repository");
     const { randomUUID } = require("node:crypto");
     t.after(() => pool.end());
 
@@ -132,6 +133,11 @@ test("workflow definitions and immutable runtime task instances persist independ
         stage: { name: "Work", description: "" }
     });
     const runtimeStage = runtimeStageResult.stages[0];
+    const secondRuntimeStageResult = await repository.addStage({
+        tenantId, workflowId: runtimeWorkflow.id, actorId,
+        stage: { name: "Finish", description: "" }
+    });
+    const secondRuntimeStage = secondRuntimeStageResult.stages[1];
     const assignedUserId = randomUUID();
     const taskTemplateResult = await repository.addNode({
         tenantId, workflowId: runtimeWorkflow.id, actorId
@@ -147,6 +153,16 @@ test("workflow definitions and immutable runtime task instances persist independ
         }
     });
     const templateNodeId = taskTemplateResult.stages[0].nodes[0].id;
+    const approvalTemplateResult = await repository.addNode({
+        tenantId, workflowId: runtimeWorkflow.id, actorId
+    }, runtimeStage.id, {
+        kind: "approval",
+        title: "Manager approval",
+        parentId: null,
+        config: { approver: { type: "user", id: assignedUserId } }
+    });
+    const approvalTemplateId = approvalTemplateResult.stages[0].nodes
+        .find((node) => node.title === "Manager approval").id;
     await repository.activateWorkflow({ tenantId, workflowId: runtimeWorkflow.id, actorId });
 
     const caseId = randomUUID();
@@ -155,7 +171,8 @@ test("workflow definitions and immutable runtime task instances persist independ
         caseId,
         workflowId: runtimeWorkflow.id,
         workflowVersion: 1,
-        actorId
+        actorId,
+        approvalReasons: { [approvalTemplateId]: "Review the completed investigation" }
     });
     assert.equal(instance.workflowVersion, 1);
     assert.equal(instance.stageGate.requiredTasksComplete, false);
@@ -164,10 +181,97 @@ test("workflow definitions and immutable runtime task instances persist independ
     });
     assert.equal(runtimeTasks.content.length, 1);
     const templateTask = runtimeTasks.content[0];
+    assert.deepEqual(await documentResources.getDocumentResource({
+        tenantId,
+        resourceType: "workflow_task",
+        resourceId: templateTask.id
+    }), {
+        resourceType: "workflow_task",
+        resourceId: templateTask.id,
+        organizationId: tenantId,
+        caseId
+    });
+    assert.equal(await documentResources.getDocumentResource({
+        tenantId,
+        resourceType: "case_task",
+        resourceId: templateTask.id
+    }), null);
+    assert.deepEqual(await documentResources.getDocumentResource({
+        tenantId,
+        resourceType: "workflow",
+        resourceId: runtimeWorkflow.id
+    }), {
+        resourceType: "workflow",
+        resourceId: runtimeWorkflow.id,
+        organizationId: tenantId,
+        caseId: null
+    });
     assert.equal(templateTask.templateNodeId, templateNodeId);
     assert.equal(templateTask.title, "Template task");
     assert.equal(templateTask.assigneeUserId, assignedUserId);
     assert.ok(templateTask.dueDate instanceof Date);
+    await assert.rejects(runtimeRepository.updateTask({
+        tenantId,
+        taskId: templateTask.id,
+        changes: { requiredForStage: false }
+    }), { code: "TASK_STAGE_GATE_IMMUTABLE" });
+    const approvalRows = await pool.query(
+        "SELECT id, status FROM runtime_approvals WHERE workflow_instance_id = $1",
+        [instance.id]
+    );
+    assert.equal(approvalRows.rowCount, 1);
+    assert.equal(approvalRows.rows[0].status, "pending");
+    const approval = await runtimeRepository.getApproval(tenantId, approvalRows.rows[0].id);
+    assert.deepEqual(await documentResources.getDocumentResource({
+        tenantId,
+        resourceType: "approval",
+        resourceId: approval.id
+    }), {
+        resourceType: "approval",
+        resourceId: approval.id,
+        organizationId: tenantId,
+        caseId
+    });
+    assert.equal(await documentResources.getDocumentResource({
+        tenantId: randomUUID(),
+        resourceType: "approval",
+        resourceId: approval.id
+    }), null);
+    assert.equal(approval.requestedBy, actorId);
+    assert.equal(approval.approverType, "user");
+    assert.equal(approval.approverId, assignedUserId);
+    assert.equal(approval.reason, "Review the completed investigation");
+    const requestEvent = await pool.query(
+        `SELECT topic, event_type, payload->'metadata'->>'approvalId' AS approval_id
+           FROM workflow_event_outbox
+          WHERE aggregate_id = $1 AND event_type = 'ApprovalRequested'`,
+        [approval.id]
+    );
+    assert.deepEqual(requestEvent.rows, [{
+        topic: "resolve.approval.requested",
+        event_type: "ApprovalRequested",
+        approval_id: approval.id
+    }]);
+    assert.equal((await runtimeRepository.listApprovals({
+        tenantId, caseId, page: 0, size: 20
+    })).totalElements, 1);
+
+    const advanceRequest = (targetCaseId, overrides = {}) => ({
+        tenantId,
+        caseId: targetCaseId,
+        workflowId: runtimeWorkflow.id,
+        operationId: randomUUID(),
+        requestedBy: actorId,
+        expectedCaseVersion: 1,
+        convictionNote: "Reviewed the current stage evidence",
+        idempotencyKey: randomUUID(),
+        ...overrides
+    });
+    const incompleteTaskAdvance = advanceRequest(caseId);
+    await assert.rejects(
+        runtimeRepository.advanceWorkflowStage(incompleteTaskAdvance),
+        { code: "WORKFLOW_REQUIRED_TASKS_INCOMPLETE" }
+    );
 
     const requiredManualTask = await runtimeRepository.createTask({
         tenantId, caseId, actorId,
@@ -192,6 +296,50 @@ test("workflow definitions and immutable runtime task instances persist independ
     await runtimeRepository.completeTask({ tenantId, taskId: requiredManualTask.id });
     assert.equal((await runtimeRepository.getWorkflowInstance(tenantId, instance.id))
         .stageGate.requiredTasksComplete, true);
+    const pendingApprovalAdvance = advanceRequest(caseId);
+    await assert.rejects(
+        runtimeRepository.advanceWorkflowStage(pendingApprovalAdvance),
+        { code: "WORKFLOW_APPROVALS_PENDING" }
+    );
+    const rejectionKey = randomUUID();
+    const rejection = await runtimeRepository.decideApproval({
+        tenantId,
+        approvalId: approval.id,
+        actorId: assignedUserId,
+        decision: "rejected",
+        decisionNote: "Please address the missing evidence",
+        idempotencyKey: rejectionKey
+    });
+    assert.equal(rejection.status, "rejected");
+    assert.equal((await runtimeRepository.decideApproval({
+        tenantId,
+        approvalId: approval.id,
+        actorId: assignedUserId,
+        decision: "rejected",
+        decisionNote: "Please address the missing evidence",
+        idempotencyKey: rejectionKey
+    })).id, approval.id);
+    await assert.rejects(runtimeRepository.decideApproval({
+        tenantId,
+        approvalId: approval.id,
+        actorId: assignedUserId,
+        decision: "approved",
+        decisionNote: "",
+        idempotencyKey: randomUUID()
+    }), { code: "APPROVAL_ALREADY_DECIDED" });
+    const rejectionEvents = await pool.query(
+        `SELECT count(*)::int AS total
+           FROM workflow_event_outbox
+          WHERE aggregate_id = $1 AND event_type = 'ApprovalCompleted'
+            AND payload->'metadata'->>'decision' = 'REJECTED'`,
+        [approval.id]
+    );
+    assert.equal(rejectionEvents.rows[0].total, 1);
+    const rejectedApprovalAdvance = advanceRequest(caseId);
+    await assert.rejects(
+        runtimeRepository.advanceWorkflowStage(rejectedApprovalAdvance),
+        { code: "WORKFLOW_APPROVALS_REJECTED" }
+    );
 
     await repository.updateNode({
         tenantId, workflowId: runtimeWorkflow.id, actorId
@@ -205,6 +353,10 @@ test("workflow definitions and immutable runtime task instances persist independ
         /runtime task origin snapshots are immutable/
     );
     await assert.rejects(
+        pool.query("UPDATE runtime_tasks SET required_for_stage = false WHERE id = $1", [templateTask.id]),
+        /runtime task origin snapshots are immutable/
+    );
+    await assert.rejects(
         pool.query("UPDATE workflow_instances SET workflow_version = 2 WHERE id = $1", [instance.id]),
         /workflow instance definition and case links are immutable/
     );
@@ -213,12 +365,159 @@ test("workflow definitions and immutable runtime task instances persist independ
         caseId: randomUUID(),
         workflowId: runtimeWorkflow.id,
         workflowVersion: 2,
-        actorId
+        actorId,
+        approvalReasons: { [approvalTemplateId]: "Review the updated investigation" }
     });
     const nextCaseTasks = await runtimeRepository.listTasks({
         tenantId, caseId: nextCaseInstance.caseId, page: 0, size: 20
     });
     assert.equal(nextCaseTasks.content[0].title, "Changed template task");
+    const nextCaseTemplateTask = nextCaseTasks.content[0];
+    await runtimeRepository.completeTask({
+        tenantId, taskId: nextCaseTemplateTask.id
+    });
+    const nextCaseApproval = await runtimeRepository.listApprovals({
+        tenantId, caseId: nextCaseInstance.caseId, page: 0, size: 20
+    });
+    assert.equal(nextCaseApproval.totalElements, 1);
+    const approvedApproval = await runtimeRepository.decideApproval({
+        tenantId,
+        approvalId: nextCaseApproval.content[0].id,
+        actorId: assignedUserId,
+        decision: "approved",
+        decisionNote: "Evidence verified",
+        idempotencyKey: randomUUID()
+    });
+    assert.equal(approvedApproval.status, "approved");
+    const approvalDecisionEvent = await pool.query(
+        `SELECT topic, payload->'metadata'->>'decision' AS decision
+           FROM workflow_event_outbox
+          WHERE aggregate_id = $1 AND event_type = 'ApprovalCompleted'`,
+        [approvedApproval.id]
+    );
+    assert.deepEqual(approvalDecisionEvent.rows, [{
+        topic: "resolve.approval.completed",
+        decision: "APPROVED"
+    }]);
+    const eligibleAdvance = advanceRequest(nextCaseInstance.caseId);
+    const advanced = await runtimeRepository.advanceWorkflowStage(eligibleAdvance);
+    assert.equal(advanced.workflowInstanceId, nextCaseInstance.id);
+    assert.equal(advanced.stageId, secondRuntimeStage.id);
+    assert.deepEqual(await runtimeRepository.advanceWorkflowStage(eligibleAdvance), advanced);
+    await assert.rejects(runtimeRepository.advanceWorkflowStage(advanceRequest(
+        nextCaseInstance.caseId,
+        { expectedCaseVersion: 1 }
+    )), { code: "WORKFLOW_STAGE_VERSION_CONFLICT" });
+    const completedWorkflow = await runtimeRepository.advanceWorkflowStage(advanceRequest(
+        nextCaseInstance.caseId,
+        { expectedCaseVersion: 2 }
+    ));
+    assert.equal((await runtimeRepository.getWorkflowInstance(tenantId, nextCaseInstance.id)).status, "completed");
+    assert.equal(completedWorkflow.stageId, secondRuntimeStage.id);
+
+    const concurrentCaseId = randomUUID();
+    const concurrentInstance = await runtimeRepository.createWorkflowInstance({
+        tenantId,
+        caseId: concurrentCaseId,
+        workflowId: runtimeWorkflow.id,
+        workflowVersion: 2,
+        actorId,
+        approvalReasons: { [approvalTemplateId]: "Review concurrent case" }
+    });
+    const concurrentTasks = await runtimeRepository.listTasks({
+        tenantId, caseId: concurrentCaseId, page: 0, size: 20
+    });
+    await runtimeRepository.completeTask({
+        tenantId, taskId: concurrentTasks.content[0].id
+    });
+    const concurrentApproval = await runtimeRepository.listApprovals({
+        tenantId, caseId: concurrentCaseId, page: 0, size: 20
+    });
+    await runtimeRepository.decideApproval({
+        tenantId,
+        approvalId: concurrentApproval.content[0].id,
+        actorId: assignedUserId,
+        decision: "approved",
+        decisionNote: "",
+        idempotencyKey: randomUUID()
+    });
+    const concurrentRequests = [
+        advanceRequest(concurrentCaseId),
+        advanceRequest(concurrentCaseId)
+    ];
+    const concurrentResults = await Promise.allSettled(
+        concurrentRequests.map((input) => runtimeRepository.advanceWorkflowStage(input))
+    );
+    assert.equal(concurrentResults.filter((result) => result.status === "fulfilled").length, 1);
+    assert.equal(concurrentResults.filter((result) => result.status === "rejected").length, 1);
+    assert.equal(concurrentResults.find((result) => result.status === "rejected").reason.code,
+        "WORKFLOW_STAGE_VERSION_CONFLICT");
+
+    const expiryCaseId = randomUUID();
+    const expiryInstance = await runtimeRepository.createWorkflowInstance({
+        tenantId,
+        caseId: expiryCaseId,
+        workflowId: runtimeWorkflow.id,
+        workflowVersion: 2,
+        actorId,
+        approvalReasons: { [approvalTemplateId]: "Review expiring request" }
+    });
+    const expiryTasks = await runtimeRepository.listTasks({
+        tenantId, caseId: expiryCaseId, page: 0, size: 20
+    });
+    await runtimeRepository.completeTask({
+        tenantId, taskId: expiryTasks.content[0].id
+    });
+    const expiryTemplateApprovals = await runtimeRepository.listApprovals({
+        tenantId, caseId: expiryCaseId, page: 0, size: 20
+    });
+    await runtimeRepository.decideApproval({
+        tenantId,
+        approvalId: expiryTemplateApprovals.content[0].id,
+        actorId: assignedUserId,
+        decision: "approved",
+        decisionNote: "",
+        idempotencyKey: randomUUID()
+    });
+    const expiringApproval = await runtimeRepository.createApproval({
+        tenantId,
+        caseId: expiryCaseId,
+        actorId,
+        input: {
+            workflowInstanceId: expiryInstance.id,
+            stageId: runtimeStage.id,
+            title: "Short-lived approval",
+            approver: { type: "user", id: assignedUserId },
+            reason: "Confirm the final authorization",
+            expiresAt: new Date(Date.now() + 300)
+        }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    assert.equal((await runtimeRepository.getApproval(
+        tenantId, expiringApproval.id
+    )).status, "expired");
+    await assert.rejects(runtimeRepository.decideApproval({
+        tenantId,
+        approvalId: expiringApproval.id,
+        actorId: assignedUserId,
+        decision: "approved",
+        decisionNote: "",
+        idempotencyKey: randomUUID()
+    }), { code: "APPROVAL_EXPIRED" });
+    const expiryEvents = await pool.query(
+        `SELECT topic, event_type, payload->'metadata'->>'decision' AS decision
+           FROM workflow_event_outbox
+          WHERE aggregate_id = $1
+          ORDER BY created_at`,
+        [expiringApproval.id]
+    );
+    assert.deepEqual(expiryEvents.rows.map((row) => [row.topic, row.event_type, row.decision]), [
+        ["resolve.approval.requested", "ApprovalRequested", null],
+        ["resolve.approval.completed", "ApprovalCompleted", "EXPIRED"]
+    ]);
+    await assert.rejects(runtimeRepository.advanceWorkflowStage(advanceRequest(
+        expiryCaseId
+    )), { code: "WORKFLOW_APPROVALS_EXPIRED" });
 
     const independentTask = async (targetCaseId, extra = {}) => runtimeRepository.createTask({
         tenantId, caseId: targetCaseId, actorId,
@@ -235,6 +534,21 @@ test("workflow definitions and immutable runtime task instances persist independ
         }
     });
     const prerequisite = await independentTask(caseId);
+    assert.deepEqual(await documentResources.getDocumentResource({
+        tenantId,
+        resourceType: "case_task",
+        resourceId: prerequisite.id
+    }), {
+        resourceType: "case_task",
+        resourceId: prerequisite.id,
+        organizationId: tenantId,
+        caseId
+    });
+    assert.equal(await documentResources.getDocumentResource({
+        tenantId,
+        resourceType: "workflow_task",
+        resourceId: prerequisite.id
+    }), null);
     const dependent = await independentTask(caseId, { dependsOnTaskIds: [prerequisite.id] });
     await assert.rejects(runtimeRepository.completeTask({
         tenantId, taskId: dependent.id

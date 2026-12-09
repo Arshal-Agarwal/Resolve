@@ -43,21 +43,28 @@ async function markRetry(id, retryCount)
     );
 }
 
-async function markFailed(event)
+async function markFailed(event, topic)
 {
+    await producer.publish(`${topic}.dlq`, event.aggregate_id, event.payload);
     await pool.query(
         `UPDATE outbox_events SET status = 'FAILED' WHERE id = $1`,
         [event.id]
     );
+}
 
-    await producer.publish(`${env.kafkaTopic}.dlq`, event.aggregate_id, event.payload);
+function getEventTopic(event)
+{
+    if (event.event_type === "DocumentUploaded") return env.kafkaTopic;
+    if (event.event_type === "DocumentScanned") return env.kafkaScannedTopic;
+    throw new Error(`Unsupported Document Service outbox event type: ${event.event_type}`);
 }
 
 async function processEvent(event)
 {
+    const topic = getEventTopic(event);
     try
     {
-        await producer.publish(env.kafkaTopic, event.aggregate_id, event.payload);
+        await producer.publish(topic, event.aggregate_id, event.payload);
         await markPublished(event.id);
     }
     catch (error)
@@ -66,7 +73,7 @@ async function processEvent(event)
 
         if (nextRetryCount >= MAX_RETRIES)
         {
-            await markFailed(event);
+            await markFailed(event, topic);
         }
         else
         {
@@ -101,4 +108,4 @@ async function runOutboxRelay()
     }
 }
 
-module.exports = { runOutboxRelay };
+module.exports = { runOutboxRelay, processEvent, getEventTopic };

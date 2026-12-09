@@ -3,10 +3,9 @@
 ## Scope and status
 
 The service consumes Resolve's documented domain events and writes immutable
-audit rows. It exposes a tenant-scoped retrieval endpoint at
-`GET /api/v1/audit`. JWT authentication and Redis-backed revocation checks are
-implemented. Audit-read authorization intentionally fails closed until Resolve
-provides an approved RBAC permission and integration contract.
+audit rows. It exposes tenant-scoped global search at `GET /api/v1/audit` and a
+case timeline at `GET /api/v1/audit/cases/{caseId}/timeline`. JWT authentication,
+Redis-backed revocation checks, and RBAC `AUDIT_READ` authorization are enforced.
 
 ## Runtime architecture
 
@@ -14,7 +13,7 @@ provides an approved RBAC permission and integration contract.
 KafkaJS consumer group → Zod event validation → ingestion service
   → repository transaction → audit_logs + audit_event_processing
   → explicit Kafka offset commit
-GET /api/v1/audit → JWT authentication → fail-closed RBAC adapter
+GET /api/v1/audit → JWT authentication → RBAC AUDIT_READ check
   → query validation → query service → tenant-scoped Prisma repository
 HTTP health routes → dependency readiness
 ```
@@ -27,13 +26,16 @@ in the readiness response and is rejected in production configuration.
 
 ## Audit retrieval API
 
-The canonical route is `GET /api/v1/audit`, as specified in the SRS and Task 9.
-No additional record, resource, or actor routes are introduced. Filters are
-query parameters:
+`GET /api/v1/audit` provides global tenant-scoped search. The
+`GET /api/v1/audit/cases/{caseId}/timeline` route provides the corresponding
+per-case timeline. No per-record, resource, or actor-specific routes are
+introduced. Filters are query parameters:
 
 | Parameter      | Meaning                                                                                                                  |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `id`           | Audit record UUID                                                                                                        |
+| `search`       | Case-insensitive search across action, resource type, exact actor/resource UUIDs, and event details (max 200 chars)       |
+| `details`      | Case-insensitive substring filter over event metadata (max 200 chars)                                                    |
 | `resourceId`   | Resource UUID                                                                                                            |
 | `actorId`      | Actor UUID                                                                                                               |
 | `eventType`    | Original PascalCase event type                                                                                           |
@@ -52,17 +54,24 @@ filter. An `id` filter with no matching record in that tenant returns
 `AUDIT_NOT_FOUND`, preventing cross-tenant existence disclosure. Page size and
 sort fields/directions are bounded and allowlisted.
 
+`GET /api/v1/audit/cases/{caseId}/timeline` applies the same filters and
+pagination while restricting results to that tenant-scoped case. Event
+ingestion indexes a case reference from the resource or event metadata, so
+task, approval, and document events can appear alongside case events.
+
 Requests require `Authorization: Bearer <token>`. The verifier uses RS256 and
 the configured Authentication JWKS endpoint, validates issuer, expiration,
 access-token type, and UUID-shaped `sub`, `tenantId`, and `tokenId` claims, then
 checks `session:revoked:{tokenId}` in Redis. Redis or JWKS dependency failures
 return service unavailable rather than accepting or misclassifying the token.
-No role or permission claim is assumed. Since no approved Audit-view permission
-or RBAC adapter contract is available, `auditAuthorizationUnavailable` denies
-all retrieval requests with `403 AUDIT_FORBIDDEN`; reads remain disabled until
-that external dependency is resolved.
+No role or permission claim is assumed. The service calls RBAC's
+`POST /internal/v1/authz/check` with the verified `userId`, `organizationId`,
+and `AUDIT_READ`, authenticated by `X-Internal-Service-Token`. A denial returns
+`403 AUDIT_FORBIDDEN`; RBAC timeouts, failures, or malformed responses fail
+closed with `503 AUDIT_AUTHZ_UNAVAILABLE`.
 
-There are no update or delete API operations for audit history.
+There are no update or delete API operations for audit history. PostgreSQL also
+rejects `UPDATE` and `DELETE` against `audit_logs`.
 
 ## Kafka event contract
 
@@ -89,9 +98,13 @@ contract topics:
 | `resolve.team.memberadded` | `TeamMemberAdded` |
 | `resolve.team.memberremoved` | `TeamMemberRemoved` |
 | `resolve.case.created` | `CaseCreated` |
+| `resolve.case.updated` | `CaseUpdated` |
 | `resolve.case.assigned` | `CaseAssigned` |
 | `resolve.case.statuschanged` | `CaseStatusChanged` |
 | `resolve.case.resolved` | `CaseResolved` |
+| `resolve.case.archived` | `CaseArchived` |
+| `resolve.case.blocked` | `CaseBlocked` |
+| `resolve.case.unblocked` | `CaseUnblocked` |
 | `resolve.task.created` | `TaskCreated` |
 | `resolve.task.completed` | `TaskCompleted` |
 | `resolve.document.uploaded` | `DocumentUploaded` |
@@ -296,18 +309,15 @@ test path.
 ## End-to-end verification and current limits
 
 The full target path requires an already-running Kafka broker with all documented
-topics, the Audit consumer, a migrated PostgreSQL database, and a working
-authorized API identity. API reads currently fail closed because the
-Audit-view permission/RBAC adapter contract has not been supplied. Therefore,
-database and consumer verification can be performed independently, but the
-complete Kafka-to-REST acceptance flow cannot pass until that authorization
-dependency is integrated. Do not treat unit mocks as broker-level validation.
+topics, the Audit consumer, a migrated PostgreSQL database, and a working API
+identity authorized for `AUDIT_READ`. Database and consumer verification can
+be performed independently. Do not treat unit mocks as broker-level validation.
 
 Before production integration, verify all documented topic subscriptions, event and
 payload preservation, tenant/actor/resource IDs, old/new field mapping,
 correlation headers, persisted processing statuses, duplicate delivery,
 database-down replay, consumer restarts, invalid-message quarantine, and
-tenant-filtered API results with the approved authorization adapter.
+tenant-filtered API results with RBAC `AUDIT_READ` provisioned.
 
 ## Deployment
 
@@ -318,12 +328,11 @@ window sufficient for recovery. Configure production secrets through the
 deployment secret manager. Container definitions remain available but have
 not been exercised as part of this application validation.
 
-## Schema and integration gaps
+## Deployment dependencies
 
-- The canonical Audit API route is implemented, but the Audit-view permission
-  and RBAC integration contract remain undefined; runtime authorization denies
-  retrieval until Resolve supplies them.
-- Redis and Authentication JWKS are external dependencies. The repository's
-  local Compose configuration does not provide either dependency.
+- Global search, case timelines, and the `AUDIT_READ` RBAC check are implemented.
+- Redis, Authentication JWKS, and RBAC remain runtime dependencies. The root
+  integration Compose stack provides these services; standalone Audit Service
+  development must configure reachable endpoints.
 - The shared Kafka broker is an external Task 1 dependency. Local development
   can run with Kafka disabled; production cannot.

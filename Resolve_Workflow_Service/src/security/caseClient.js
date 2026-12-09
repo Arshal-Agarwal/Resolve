@@ -8,6 +8,7 @@ const contextSchema = z.object({
     resourceType: z.literal("case"),
     resourceId: z.string().uuid(),
     organizationId: z.string().uuid(),
+    workflowId: z.string().uuid().nullable(),
     creatorUserId: z.string().uuid(),
     ownerUserId: z.string().uuid().nullable(),
     assignedUserIds: z.array(z.string().uuid()).max(100),
@@ -67,10 +68,12 @@ async function authorizeCase(req, caseId, permission) {
         organizationId: req.organizationId,
         accessToken: req.accessToken
     });
+    const recordContext = { ...context };
+    delete recordContext.workflowId;
     const allowed = await rbacClient.checkRecordAccess({
         permission,
         teamIds,
-        recordChain: [context],
+        recordChain: [recordContext],
         accessToken: req.accessToken
     });
     if (!allowed) {

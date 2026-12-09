@@ -14,7 +14,8 @@ async function caseAssignmentAuth(req, res, next) {
       new TextEncoder().encode(config.auth.internalJwtSecret),
       { issuer: config.auth.internalJwtIssuer, algorithms: ['HS256'] },
     );
-    if (payload.service !== 'case-management-service' || payload.type !== 'service') {
+    if (!['case-management-service', 'workflow-service'].includes(payload.service) ||
+        payload.type !== 'service') {
       return next(fromCode('AUTHZ_INVALID_TOKEN', 'Internal service credentials are invalid.'));
     }
     return next();

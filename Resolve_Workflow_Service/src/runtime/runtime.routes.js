@@ -3,6 +3,7 @@ const { asyncHandler } = require("../utils/asyncHandler");
 const { authenticate, authorize } = require("../middleware/authenticate");
 const controller = require("./runtime.controller");
 const validation = require("./runtime.validation");
+const approvalValidation = require("./approval.validation");
 
 const router = express.Router();
 
@@ -26,6 +27,43 @@ router.get(
     authorize("WORKFLOW_READ"),
     validation.validateInstanceId,
     asyncHandler(controller.getWorkflowInstance)
+);
+
+router.get(
+    "/cases/:caseId/approvals",
+    authorize("APPROVAL_READ"),
+    validation.validateCaseId,
+    approvalValidation.validateListApprovals,
+    asyncHandler(controller.listApprovals)
+);
+router.post(
+    "/cases/:caseId/approvals",
+    authorize("APPROVAL_REQUEST"),
+    validation.validateCaseId,
+    approvalValidation.validateCreateApproval,
+    asyncHandler(controller.createApproval)
+);
+router.get(
+    "/approvals/:approvalId",
+    authorize("APPROVAL_READ"),
+    approvalValidation.validateApprovalId,
+    asyncHandler(controller.getApproval)
+);
+router.post(
+    "/approvals/:approvalId/approve",
+    authorize("APPROVAL_APPROVE"),
+    approvalValidation.validateApprovalId,
+    approvalValidation.validateDecision,
+    approvalValidation.validateIdempotencyKey,
+    asyncHandler(controller.approveApproval)
+);
+router.post(
+    "/approvals/:approvalId/reject",
+    authorize("APPROVAL_REJECT"),
+    approvalValidation.validateApprovalId,
+    approvalValidation.validateDecision,
+    approvalValidation.validateIdempotencyKey,
+    asyncHandler(controller.rejectApproval)
 );
 
 router.get("/tasks", authorize("TASK_READ"), validation.validateListQuery, asyncHandler(controller.listTasks));

@@ -10,6 +10,8 @@ const { errorHandler } = require("./middleware/errorHandler");
 const { HttpError } = require("./errors/HttpError");
 const { router: workflowsRouter } = require("./workflows/workflows.routes");
 const { router: runtimeRouter } = require("./runtime/runtime.routes");
+const { router: progressionRouter } = require("./runtime/progression.routes");
+const { router: documentResourcesRouter } = require("./runtime/documentResources.routes");
 
 const app = express();
 const swaggerDocument = YAML.parse(fs.readFileSync(path.join(__dirname, "..", "openapi.yaml"), "utf8"));
@@ -35,6 +37,8 @@ app.get("/health/ready", async (req, res) => {
 
 app.use("/api/v1/workflows", workflowsRouter);
 app.use("/api/v1", runtimeRouter);
+app.use("/internal/v1", progressionRouter);
+app.use("/internal/v1", documentResourcesRouter);
 app.use((req, res, next) => next(new HttpError(404, "ROUTE_NOT_FOUND", "Route not found")));
 app.use(errorHandler);
 

@@ -6,8 +6,11 @@ export type SortDirection = 'asc' | 'desc';
 
 export interface AuditQuery {
   id?: string;
+  caseId?: string;
   resourceId?: string;
   actorId?: string;
+  search?: string;
+  details?: string;
   eventType?: AuditEventType;
   resourceType?: AuditResourceType;
   from?: Date;

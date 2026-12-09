@@ -1,6 +1,6 @@
 Object.assign(process.env, {
     NODE_ENV: "test",
-    DATABASE_URL: "postgresql://test:test@localhost:5432/test",
+    DATABASE_URL: process.env.DOCUMENT_TEST_DATABASE_URL || "postgresql://test:test@localhost:5432/test",
     S3_ENDPOINT: "http://localhost:8333",
     S3_ACCESS_KEY: "test-access-key",
     S3_SECRET_KEY: "test-secret-key",
@@ -14,5 +14,6 @@ Object.assign(process.env, {
     INTERNAL_SERVICE_TOKEN: "test-internal-service-token-0123456789",
     RBAC_SERVICE_URL: "http://localhost:4300",
     USER_TEAM_SERVICE_URL: "http://localhost:8080",
-    CASE_MANAGEMENT_SERVICE_URL: "http://localhost:3002"
+    CASE_MANAGEMENT_SERVICE_URL: "http://localhost:3002",
+    WORKFLOW_SERVICE_URL: "http://localhost:3004"
 });

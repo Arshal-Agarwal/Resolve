@@ -48,9 +48,13 @@ MAIN_TOPICS="
   resolve.team.memberadded
   resolve.team.memberremoved
   resolve.case.created
+  resolve.case.updated
   resolve.case.assigned
   resolve.case.statuschanged
   resolve.case.resolved
+  resolve.case.archived
+  resolve.case.blocked
+  resolve.case.unblocked
   resolve.task.created
   resolve.task.completed
   resolve.document.uploaded
@@ -101,9 +105,13 @@ DLQ_TOPICS="
   resolve.team.memberadded.dlq
   resolve.team.memberremoved.dlq
   resolve.case.created.dlq
+  resolve.case.updated.dlq
   resolve.case.assigned.dlq
   resolve.case.statuschanged.dlq
   resolve.case.resolved.dlq
+  resolve.case.archived.dlq
+  resolve.case.blocked.dlq
+  resolve.case.unblocked.dlq
   resolve.task.created.dlq
   resolve.task.completed.dlq
   resolve.document.uploaded.dlq

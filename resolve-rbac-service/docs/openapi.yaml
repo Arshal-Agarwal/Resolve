@@ -295,7 +295,7 @@ paths:
   /internal/v1/assignment-targets/roles/resolve:
     post:
       tags: [Roles]
-      summary: Resolve assignment role names or IDs for Case Management
+      summary: Resolve assignment role names or IDs for trusted internal services
       description: Returns only global system roles and roles owned by the requested tenant. Unresolved or ambiguous references return a null ID.
       security: [{ internalServiceJwt: [] }]
       requestBody:
@@ -329,6 +329,39 @@ paths:
                         name: { type: string }
                         organizationId: { type: string, format: uuid, nullable: true }
                         isSystemRole: { type: boolean }
+        '401': { description: Invalid internal service JWT }
+
+  /internal/v1/assignment-targets/roles/check:
+    post:
+      tags: [Roles]
+      summary: Check whether a user is assigned to a tenant role
+      description: Internal service contract for Workflow approval assignment checks. Accepts Case Management and Workflow service JWTs.
+      security: [{ internalServiceJwt: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organizationId, userId, roleId]
+              additionalProperties: false
+              properties:
+                organizationId: { type: string, format: uuid }
+                userId: { type: string, format: uuid }
+                roleId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Whether the user currently holds the role
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [organizationId, userId, roleId, assigned]
+                properties:
+                  organizationId: { type: string, format: uuid }
+                  userId: { type: string, format: uuid }
+                  roleId: { type: string, format: uuid }
+                  assigned: { type: boolean }
         '401': { description: Invalid internal service JWT }
 
 components:

@@ -136,13 +136,79 @@ describe("Document Service record authorization", () => {
         }
     });
 
+    it("checks Workflow ownership and parent-case visibility for runtime task associations", async () => {
+        const checks = [];
+        let parentCaseLookedUp = false;
+        const service = createDocumentAuthorizationService({
+            checkPermission: async ({ permission }) => {
+                checks.push(permission);
+                return true;
+            },
+            getDocumentResource: async () => ({
+                resourceType: "workflow_task",
+                resourceId: "77777777-7777-4777-8777-777777777777",
+                organizationId: tenantId,
+                caseId
+            }),
+            getCaseAuthorizationContext: async () => {
+                parentCaseLookedUp = true;
+                return caseContext();
+            },
+            getCurrentTeamIds: async () => [teamId],
+            checkRecordAccess: async ({ permission, recordChain }) => {
+                assert.equal(permission, "DOCUMENT_DOWNLOAD");
+                assert.equal(recordChain[0].resourceId, caseId);
+                return true;
+            }
+        });
+
+        const decision = await service.authorizeResource({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: {}
+        }, "DOCUMENT_DOWNLOAD", "workflow_task", "77777777-7777-4777-8777-777777777777");
+
+        assert.deepEqual(decision, { allowed: true });
+        assert.deepEqual(checks, ["DOCUMENT_DOWNLOAD", "TASK_READ"]);
+        assert.equal(parentCaseLookedUp, true);
+    });
+
+    it("rejects cross-tenant Workflow references before resolving their parent case", async () => {
+        let parentCaseLookedUp = false;
+        const service = createDocumentAuthorizationService({
+            checkPermission: async () => true,
+            getDocumentResource: async () => ({
+                resourceType: "approval",
+                resourceId: "77777777-7777-4777-8777-777777777777",
+                organizationId: "66666666-6666-4666-8666-666666666666",
+                caseId
+            }),
+            getCaseAuthorizationContext: async () => {
+                parentCaseLookedUp = true;
+                return caseContext();
+            },
+            getCurrentTeamIds: async () => [],
+            checkRecordAccess: async () => true
+        });
+
+        const decision = await service.authorizeResource({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: {}
+        }, "DOCUMENT_READ", "approval", "77777777-7777-4777-8777-777777777777");
+
+        assert.equal(decision.status, 404);
+        assert.equal(parentCaseLookedUp, false);
+    });
+
     it("never looks up a document or creates a signed URL after a record denial", async () => {
         let documentLookupCalled = false;
         let signedUrlCalled = false;
         const controller = createDocumentsController({
             env: { enforceScanGate: false },
             authorization: {
-                authorizeCase: async () => ({
+                authorizeDocumentPermission: async () => ({ allowed: true }),
+                authorizeResource: async () => ({
                     allowed: false,
                     status: 404,
                     code: "CASE_NOT_FOUND",
@@ -197,17 +263,23 @@ describe("Document Service record authorization", () => {
         const controller = createDocumentsController({
             env: { enforceScanGate: true },
             authorization: {
-                authorizeCase: async (req, permission) => {
+                authorizeDocumentPermission: async () => ({ allowed: true }),
+                authorizeResource: async (req, permission) => {
                     authorizedPermission = permission;
                     return { allowed: true };
-                }
+                },
+                authorizeDocument: async () => ({ allowed: true, associations: [] })
             },
             documents: {
-                getDocumentById: async () => ({
+                getDocumentByAssociation: async () => ({
                     storage_key: "private/document",
                     filename: "report.pdf",
                     scan_status: "CLEAN"
-                })
+                }),
+                listAssociations: async () => [{
+                    resource_type: "case",
+                    resource_id: caseId
+                }]
             },
             idempotency: {},
             storage: {

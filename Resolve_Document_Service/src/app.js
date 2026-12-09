@@ -41,6 +41,7 @@ app.get("/health/ready", async (req, res) =>
 });
 
 app.use("/api/v1/cases/:caseId/documents", documentsRouter);
+app.use("/api/v1/documents", documentsRouter);
 app.use(errorHandler);
 
 module.exports = app;

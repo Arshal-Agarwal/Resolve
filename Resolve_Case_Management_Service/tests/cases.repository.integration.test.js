@@ -76,6 +76,15 @@ test("PostgreSQL case CRUD, idempotency, tenant filters, concurrency and archive
         assert.notEqual(gamma.case.ref, alpha.case.ref);
         assert.equal(replay.replayed, true);
         assert.equal(replay.case.id, gamma.case.id);
+        await assert.rejects(repository.updateCase({
+            tenantId,
+            caseId: gamma.case.id,
+            actorId,
+            expectedVersion: 1,
+            changes: { workflowId: "77777777-7777-4777-8777-777777777777" },
+            requestId: "integration-request",
+            traceId: "integration-trace"
+        }), { status: 409, code: "CASE_WORKFLOW_IMMUTABLE" });
         await assert.rejects(create(tenantId, "Different payload", "create-gamma"), {
             status: 409,
             code: "IDEMPOTENCY_KEY_REUSED"

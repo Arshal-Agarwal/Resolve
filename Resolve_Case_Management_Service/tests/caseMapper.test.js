@@ -1,6 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { toUiStatus, toAuthorizationSnapshot } = require("../src/cases/caseMapper");
+const {
+    toUiStatus,
+    toAuthorizationSnapshot,
+    toCaseIntegrationContext
+} = require("../src/cases/caseMapper");
 
 function row(overrides = {}) {
     return {
@@ -45,4 +49,12 @@ test("authorization snapshot contains tenant-derived relationship facts", () => 
         relatedUserIds: [],
         relatedRoleIds: []
     });
+});
+
+test("internal case integration context includes its assigned workflow", () => {
+    assert.equal(toCaseIntegrationContext(row({ workflow_id: null })).workflowId, null);
+    assert.equal(
+        toCaseIntegrationContext(row({ workflow_id: "66666666-6666-4666-8666-666666666666" })).workflowId,
+        "66666666-6666-4666-8666-666666666666"
+    );
 });

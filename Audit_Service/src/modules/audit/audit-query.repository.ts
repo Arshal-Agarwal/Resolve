@@ -10,6 +10,8 @@ const auditRecordSelect = {
   eventVersion: true,
   resourceType: true,
   resourceId: true,
+  caseId: true,
+  details: true,
   timestamp: true,
   oldValue: true,
   newValue: true,
@@ -37,10 +39,25 @@ export function createAuditQueryRepository(
       const where: Prisma.AuditLogWhereInput = {
         tenantId,
         ...(query.id ? { id: query.id } : {}),
+        ...(query.caseId ? { caseId: query.caseId } : {}),
         ...(query.resourceId ? { resourceId: query.resourceId } : {}),
         ...(query.actorId ? { actorId: query.actorId } : {}),
         ...(query.eventType ? { action: query.eventType } : {}),
         ...(query.resourceType ? { resourceType: query.resourceType } : {}),
+        ...(query.details
+          ? { details: { contains: query.details, mode: 'insensitive' } }
+          : {}),
+        ...(query.search
+          ? {
+              OR: [
+                { action: { contains: query.search, mode: 'insensitive' } },
+                { resourceType: { contains: query.search, mode: 'insensitive' } },
+                { resourceId: query.search },
+                { actorId: query.search },
+                { details: { contains: query.search, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
         ...(query.from || query.to
           ? {
               timestamp: {

@@ -6,6 +6,7 @@ const caseAuthorizationContextSchema = z.object({
     resourceType: z.literal("case"),
     resourceId: z.string().uuid(),
     organizationId: z.string().uuid(),
+    workflowId: z.string().uuid().nullable().optional(),
     creatorUserId: z.string().uuid(),
     ownerUserId: z.string().uuid().nullable(),
     assignedUserIds: z.array(z.string().uuid()).max(100),

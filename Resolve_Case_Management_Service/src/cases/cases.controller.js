@@ -1,7 +1,7 @@
 const { createHash } = require("node:crypto");
 const repository = require("./cases.repository");
 const casesService = require("./cases.service");
-const { toCaseResponse, toAuthorizationSnapshot } = require("./caseMapper");
+const { toCaseResponse, toCaseIntegrationContext } = require("./caseMapper");
 const recordAuthorization = require("../middleware/recordAuthorization");
 const { getExpectedVersion } = require("./cases.validation");
 const { HttpError } = require("../errors/HttpError");
@@ -416,7 +416,7 @@ function createCasesController({
             if (!record) {
                 throw new HttpError(404, "CASE_NOT_FOUND", "Case not found");
             }
-            return res.status(200).json(toAuthorizationSnapshot(record));
+            return res.status(200).json(toCaseIntegrationContext(record));
         }
     };
 }

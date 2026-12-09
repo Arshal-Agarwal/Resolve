@@ -48,4 +48,14 @@ async function resolveAssignmentTargets(req, res) {
   ]);
   return res.status(200).json({ users, teams });
 }
-module.exports = { lookupUser, provisionInitialAdmin, verifyCredentials, patchPasswordHash, getInternalUser, resolveAssignmentTargets };
+async function listTeamMemberIds(req, res) {
+  if (req.serviceName !== 'notification-service') {
+    throw new HttpError(403, 'INTERNAL_AUTH_FORBIDDEN', 'Only Notification Service may resolve team recipients');
+  }
+  const userIds = await teamsRepository.listActiveMemberIds(
+    req.params.id,
+    req.validatedQuery.organizationId,
+  );
+  return res.status(200).json({ userIds });
+}
+module.exports = { lookupUser, provisionInitialAdmin, verifyCredentials, patchPasswordHash, getInternalUser, resolveAssignmentTargets, listTeamMemberIds };

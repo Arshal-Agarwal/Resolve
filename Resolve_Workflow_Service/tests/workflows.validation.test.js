@@ -64,4 +64,8 @@ test("node configurations reject fields that do not belong to their node kind", 
         () => validateNodeConfig("approval", { priority: "high" }),
         { code: "WORKFLOW_VALIDATION_ERROR" }
     );
+    assert.throws(
+        () => validateNodeConfig("approval", { approver: { type: "user", id: "not-a-uuid" } }),
+        { code: "WORKFLOW_VALIDATION_ERROR" }
+    );
 });

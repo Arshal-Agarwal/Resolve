@@ -5,7 +5,8 @@
 The Audit Service is the Resolve-owned service for retaining an append-only
 history of significant domain actions. It consumes the documented domain
 events from Kafka and records them in its own PostgreSQL database. It exposes
-tenant-scoped audit retrieval at `GET /api/v1/audit`.
+tenant-scoped global search at `GET /api/v1/audit` and a per-case activity
+timeline at `GET /api/v1/audit/cases/{caseId}/timeline`.
 
 ## Architectural boundaries
 
@@ -17,8 +18,10 @@ tenant-scoped audit retrieval at `GET /api/v1/audit`.
 - `GET /api/v1/audit` is the canonical retrieval endpoint; health checks are
   `GET /health` and `GET /health/ready`.
 - Retrieval requires Resolve JWT authentication and tenant context. The runtime
-  currently denies all reads until the Audit-view RBAC permission and adapter
-  contract are approved.
+  checks `AUDIT_READ` synchronously through RBAC's internal authorization API;
+  dependency failures fail closed.
+- The service exposes `GET /api/v1/audit/cases/{caseId}/timeline` in addition
+  to global tenant-scoped search. Both routes require `AUDIT_READ`.
 - Business services remain independent of Audit availability; the audit trail
   is eventually consistent through the documented Kafka event flow.
 
@@ -55,9 +58,13 @@ all documented topics:
 | `resolve.team.memberadded` | `TeamMemberAdded` |
 | `resolve.team.memberremoved` | `TeamMemberRemoved` |
 | `resolve.case.created` | `CaseCreated` |
+| `resolve.case.updated` | `CaseUpdated` |
 | `resolve.case.assigned` | `CaseAssigned` |
 | `resolve.case.statuschanged` | `CaseStatusChanged` |
 | `resolve.case.resolved` | `CaseResolved` |
+| `resolve.case.archived` | `CaseArchived` |
+| `resolve.case.blocked` | `CaseBlocked` |
+| `resolve.case.unblocked` | `CaseUnblocked` |
 | `resolve.task.created` | `TaskCreated` |
 | `resolve.task.completed` | `TaskCompleted` |
 | `resolve.document.uploaded` | `DocumentUploaded` |
@@ -139,8 +146,8 @@ partition key (`key`).
 | `resolve.case.resolved`      | `CaseResolved`      | `CASE`         | `caseId: UUID`                                                                                                           | —                                                                  |
 | `resolve.task.created`       | `TaskCreated`       | `TASK`         | `taskId: UUID`, `caseId: UUID`                                                                                           | `assignedToUserId: UUID \| null`, `assignedToTeamId: UUID \| null` |
 | `resolve.task.completed`     | `TaskCompleted`     | `TASK`         | `taskId: UUID`, `caseId: UUID`, `completedAt: date-time`                                                                 | —                                                                  |
-| `resolve.document.uploaded`  | `DocumentUploaded`  | `DOCUMENT`     | `documentId: UUID`, `caseId: UUID`, `storageKey: string`                                                                 | —                                                                  |
-| `resolve.document.scanned`   | `DocumentScanned`   | `DOCUMENT`     | `documentId: UUID`, `caseId: UUID`, `scanStatus: CLEAN \| INFECTED \| FAILED`                                            | —                                                                  |
+| `resolve.document.uploaded`  | `DocumentUploaded`  | `DOCUMENT`     | `documentId: UUID`, `association: { resourceType, resourceId }`, `storageKey: string`                                 | `caseId: UUID` (legacy/direct Case association), `checksum: SHA-256` |
+| `resolve.document.scanned`   | `DocumentScanned`   | `DOCUMENT`     | `documentId: UUID`, `versionNumber: positive integer`, `checksum: SHA-256`, `scanStatus: CLEAN \| INFECTED \| FAILED`   | `caseId: UUID` (documents without a direct Case association omit it); `scanResult.signatures: string[]` |
 | `resolve.approval.requested` | `ApprovalRequested` | `APPROVAL`     | `approvalId: UUID`, `caseId: UUID`                                                                                       | `approverId: UUID \| null`                                         |
 | `resolve.approval.completed` | `ApprovalCompleted` | `APPROVAL`     | `approvalId: UUID`, `caseId: UUID`, `decision: APPROVED \| REJECTED \| EXPIRED`                                          | —                                                                  |
 
@@ -218,10 +225,10 @@ token must have a valid expiry, `type: access`, and UUID `sub`, `tenantId`, and
 returns an availability error. JWKS endpoint outages likewise return
 `503 AUTH_PROVIDER_UNAVAILABLE`; they are not reported as invalid credentials.
 
-No roles or permission names are inferred. There is no approved Audit-view
-permission or RBAC adapter contract in the available Resolve documentation.
-Until that dependency is provided, the service returns `403 AUDIT_FORBIDDEN`
-for every audit read, including otherwise valid authenticated requests.
+No role or permission claim is inferred from the token. The service calls
+RBAC's internal authorization endpoint with `AUDIT_READ` and the shared
+`INTERNAL_SERVICE_TOKEN`; denied reads return `403 AUDIT_FORBIDDEN`, while
+dependency failures fail closed with `503 AUDIT_AUTHZ_UNAVAILABLE`.
 
 ## Database ownership
 
@@ -270,12 +277,15 @@ Production requires Kafka to be enabled.
 | `KAFKA_BOOTSTRAP_SERVERS`                       | Comma-separated broker host:port list                                                     |
 | `KAFKA_CLIENT_ID`                               | Kafka client identity                                                                     |
 | `KAFKA_CONSUMER_GROUP_ID`                       | Must remain `resolve-audit-service`                                                       |
-| `KAFKA_TOPICS`                                  | Exactly the ten contract topics; checked against the contract                             |
+| `KAFKA_TOPICS`                                  | Exactly the documented contract topics; checked against the contract                     |
 | `KAFKA_FROM_BEGINNING`                          | New-group initial replay setting; defaults `true`; existing group commits take precedence |
 | `REDIS_URL`                                     | Resolve session revocation-state lookup and readiness                                     |
 | `JWT_JWKS_URL`                                  | Resolve Authentication RS256 JWKS endpoint                                                |
 | `JWT_ISSUER`                                    | Expected issuer; defaults `resolve-authentication-service`                                |
 | `JWT_AUDIENCE`                                  | Optional expected audience, only when issued by Authentication                            |
+| `RBAC_SERVICE_URL`                              | RBAC internal authorization endpoint base URL                                              |
+| `RBAC_TIMEOUT_MS`                               | Authorization dependency timeout in milliseconds                                           |
+| `INTERNAL_SERVICE_TOKEN`                        | Shared service token for the RBAC `AUDIT_READ` check                                       |
 | `NODE_ENV`, `PORT`, `SERVICE_NAME`, `LOG_LEVEL` | Runtime environment, HTTP port, service identity, and log filtering                       |
 
 Never put production credentials in `.env.example`, Docker images, or source
@@ -347,14 +357,15 @@ the consumer can durably quarantine them before committing.
 - Resolve's shared Kafka cluster and topic provisioning (Task 1) before
   enabling event consumption.
 - Resolve Authentication JWKS availability, Redis revocation-state storage,
-  and the Audit-view permission/RBAC adapter before audit reads can be enabled.
+  and RBAC permission provisioning for `AUDIT_READ`.
 - PostgreSQL provisioning or Compose-managed local PostgreSQL.
 
 ## Integration considerations and open contract work
 
-- The SRS and Task 9 establish `GET /api/v1/audit`; no extra REST routes have
-  been added. The RBAC permission and adapter are still an external blocker,
-  and the current adapter intentionally denies reads.
+- `GET /api/v1/audit` provides global search; the case timeline route adds a
+  tenant-scoped `caseId` filter. Both synchronously check `AUDIT_READ` through
+  RBAC, fail closed on authorization-service errors, and are covered by
+  authorization unit tests.
 - Event delivery is at-least-once. A database transaction writes the audit row
   and processing status before the consumer explicitly commits the next Kafka
   offset. Work and commits are serialized within each partition, preventing a
@@ -397,8 +408,8 @@ the consumer can durably quarantine them before committing.
       recovery replay window; review any group-ID changes operationally.
 - [ ] Set `KAFKA_ENABLED=true`, broker list, and required Kafka environment.
 - [ ] Make Authentication JWKS and Redis revocation state reachable.
-- [ ] Supply the approved Audit-view RBAC permission/adapter before expecting
-      successful API reads; the current runtime intentionally returns 403.
+- [ ] Provision the `AUDIT_READ` permission and service-to-service token in
+      RBAC before expecting authorized API reads.
 - [ ] Run unit, database integration, and dummy-event validation in isolated
       environments. Do not represent mocked tests as broker E2E results.
 - [ ] Verify valid, duplicate, malformed, database-outage, restart, and
@@ -418,8 +429,8 @@ Health checks:
   either service in this integration workflow.
 - No consumer DLQ is provisioned or published to. Invalid records are
   quarantined in `audit_event_processing`; transient failures remain uncommitted.
-- The Audit-view RBAC permission and adapter are unresolved, so API reads are
-  fail-closed and cannot yet complete authenticated REST E2E verification.
+- Authenticated REST end-to-end authorization still requires a deployed RBAC
+  service with the `AUDIT_READ` permission provisioned.
 - API response records do not expose the original JSONB payload; that payload
   is retained in the database for audit preservation and direct authorized
   operational inspection.

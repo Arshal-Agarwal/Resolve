@@ -53,6 +53,10 @@ const authzCheckBulkSchema = z.object({
   organizationId: z.string().min(1),
   permissions: z.array(z.string().min(1)).min(1),
 });
+const roleMembersSchema = z.object({
+  organizationId: z.string().uuid(),
+  roleId: z.string().uuid(),
+}).strict();
 
 const recordSnapshotSchema = z.object({
   resourceType: z.string().min(1).max(80),
@@ -95,6 +99,7 @@ module.exports = {
   assignRoleSchema,
   authzCheckSchema,
   authzCheckBulkSchema,
+  roleMembersSchema,
   recordCheckSchema,
   recordCheckBulkSchema,
   provisionOrganizationAdminSchema,

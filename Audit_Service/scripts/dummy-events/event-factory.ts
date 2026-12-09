@@ -211,6 +211,13 @@ function createEvent(
         resourceId: resources.caseId,
         metadata: { caseId: resources.caseId },
       };
+    case 'CaseUpdated':
+      return {
+        ...common,
+        resourceType: 'CASE',
+        resourceId: resources.caseId,
+        metadata: { caseId: resources.caseId, changedFields: ['title'] },
+      };
     case 'CaseAssigned':
       return {
         ...common,
@@ -234,6 +241,27 @@ function createEvent(
         },
       };
     case 'CaseResolved':
+      return {
+        ...common,
+        resourceType: 'CASE',
+        resourceId: resources.caseId,
+        metadata: { caseId: resources.caseId },
+      };
+    case 'CaseArchived':
+      return {
+        ...common,
+        resourceType: 'CASE',
+        resourceId: resources.caseId,
+        metadata: { caseId: resources.caseId },
+      };
+    case 'CaseBlocked':
+      return {
+        ...common,
+        resourceType: 'CASE',
+        resourceId: resources.caseId,
+        metadata: { caseId: resources.caseId },
+      };
+    case 'CaseUnblocked':
       return {
         ...common,
         resourceType: 'CASE',
@@ -282,7 +310,10 @@ function createEvent(
         metadata: {
           documentId: resources.documentId,
           caseId: resources.caseId,
+          versionNumber: 1,
+          checksum: 'a'.repeat(64),
           scanStatus: 'CLEAN',
+          scanResult: { signatures: [] },
         },
       };
     case 'ApprovalRequested':

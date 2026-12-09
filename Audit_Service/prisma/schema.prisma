@@ -16,6 +16,8 @@ model AuditLog {
   eventVersion Int      @map("event_version")
   resourceType String   @map("resource_type") @db.VarChar(50)
   resourceId   String   @map("resource_id") @db.Uuid
+  caseId       String?  @map("case_id") @db.Uuid
+  details      String   @map("details_text") @db.Text
   timestamp    DateTime @db.Timestamptz(6)
   payload      Json     @db.JsonB
   oldValue     Json?    @map("old_value") @db.JsonB
@@ -27,6 +29,7 @@ model AuditLog {
   @@index([tenantId, timestamp], map: "audit_logs_tenant_event_timestamp_idx")
   @@index([resourceType, resourceId, timestamp], map: "audit_logs_resource_event_timestamp_idx")
   @@index([actorId, timestamp], map: "audit_logs_actor_event_timestamp_idx")
+  @@index([tenantId, caseId, timestamp], map: "audit_logs_tenant_case_timestamp_idx")
   @@index([timestamp], map: "audit_logs_event_timestamp_idx")
   @@map("audit_logs")
 }

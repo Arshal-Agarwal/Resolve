@@ -6,6 +6,7 @@ const validateBody = require('../middleware/validateBody');
 const {
   authzCheckSchema,
   authzCheckBulkSchema,
+  roleMembersSchema,
   recordCheckSchema,
   recordCheckBulkSchema,
 } = require('../validation/schemas');
@@ -16,6 +17,7 @@ router.use(internalAuth);
 
 router.post('/check', validateBody(authzCheckSchema), controller.check);
 router.post('/check-bulk', validateBody(authzCheckBulkSchema), controller.checkBulk);
+router.post('/role-members', validateBody(roleMembersSchema), controller.roleMembers);
 router.post(
   '/record-check',
   authenticate,

@@ -1,20 +1,19 @@
 # Resolve Audit Service
 
 The Audit Service is an independently deployable Resolve microservice. It owns
-its PostgreSQL database and is designed to consume the domain events documented
-by the Resolve Kafka contract. It provides one tenant-scoped audit retrieval
-endpoint at `GET /api/v1/audit`, protected by Resolve JWT authentication.
-Because no Audit-view permission or RBAC integration contract is currently
-defined, the runtime authorization adapter denies reads by default.
+its PostgreSQL database and consumes the domain events documented by the
+Resolve Kafka contract. It provides tenant-scoped global search at
+`GET /api/v1/audit` and a case timeline at
+`GET /api/v1/audit/cases/{caseId}/timeline`. Both endpoints require Resolve JWT
+authentication and the RBAC `AUDIT_READ` permission.
 
 ## Prerequisites
 
 - Node.js 20 or newer and npm
 - A running PostgreSQL database owned by this service
 - Access to Kafka with all documented Resolve topics provisioned when testing ingestion
-- Resolve Authentication JWKS and Redis revocation-state access for authenticated
-  API requests; an approved RBAC adapter is additionally required to enable
-  audit reads
+- Resolve Authentication JWKS, Redis revocation-state access, and RBAC
+  `AUDIT_READ` authorization for authenticated API requests
 
 ## Installation
 
@@ -121,8 +120,10 @@ Health endpoints:
 
 Audit retrieval:
 
-- `GET /api/v1/audit` — paginated audit records, filtered by `id`,
-  `resourceId`, `actorId`, `eventType`, `resourceType`, `from`, and `to`.
+- `GET /api/v1/audit` — paginated audit records, filtered by `id`, `search`,
+  `details`, `resourceId`, `actorId`, `eventType`, `resourceType`, `from`, and `to`.
+- `GET /api/v1/audit/cases/{caseId}/timeline` — the same filters and
+  pagination scoped to one tenant-visible case.
   Pagination uses `page` (zero-based) and `size` (1–100); sorting uses
   `sort=<field>,<direction>`; fields are `timestamp`, `createdAt`, `action`,
   `resourceType`, and `actorId`, with `asc` or `desc` direction.
@@ -133,8 +134,8 @@ Audit retrieval:
   claims are validated; token revocation is checked through Redis.
 - Every repository query is scoped to the tenant from the verified JWT. A
   client-supplied tenant ID is not accepted.
-- The runtime RBAC adapter currently fails closed and returns `403` until
-  Resolve defines the Audit-view permission and integration contract.
+- Authorization is checked through RBAC's internal endpoint using the shared
+  `INTERNAL_SERVICE_TOKEN`; authorization dependency failures fail closed.
 
 ## Project structure
 

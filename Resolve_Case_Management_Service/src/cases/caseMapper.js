@@ -57,6 +57,13 @@ function toAuthorizationSnapshot(row) {
     };
 }
 
+function toCaseIntegrationContext(row) {
+    return {
+        ...toAuthorizationSnapshot(row),
+        workflowId: row.workflow_id
+    };
+}
+
 function toHistoryResponse(row) {
     return {
         id: row.id,
@@ -73,4 +80,10 @@ function toHistoryResponse(row) {
     };
 }
 
-module.exports = { toCaseResponse, toUiStatus, toAuthorizationSnapshot, toHistoryResponse };
+module.exports = {
+    toCaseResponse,
+    toUiStatus,
+    toAuthorizationSnapshot,
+    toCaseIntegrationContext,
+    toHistoryResponse
+};

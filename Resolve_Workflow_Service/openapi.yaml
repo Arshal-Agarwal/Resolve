@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Resolve Workflow Service
   version: 1.0.0
-  description: Tenant-scoped workflow definitions, immutable active versions, case-linked workflow instances, and runtime task execution.
+  description: Tenant-scoped workflow definitions, immutable active versions, case-linked instances, runtime tasks, and server-enforced stage progression.
 servers:
   - url: /
 security:
@@ -22,6 +22,103 @@ paths:
           description: Database and authorization-store readiness
         "503":
           description: A readiness dependency is unavailable
+  /internal/v1/cases/{caseId}/stage-advance:
+    post:
+      summary: Advance an eligible workflow stage
+      description: Internal service contract. Accepts only a short-lived Case Management service JWT. Operation and idempotency values are persisted before returning an outcome.
+      parameters:
+        - in: path
+          name: caseId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 255
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/internalStageAdvance"
+      responses:
+        "200":
+          description: The stage was advanced or the workflow was completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/stageAdvanceResult"
+        "400":
+          description: Invalid internal request
+        "401":
+          description: Missing or invalid service token
+        "403":
+          description: Caller is not Case Management
+        "404":
+          description: Workflow instance not found
+        "409":
+          description: Stage gate is incomplete, operation conflicts, or case version already advanced
+  /internal/v1/document-resources/{resourceType}/{resourceId}:
+    get:
+      summary: Resolve a tenant-bound document association target
+      description: Internal service contract for Document Service. Requires the shared internal service token and returns a case ID for runtime tasks and approvals so Document Service can enforce parent visibility.
+      security: []
+      parameters:
+        - in: header
+          name: X-Internal-Service-Token
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: resourceType
+          required: true
+          schema:
+            type: string
+            enum: [case_task, workflow_task, workflow, approval]
+        - in: path
+          name: resourceId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: organizationId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The requested resource exists in the tenant
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resourceType, resourceId, organizationId, caseId]
+                properties:
+                  resourceType:
+                    type: string
+                  resourceId:
+                    type: string
+                    format: uuid
+                  organizationId:
+                    type: string
+                    format: uuid
+                  caseId:
+                    type: string
+                    format: uuid
+                    nullable: true
+        "400":
+          description: Invalid resource reference
+        "401":
+          description: Missing or invalid internal service token
+        "404":
+          description: Resource is missing, belongs to another tenant, or has a different runtime-task type
   /api/v1/tasks:
     get:
       summary: List tasks for a case
@@ -153,10 +250,14 @@ paths:
           type: string
           format: uuid
     get:
-      summary: Get the case's workflow instance and current required-task gate
+      summary: Get the case's workflow instance and current task/approval gates
       responses:
         "200":
           description: Workflow instance
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/workflowInstance"
         "404":
           description: Case or workflow instance not found
     post:
@@ -167,16 +268,155 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               required: [workflowId]
               properties:
                 workflowId:
                   type: string
                   format: uuid
+                approvalReasons:
+                  type: object
+                  additionalProperties:
+                    type: string
+                    minLength: 1
+                    maxLength: 4000
+                  description: Required reasons keyed by approval template node ID when the node requires a reason.
       responses:
         "201":
           description: Created, version-pinned workflow instance
+        "400":
+          description: Required approval reasons are missing or reference an unknown node
         "409":
           description: Workflow inactive, changed, or already started for this case
+  /api/v1/cases/{caseId}/approvals:
+    parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: List approvals for a case
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 0, default: 0 }
+        - in: query
+          name: size
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [pending, approved, rejected, expired]
+      responses:
+        "200":
+          description: Paginated approvals; expired pending requests are durably marked expired.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/paginatedApprovals"
+    post:
+      summary: Create an approval on a workflow stage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/approvalCreate"
+      responses:
+        "201":
+          description: Approval request created with a transactional outbox event
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/approval"
+        "400":
+          description: Invalid stage, approver, reason, or expiration
+        "404":
+          description: Case or workflow instance not found or inaccessible
+  /api/v1/approvals/{approvalId}:
+    parameters:
+      - in: path
+        name: approvalId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Retrieve an approval
+      responses:
+        "200":
+          description: Approval request and current lifecycle state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/approval"
+        "404":
+          description: Approval not found or inaccessible
+  /api/v1/approvals/{approvalId}/approve:
+    post:
+      summary: Approve an assigned pending request
+      parameters:
+        - in: path
+          name: approvalId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 255 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/approvalDecision"
+      responses:
+        "200":
+          description: Approval decision recorded; identical retries return the original decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/approval"
+        "403":
+          description: User is not assigned to this approval
+        "409":
+          description: Approval is expired, already decided, or the idempotency key conflicts
+  /api/v1/approvals/{approvalId}/reject:
+    post:
+      summary: Reject an assigned pending request
+      parameters:
+        - in: path
+          name: approvalId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 255 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/approvalDecision"
+      responses:
+        "200":
+          description: Rejection recorded and emitted to the transactional outbox
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/approval"
+        "403":
+          description: User is not assigned to this approval
+        "409":
+          description: Approval is expired, already decided, or the idempotency key conflicts
   /api/v1/workflow-instances/{instanceId}:
     parameters:
       - in: path
@@ -189,7 +429,11 @@ paths:
       summary: Get a version-pinned workflow instance
       responses:
         "200":
-          description: Workflow instance and required-task gate
+          description: Workflow instance and current-stage task/approval gates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/workflowInstance"
         "404":
           description: Workflow instance not found or inaccessible
   /api/v1/workflows:
@@ -555,6 +799,87 @@ components:
           items:
             type: string
             format: uuid
+    approvalCreate:
+      type: object
+      additionalProperties: false
+      required: [workflowInstanceId, stageId, approver, reason]
+      properties:
+        workflowInstanceId:
+          type: string
+          format: uuid
+        stageId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          maxLength: 255
+        approver:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [type, id]
+              properties:
+                type: { type: string, enum: [user] }
+                id: { type: string, format: uuid }
+            - type: object
+              additionalProperties: false
+              required: [type, id]
+              properties:
+                type: { type: string, enum: [role] }
+                id: { type: string, minLength: 1, maxLength: 100 }
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+    approvalDecision:
+      type: object
+      additionalProperties: false
+      properties:
+        decisionNote:
+          type: string
+          maxLength: 4000
+    approval:
+      type: object
+      required: [id, tenantId, caseId, workflowInstanceId, workflowId, workflowVersion, stageId, approverType, approverId, status, requestedBy, reason]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        caseId: { type: string, format: uuid }
+        workflowInstanceId: { type: string, format: uuid }
+        workflowId: { type: string, format: uuid }
+        workflowVersion: { type: integer }
+        stageId: { type: string, format: uuid }
+        templateNodeId: { type: string, format: uuid, nullable: true }
+        approverType: { type: string, enum: [user, role] }
+        approverId: { type: string }
+        status: { type: string, enum: [pending, approved, rejected, expired] }
+        requestedBy: { type: string, format: uuid }
+        reason: { type: string }
+        snapshot:
+          type: object
+        expiresAt: { type: string, format: date-time, nullable: true }
+        decidedBy: { type: string, format: uuid, nullable: true }
+        decisionNote: { type: string, nullable: true }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        expiredAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    paginatedApprovals:
+      type: object
+      required: [content, page, size, totalElements, totalPages]
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/approval"
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1, maximum: 100 }
+        totalElements: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
     taskPatch:
       type: object
       minProperties: 1
@@ -589,3 +914,116 @@ components:
           items:
             type: string
             format: uuid
+    internalStageAdvance:
+      type: object
+      required:
+        - operationId
+        - workflowId
+        - caseId
+        - organizationId
+        - requestedBy
+        - expectedCaseVersion
+        - convictionNote
+      properties:
+        operationId:
+          type: string
+          format: uuid
+        workflowId:
+          type: string
+          format: uuid
+        caseId:
+          type: string
+          format: uuid
+        organizationId:
+          type: string
+          format: uuid
+        requestedBy:
+          type: string
+          format: uuid
+        expectedCaseVersion:
+          type: integer
+          minimum: 1
+        convictionNote:
+          type: string
+          minLength: 1
+          maxLength: 4000
+    stageGate:
+      type: object
+      nullable: true
+      required:
+        - stageId
+        - requiredTasksComplete
+        - incompleteRequiredTaskIds
+        - approvalsComplete
+        - pendingApprovalIds
+        - rejectedApprovalIds
+        - expiredApprovalIds
+      properties:
+        stageId:
+          type: string
+          format: uuid
+        requiredTasksComplete:
+          type: boolean
+        incompleteRequiredTaskIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        approvalsComplete:
+          type: boolean
+        pendingApprovalIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        rejectedApprovalIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        expiredApprovalIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+    workflowInstance:
+      type: object
+      required: [id, tenantId, caseId, workflowId, workflowVersion, status, stageGate]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        caseId:
+          type: string
+          format: uuid
+        workflowId:
+          type: string
+          format: uuid
+        workflowVersion:
+          type: integer
+        status:
+          type: string
+          enum: [active, completed, cancelled]
+        currentStage:
+          type: object
+          nullable: true
+        stageGate:
+          $ref: "#/components/schemas/stageGate"
+    stageAdvanceResult:
+      type: object
+      required: [workflowInstanceId, stageId, stageName, advancedAt]
+      properties:
+        workflowInstanceId:
+          type: string
+          format: uuid
+        stageId:
+          type: string
+          format: uuid
+        stageName:
+          type: string
+        advancedAt:
+          type: string
+          format: date-time

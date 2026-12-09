@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Activity,
@@ -20,6 +20,24 @@ import {
 import { timeAgo, useResolve } from "@/lib/resolve-store";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthorization } from "@/auth/context/AuthContext";
+
+const NOTIFICATION_API_URL = (
+  import.meta.env.VITE_NOTIFICATION_API_URL || "http://localhost:3007"
+).replace(/\/$/, "");
+
+interface InboxNotification {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+interface NotificationPage {
+  content: InboxNotification[];
+  unreadCount: number;
+}
 
 function NavItem({ to, label, icon }: { to: string; label: string; icon: ReactNode }) {
   return (
@@ -50,10 +68,106 @@ function NavGroup({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function NotificationBell() {
-  const { notifications, markNotificationRead, markAllNotificationsRead } = useResolve();
+  const { accessToken, status, user } = useAuth();
   const [open, setOpen] = useState(false);
+  const [notifications, setNotifications] = useState<InboxNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  const unread = notifications.filter((n) => !n.isRead);
+
+  const loadNotifications = useCallback(async () => {
+    if (!accessToken) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(`${NOTIFICATION_API_URL}/api/v1/notifications?page=0&size=20`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const body = (await response.json()) as NotificationPage & {
+        error?: { message?: string };
+      };
+      if (!response.ok) throw new Error(body.error?.message || "Notifications could not be loaded.");
+      setNotifications(body.content);
+      setUnreadCount(body.unreadCount);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Notifications could not be loaded.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (status !== "authenticated" || !accessToken) {
+      setNotifications([]);
+      setUnreadCount(0);
+      return;
+    }
+    void loadNotifications();
+    const interval = window.setInterval(() => void loadNotifications(), 30_000);
+    return () => window.clearInterval(interval);
+  }, [accessToken, loadNotifications, status, user?.id, user?.organizationId]);
+
+  const markNotificationRead = useCallback(async (notificationId: string) => {
+    if (!accessToken) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(
+        `${NOTIFICATION_API_URL}/api/v1/notifications/${encodeURIComponent(notificationId)}/read`,
+        { method: "PATCH", headers: { Authorization: `Bearer ${accessToken}` } },
+      );
+      const body = (await response.json()) as InboxNotification & {
+        error?: { message?: string };
+      };
+      if (!response.ok) throw new Error(body.error?.message || "Notification could not be marked read.");
+      setNotifications((current) =>
+        current.map((notification) =>
+          notification.id === notificationId ? { ...notification, isRead: true } : notification,
+        ),
+      );
+      setUnreadCount((current) =>
+        Math.max(0, current - (notifications.find((item) => item.id === notificationId && !item.isRead) ? 1 : 0)),
+      );
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Notification could not be marked read.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }, [accessToken, notifications]);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    if (!accessToken) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(`${NOTIFICATION_API_URL}/api/v1/notifications/read-all`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const body = (await response.json()) as { error?: { message?: string } };
+      if (!response.ok) throw new Error(body.error?.message || "Notifications could not be marked read.");
+      setNotifications((current) => current.map((notification) => ({ ...notification, isRead: true })));
+      setUnreadCount(0);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Notifications could not be marked read.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }, [accessToken]);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -66,7 +180,11 @@ function NotificationBell() {
   return (
     <div className="relative" ref={ref}>
       <button
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          const nextOpen = !open;
+          setOpen(nextOpen);
+          if (nextOpen) void loadNotifications();
+        }}
         className="relative size-8 rounded-lg hover:bg-foreground/5 grid place-items-center text-muted hover:text-foreground transition-colors"
         aria-label="Notifications"
       >
@@ -83,7 +201,7 @@ function NotificationBell() {
           <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
           <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
         </svg>
-        {unread.length > 0 && (
+        {unreadCount > 0 && (
           <span className="absolute top-1 right-1 size-2 rounded-full bg-danger ring-2 ring-background" />
         )}
       </button>
@@ -91,9 +209,10 @@ function NotificationBell() {
         <div className="absolute right-0 top-10 w-80 rounded-xl border border-border bg-surface-solid backdrop-blur-2xl shadow-xl z-50 overflow-hidden rise">
           <div className="px-4 py-3 border-b border-border flex items-center justify-between">
             <p className="text-sm font-semibold">Notifications</p>
-            {unread.length > 0 && (
+            {unreadCount > 0 && (
               <button
-                onClick={() => markAllNotificationsRead()}
+                onClick={() => void markAllNotificationsRead()}
+                disabled={saving}
                 className="text-[11px] font-mono text-primary hover:text-primary/80"
               >
                 Mark all read
@@ -101,13 +220,30 @@ function NotificationBell() {
             )}
           </div>
           <div className="max-h-80 overflow-y-auto">
+            {error && (
+              <div className="px-4 py-3 text-xs text-danger" role="alert">
+                <p>{error}</p>
+                <button
+                  onClick={() => void loadNotifications()}
+                  className="mt-1 underline"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {loading && notifications.length === 0 && (
+              <p className="px-4 py-6 text-sm text-muted text-center">Loading notifications...</p>
+            )}
             {notifications.length === 0 && (
-              <p className="px-4 py-6 text-sm text-muted text-center">No notifications</p>
+              !loading && !error && (
+                <p className="px-4 py-6 text-sm text-muted text-center">No notifications</p>
+              )
             )}
             {notifications.map((n) => (
               <button
                 key={n.id}
-                onClick={() => markNotificationRead(n.id)}
+                onClick={() => void markNotificationRead(n.id)}
+                disabled={saving}
                 className={`w-full text-left px-4 py-3 border-b border-border last:border-0 hover:bg-foreground/5 transition-colors ${!n.isRead ? "bg-primary/5" : ""}`}
               >
                 <div className="flex items-center gap-2">
