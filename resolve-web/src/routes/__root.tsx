@@ -16,6 +16,7 @@ import { ResolveProvider } from "../lib/resolve-store";
 import { AuthProvider } from "../lib/auth";
 import { AuthorizationProvider } from "../auth/context/AuthContext";
 import { safeInternalRedirect, useAuth } from "../lib/auth-context";
+import { useResolve } from "../lib/resolve-store";
 
 function NotFoundComponent() {
   return (
@@ -155,6 +156,7 @@ function RootComponent() {
 
 function AuthGate() {
   const { status } = useAuth();
+  const { loadErrors, reload } = useResolve();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const search = useRouterState({ select: (state) => state.location.searchStr });
   const isPublicRoute = [
@@ -192,5 +194,35 @@ function AuthGate() {
   }
 
   // Required: nested routes render here. Removing <Outlet /> breaks all child routes.
-  return <Outlet />;
+  return (
+    <>
+      {status === "authenticated" && loadErrors.length > 0 && (
+        <aside
+          role="alert"
+          className="fixed inset-x-4 top-4 z-[100] mx-auto max-w-3xl rounded-xl border border-danger/30 bg-surface-solid p-4 shadow-xl"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-semibold text-foreground">
+                Some backend data could not be loaded
+              </p>
+              <ul className="mt-2 space-y-1 text-xs text-muted">
+                {loadErrors.map((error) => (
+                  <li key={error}>{error}</li>
+                ))}
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => void reload()}
+              className="shrink-0 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-foreground/5"
+            >
+              Retry
+            </button>
+          </div>
+        </aside>
+      )}
+      <Outlet />
+    </>
+  );
 }

@@ -26,6 +26,7 @@ export type Permission =
   | "workflows.edit"
   | "workflows.manage"
   | "approvals.view"
+  | "approvals.request"
   | "approvals.approve"
   | "approvals.reject"
   | "documents.view"

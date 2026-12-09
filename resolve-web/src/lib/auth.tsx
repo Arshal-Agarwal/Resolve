@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { AuthContext } from "@/lib/auth-context";
 import type { AuthenticatedUser, AuthContextValue, AuthStatus } from "@/lib/auth-context";
 
-const AUTH_API_URL = (import.meta.env.VITE_AUTH_API_URL || "http://localhost:4001").replace(
+const AUTH_API_URL = (import.meta.env["VITE_AUTH_API_URL"] || "http://localhost:4001").replace(
   /\/$/,
   "",
 );
@@ -129,6 +129,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [establishSession],
   );
 
+  const switchOrganization = useCallback(
+    async (organizationId: string) => {
+      if (!accessToken) throw new Error("Your session has expired. Sign in again.");
+      const { body } = await authRequest<TokenPair>("/organizations/switch", {
+        method: "POST",
+        body: { organizationId },
+        accessToken,
+      });
+      await establishSession(body);
+    },
+    [accessToken, establishSession],
+  );
+
   const verifyMfa = useCallback(
     async (code: string) => {
       if (!mfaChallengeToken) throw new Error("The MFA challenge has expired. Sign in again.");
@@ -194,6 +207,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accessToken,
       mfaRequired: Boolean(mfaChallengeToken),
       login,
+      switchOrganization,
       verifyMfa,
       logout,
       requestPasswordReset,
@@ -209,6 +223,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       mfaChallengeToken,
       requestPasswordReset,
       status,
+      switchOrganization,
       user,
       verifyMfa,
     ],

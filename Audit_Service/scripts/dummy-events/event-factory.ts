@@ -37,6 +37,11 @@ interface RelatedResources {
   documentId: string;
   approvalId: string;
   roleId: string;
+  workflowId: string;
+  workflowInstanceId: string;
+  stageId: string;
+  nextStageId: string;
+  operationId: string;
 }
 
 function createRelatedResources(): RelatedResources {
@@ -50,6 +55,11 @@ function createRelatedResources(): RelatedResources {
     documentId: randomUUID(),
     approvalId: randomUUID(),
     roleId: randomUUID(),
+    workflowId: randomUUID(),
+    workflowInstanceId: randomUUID(),
+    stageId: randomUUID(),
+    nextStageId: randomUUID(),
+    operationId: randomUUID(),
   };
 }
 
@@ -267,6 +277,23 @@ function createEvent(
         resourceType: 'CASE',
         resourceId: resources.caseId,
         metadata: { caseId: resources.caseId },
+      };
+    case 'WorkflowStageAdvanced':
+      return {
+        ...common,
+        resourceType: 'CASE',
+        resourceId: resources.caseId,
+        metadata: {
+          caseId: resources.caseId,
+          workflowId: resources.workflowId,
+          workflowInstanceId: resources.workflowInstanceId,
+          workflowVersion: 1,
+          fromStageId: resources.stageId,
+          toStageId: resources.nextStageId,
+          operationId: resources.operationId,
+          completed: false,
+          convictionNote: 'Sample stage advancement',
+        },
       };
     case 'TaskCreated':
       return {

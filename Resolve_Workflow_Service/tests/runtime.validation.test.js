@@ -81,6 +81,25 @@ test("workflow instance validation accepts per-approval reasons and rejects inva
     }), { code: "TASK_VALIDATION_ERROR" });
 });
 
+test("workflow instance creation requires a bounded idempotency key", async () => {
+    const invoke = (key) => {
+        const req = {
+            idempotencyKey: undefined,
+            get(name) {
+                return name.toLowerCase() === "idempotency-key" ? key : undefined;
+            }
+        };
+        return new Promise((resolve, reject) => {
+            validation.validateIdempotencyKey(req, {}, (error) => error ? reject(error) : resolve(req));
+        });
+    };
+
+    assert.equal((await invoke("workflow-instance-1")).idempotencyKey, "workflow-instance-1");
+    for (const key of [undefined, " ", "x".repeat(256)]) {
+        await assert.rejects(invoke(key), { code: "IDEMPOTENCY_KEY_REQUIRED" });
+    }
+});
+
 test("dependency graph checks reject cycles and permit acyclic dependencies", () => {
     const edges = [
         { task_id: uuidA, depends_on_task_id: uuidB },

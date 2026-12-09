@@ -1,5 +1,5 @@
 const API_BASE_URL = (
-  import.meta.env.VITE_API_COMPOSITION_URL || "http://localhost:3008"
+  import.meta.env["VITE_API_COMPOSITION_URL"] || "http://localhost:3008"
 ).replace(/\/$/, "");
 
 export type SearchResultType = "case" | "workflow" | "task" | "user" | "team" | "role";
@@ -39,7 +39,7 @@ export async function searchResolve(
   const params = new URLSearchParams({ q: query, page: String(page), size: "10" });
   const response = await fetch(`${API_BASE_URL}/api/v1/search?${params}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
-    signal,
+    ...(signal ? { signal } : {}),
   });
   const body = (await response.json()) as GlobalSearchResponse & ApiErrorBody;
   if (!response.ok) {

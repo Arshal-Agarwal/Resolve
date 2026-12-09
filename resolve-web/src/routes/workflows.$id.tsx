@@ -25,8 +25,7 @@ import { FileUpload } from "@/components/files/FileUpload";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { FileAttachmentList } from "@/components/files/FileAttachmentList";
 import { FilePreview } from "@/components/files/FilePreview";
-import { fileStorageService } from "@/services/fileStorageService";
-import type { StoredFileMetadata } from "@/types/file.types";
+import { toStoredFileMetadata, type StoredFileMetadata } from "@/types/file.types";
 import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/workflows/$id")({
@@ -54,6 +53,7 @@ function NodeTree({
   onAddChild,
   onRename,
   onDelete,
+  onMove,
 }: {
   nodes: WorkflowNode[];
   parentId: string | null;
@@ -61,6 +61,7 @@ function NodeTree({
   onAddChild: (parentId: string) => void;
   onRename: (node: WorkflowNode) => void;
   onDelete: (nodeId: string) => void;
+  onMove: (nodeId: string, direction: -1 | 1) => void;
 }) {
   const children = nodes.filter((n) => n.parentId === parentId);
   if (children.length === 0) return null;
@@ -68,7 +69,7 @@ function NodeTree({
     <div
       className={`space-y-2 py-2 ${depth > 0 ? "ml-4 pl-4 border-l border-dashed border-border" : "ml-4 pl-4 border-l border-border"}`}
     >
-      {children.map((n) => (
+      {children.map((n, index) => (
         <div key={n.id}>
           <div className="group flex items-center gap-2.5">
             {n.kind === "approval" ? (
@@ -85,6 +86,22 @@ function NodeTree({
               {n.kind === "approval" ? "gate" : "task"}
             </span>
             <div className="ml-auto flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+              <button
+                aria-label={`Move ${n.title} up`}
+                disabled={index === 0}
+                onClick={() => onMove(n.id, -1)}
+                className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded disabled:opacity-30"
+              >
+                ↑
+              </button>
+              <button
+                aria-label={`Move ${n.title} down`}
+                disabled={index === children.length - 1}
+                onClick={() => onMove(n.id, 1)}
+                className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded disabled:opacity-30"
+              >
+                ↓
+              </button>
               <button
                 onClick={() => onAddChild(n.id)}
                 className="text-[11px] font-mono text-muted hover:text-primary px-1.5 py-0.5 rounded"
@@ -112,6 +129,7 @@ function NodeTree({
             onAddChild={onAddChild}
             onRename={onRename}
             onDelete={onDelete}
+            onMove={onMove}
           />
         </div>
       ))}
@@ -124,15 +142,18 @@ function WorkflowBuilder() {
   const {
     workflows,
     cases,
+    documents,
+    users,
+    teams,
+    roles,
     updateWorkflow,
     deleteWorkflow,
-    addAttachment,
     removeAttachment,
     attachmentRelationships,
     ready,
   } = useResolve();
   const { canEditRecord, canPerformAction, currentUser } = useAuthorization();
-  const { save } = useFileAttachments();
+  const { upload } = useFileAttachments();
   const navigate = useNavigate();
   const wf = workflows.find((w) => w.id === id);
 
@@ -147,9 +168,14 @@ function WorkflowBuilder() {
     parentId: string | null;
     node: WorkflowNode | null;
   }>({ open: false, stageId: "", parentId: null, node: null });
-  const [nodeForm, setNodeForm] = useState<{ title: string; kind: NodeKind }>({
+  const [nodeForm, setNodeForm] = useState<{
+    title: string;
+    kind: NodeKind;
+    config: Record<string, unknown>;
+  }>({
     title: "",
     kind: "task",
+    config: { description: "", required: false, priority: "medium" },
   });
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [workflowUploadOpen, setWorkflowUploadOpen] = useState(false);
@@ -159,19 +185,12 @@ function WorkflowBuilder() {
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
-    void Promise.all(
-      attachmentRelationships.map(async (relationship) => {
-        const file = await fileStorageService.getFileMetadata(relationship.fileId);
-        return file ? ([relationship.fileId, file] as const) : null;
-      }),
-    ).then((entries) =>
-      setMetadata(
-        Object.fromEntries(
-          entries.filter((entry): entry is readonly [string, StoredFileMetadata] => !!entry),
-        ),
+    setMetadata(
+      Object.fromEntries(
+        documents.map((document) => [document.id, toStoredFileMetadata(document)]),
       ),
     );
-  }, [attachmentRelationships]);
+  }, [documents]);
 
   if (!ready) return null;
 
@@ -192,25 +211,36 @@ function WorkflowBuilder() {
   const { tasks, gates } = countNodes(wf);
   const running = cases.filter((c) => c.workflowId === wf.id);
 
-  const saveStage = () => {
+  const saveStage = async () => {
     if (!stageForm.name.trim()) return;
     if (!canEditRecord(wf)) {
       window.alert("You do not have permission to edit this workflow.");
       return;
     }
     if (stageModal.stage) {
-      setStages(
-        wf.stages.map((s) =>
-          s.id === stageModal.stage!.id
-            ? { ...s, name: stageForm.name, description: stageForm.description }
-            : s,
-        ),
-      );
+      let nodeIds: Record<string, string> | undefined;
+      try {
+        nodeIds = await setStages(
+          wf.stages.map((s) =>
+            s.id === stageModal.stage!.id
+              ? { ...s, name: stageForm.name, description: stageForm.description }
+              : s,
+          ),
+        );
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : "Unable to save stage.");
+        return;
+      }
     } else {
-      setStages([
-        ...wf.stages,
-        { id: uid(), name: stageForm.name, description: stageForm.description, nodes: [] },
-      ]);
+      try {
+        await setStages([
+          ...wf.stages,
+          { id: uid(), name: stageForm.name, description: stageForm.description, nodes: [] },
+        ]);
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : "Unable to create stage.");
+        return;
+      }
     }
     setStageModal({ open: false, stage: null });
   };
@@ -220,21 +250,45 @@ function WorkflowBuilder() {
     const target = index + dir;
     if (target < 0 || target >= next.length) return;
     [next[index]!, next[target]!] = [next[target]!, next[index]!];
-    setStages(next);
+    void setStages(next).catch((error: unknown) =>
+      window.alert(error instanceof Error ? error.message : "Unable to reorder stages."),
+    );
   };
 
-  const deleteStage = (stageId: string) => {
+  const deleteStage = async (stageId: string) => {
     if (!canEditRecord(wf)) return;
     const stage = wf.stages.find((item) => item.id === stageId);
-    if (stage) {
-      const nodeIds = new Set(stage.nodes.map((node) => node.id));
+    if (!stage) return;
+    const nodeIds = new Set(stage.nodes.map((node) => node.id));
+    try {
       for (const relationship of attachmentRelationships.filter(
         (item) => item.entityType === "workflow_task" && nodeIds.has(item.entityId),
       )) {
-        removeAttachment(relationship.id);
+        await removeAttachment(relationship.id);
       }
+      await setStages(wf.stages.filter((item) => item.id !== stageId));
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to delete stage.");
     }
-    setStages(wf.stages.filter((s) => s.id !== stageId));
+  };
+
+  const moveNode = (stageId: string, nodeId: string, direction: -1 | 1) => {
+    const stage = wf.stages.find((item) => item.id === stageId);
+    const target = stage?.nodes.find((item) => item.id === nodeId);
+    if (!stage || !target) return;
+    const siblings = stage.nodes.filter((item) => item.parentId === target.parentId);
+    const siblingIndex = siblings.findIndex((item) => item.id === nodeId);
+    const neighbor = siblings[siblingIndex + direction];
+    if (!neighbor) return;
+    const reordered = [...stage.nodes];
+    const sourceIndex = reordered.findIndex((item) => item.id === nodeId);
+    const targetIndex = reordered.findIndex((item) => item.id === neighbor.id);
+    [reordered[sourceIndex], reordered[targetIndex]] = [reordered[targetIndex]!, reordered[sourceIndex]!];
+    void setStages(
+      wf.stages.map((item) => item.id === stageId ? { ...item, nodes: reordered } : item),
+    ).catch((error: unknown) =>
+      window.alert(error instanceof Error ? error.message : "Unable to reorder workflow nodes."),
+    );
   };
 
   const saveNode = async () => {
@@ -243,16 +297,54 @@ function WorkflowBuilder() {
       window.alert("You do not have permission to manage workflow tasks.");
       return;
     }
+    const rawConfig = nodeForm.config;
+    const config =
+      nodeForm.kind === "task"
+        ? {
+            description: typeof rawConfig["description"] === "string" ? rawConfig["description"] : "",
+            required: rawConfig["required"] === true,
+            priority:
+              rawConfig["priority"] === "high" || rawConfig["priority"] === "low"
+                ? rawConfig["priority"]
+                : "medium",
+            ...(rawConfig["assigneeRule"] &&
+            typeof rawConfig["assigneeRule"] === "object" &&
+            "type" in rawConfig["assigneeRule"] &&
+            "id" in rawConfig["assigneeRule"]
+              ? { assigneeRule: rawConfig["assigneeRule"] }
+              : {}),
+            ...(typeof rawConfig["durationDays"] === "number" && rawConfig["durationDays"] > 0
+              ? { dueDateRule: { durationDays: rawConfig["durationDays"] } }
+              : {}),
+          }
+        : {
+            ...(rawConfig["approver"] &&
+            typeof rawConfig["approver"] === "object" &&
+            "type" in rawConfig["approver"] &&
+            "id" in rawConfig["approver"]
+              ? { approver: rawConfig["approver"] }
+              : {}),
+            reasonRequired: true,
+            ...(typeof rawConfig["expiresInHours"] === "number" && rawConfig["expiresInHours"] > 0
+              ? { expiresInHours: rawConfig["expiresInHours"] }
+              : {}),
+          };
+    if (nodeForm.kind === "approval" && !("approver" in config)) {
+      window.alert("Select an approver before saving an approval gate.");
+      return;
+    }
     const nodeId = nodeModal.node?.id ?? uid();
-    setStages(
-      wf.stages.map((s) => {
+    let nodeIds: Record<string, string> | undefined;
+    try {
+      nodeIds = await setStages(
+        wf.stages.map((s) => {
         if (s.id !== nodeModal.stageId) return s;
         if (nodeModal.node) {
           return {
             ...s,
             nodes: s.nodes.map((n) =>
               n.id === nodeModal.node!.id
-                ? { ...n, title: nodeForm.title, kind: nodeForm.kind }
+                ? { ...n, title: nodeForm.title, config }
                 : n,
             ),
           };
@@ -266,61 +358,62 @@ function WorkflowBuilder() {
               title: nodeForm.title,
               kind: nodeForm.kind,
               parentId: nodeModal.parentId,
+              config,
             },
           ],
         };
-      }),
-    );
+        }),
+      );
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to save workflow node.");
+      return;
+    }
     for (const file of selectedFiles) {
       try {
-        const record = await save(file);
-        addAttachment(record.id, "workflow_task", nodeId);
+        const persistedNodeId = nodeIds?.[`${nodeModal.stageId}:${nodeId}`] ?? nodeId;
+        await upload(file, "workflow_task", persistedNodeId);
       } catch (error) {
         window.alert(error instanceof Error ? error.message : "Upload failed.");
+        return;
       }
     }
     setSelectedFiles([]);
     setNodeModal({ open: false, stageId: "", parentId: null, node: null });
   };
 
-  const deleteNode = (stageId: string, nodeId: string) => {
+  const deleteNode = async (stageId: string, nodeId: string) => {
     if (!canEditRecord(wf)) return;
     const stage = wf.stages.find((item) => item.id === stageId);
-    if (stage) {
-      const doomed = new Set([nodeId]);
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const node of stage.nodes) {
-          if (node.parentId && doomed.has(node.parentId) && !doomed.has(node.id)) {
-            doomed.add(node.id);
-            changed = true;
-          }
+    if (!stage) return;
+    const doomed = new Set([nodeId]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const node of stage.nodes) {
+        if (node.parentId && doomed.has(node.parentId) && !doomed.has(node.id)) {
+          doomed.add(node.id);
+          changed = true;
         }
       }
+    }
+    try {
       for (const relationship of attachmentRelationships.filter(
         (item) => item.entityType === "workflow_task" && doomed.has(item.entityId),
       )) {
-        removeAttachment(relationship.id);
+        await removeAttachment(relationship.id);
       }
+      await setStages(
+        wf.stages.map((currentStage) => ({
+          ...currentStage,
+          nodes:
+            currentStage.id === stageId
+              ? currentStage.nodes.filter((node) => !doomed.has(node.id))
+              : currentStage.nodes,
+        })),
+      );
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to delete workflow node.");
     }
-    setStages(
-      wf.stages.map((s) => {
-        if (s.id !== stageId) return s;
-        const doomed = new Set([nodeId]);
-        let changed = true;
-        while (changed) {
-          changed = false;
-          for (const n of s.nodes) {
-            if (n.parentId && doomed.has(n.parentId) && !doomed.has(n.id)) {
-              doomed.add(n.id);
-              changed = true;
-            }
-          }
-        }
-        return { ...s, nodes: s.nodes.filter((n) => !doomed.has(n.id)) };
-      }),
-    );
   };
 
   const toneFor = (s: Workflow["status"]) =>
@@ -335,7 +428,11 @@ function WorkflowBuilder() {
             value={wf.status}
             disabled={!canEditRecord(wf)}
             onChange={(e) =>
-              updateWorkflow(wf.id, { status: e.target.value as Workflow["status"] })
+              void updateWorkflow(wf.id, {
+                status: e.target.value as Workflow["status"],
+              }).catch((error: unknown) =>
+                window.alert(error instanceof Error ? error.message : "Unable to update workflow."),
+              )
             }
             className="rounded-lg border border-border bg-white/70 px-2.5 py-1.5 text-sm outline-none"
           >
@@ -403,16 +500,13 @@ function WorkflowBuilder() {
             metadata={metadata}
             onRemove={(relationship) => {
               if (window.confirm("Remove this attachment from the workflow?")) {
-                removeAttachment(relationship.id);
+                void removeAttachment(relationship.id).catch((error: unknown) =>
+                  window.alert(error instanceof Error ? error.message : "Unable to unlink document."),
+                );
               }
             }}
             onView={(fileId) => {
-              void fileStorageService
-                .getFileMetadata(fileId)
-                .then((file) => setPreviewFile(file))
-                .catch((error) =>
-                  window.alert(error instanceof Error ? error.message : "Unable to open file."),
-                );
+              setPreviewFile(metadata[fileId] ?? null);
             }}
             emptyText="No supporting documents attached to this workflow."
           />
@@ -483,7 +577,11 @@ function WorkflowBuilder() {
                   </button>
                   <button
                     onClick={() => {
-                      setNodeForm({ title: "", kind: "task" });
+                      setNodeForm({
+                        title: "",
+                        kind: "task",
+                        config: { description: "", required: false, priority: "medium" },
+                      });
                       setSelectedFiles([]);
                       setNodeModal({ open: true, stageId: s.id, parentId: null, node: null });
                     }}
@@ -515,12 +613,20 @@ function WorkflowBuilder() {
                     parentId={null}
                     depth={0}
                     onAddChild={(parentId) => {
-                      setNodeForm({ title: "", kind: "task" });
+                      setNodeForm({
+                        title: "",
+                        kind: "task",
+                        config: { description: "", required: false, priority: "medium" },
+                      });
                       setSelectedFiles([]);
                       setNodeModal({ open: true, stageId: s.id, parentId, node: null });
                     }}
                     onRename={(node) => {
-                      setNodeForm({ title: node.title, kind: node.kind });
+                      setNodeForm({
+                        title: node.title,
+                        kind: node.kind,
+                        config: node.config ?? {},
+                      });
                       setSelectedFiles([]);
                       setNodeModal({
                         open: true,
@@ -530,6 +636,7 @@ function WorkflowBuilder() {
                       });
                     }}
                     onDelete={(nodeId) => deleteNode(s.id, nodeId)}
+                    onMove={(nodeId, direction) => moveNode(s.id, nodeId, direction)}
                   />
                 </div>
               )}
@@ -582,8 +689,7 @@ function WorkflowBuilder() {
               void (async () => {
                 try {
                   for (const file of workflowSelectedFiles) {
-                    const record = await save(file);
-                    addAttachment(record.id, "workflow", wf.id);
+                    await upload(file, "workflow", wf.id);
                   }
                   setWorkflowSelectedFiles([]);
                   setWorkflowUploadOpen(false);
@@ -613,13 +719,197 @@ function WorkflowBuilder() {
         </Field>
         <Field label="Type">
           <Select
+            disabled={Boolean(nodeModal.node)}
             value={nodeForm.kind}
-            onChange={(e) => setNodeForm({ ...nodeForm, kind: e.target.value as NodeKind })}
+            onChange={(e) => {
+              const kind = e.target.value as NodeKind;
+              setNodeForm({
+                ...nodeForm,
+                kind,
+                config:
+                  kind === "task"
+                    ? { description: "", required: false, priority: "medium" }
+                    : { reasonRequired: true },
+              });
+            }}
           >
             <option value="task">Task</option>
             <option value="approval">Approval gate</option>
           </Select>
         </Field>
+        {nodeForm.kind === "task" ? (
+          <>
+            <Field label="Description">
+              <TextArea
+                value={typeof nodeForm.config["description"] === "string" ? nodeForm.config["description"] : ""}
+                onChange={(event) =>
+                  setNodeForm({
+                    ...nodeForm,
+                    config: { ...nodeForm.config, description: event.target.value },
+                  })
+                }
+              />
+            </Field>
+            <Field label="Priority">
+              <Select
+                value={
+                  nodeForm.config["priority"] === "high" || nodeForm.config["priority"] === "low"
+                    ? nodeForm.config["priority"]
+                    : "medium"
+                }
+                onChange={(event) =>
+                  setNodeForm({
+                    ...nodeForm,
+                    config: { ...nodeForm.config, priority: event.target.value },
+                  })
+                }
+              >
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </Select>
+            </Field>
+            <label className="flex items-center gap-2 text-sm text-muted">
+              <input
+                type="checkbox"
+                checked={nodeForm.config["required"] === true}
+                onChange={(event) =>
+                  setNodeForm({
+                    ...nodeForm,
+                    config: { ...nodeForm.config, required: event.target.checked },
+                  })
+                }
+              />
+              Required for stage completion
+            </label>
+            <Field label="Assign to">
+              <Select
+                value={(() => {
+                  const rule = nodeForm.config["assigneeRule"];
+                  if (
+                    rule &&
+                    typeof rule === "object" &&
+                    "type" in rule &&
+                    "id" in rule &&
+                    (rule.type === "user" || rule.type === "team") &&
+                    typeof rule.id === "string"
+                  ) {
+                    return `${rule.type}:${rule.id}`;
+                  }
+                  return "";
+                })()}
+                onChange={(event) => {
+                  const [type, id] = event.target.value.split(":");
+                  const config = { ...nodeForm.config };
+                  if ((type === "user" || type === "team") && id) {
+                    config["assigneeRule"] = { type, id };
+                  } else {
+                      delete config["assigneeRule"];
+                  }
+                  setNodeForm({ ...nodeForm, config });
+                }}
+              >
+                <option value="">Unassigned</option>
+                <optgroup label="Users">
+                  {users.map((user) => (
+                    <option key={user.id} value={`user:${user.id}`}>
+                      {user.name}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Teams">
+                  {teams.map((team) => (
+                    <option key={team.id} value={`team:${team.id}`}>
+                      {team.name}
+                    </option>
+                  ))}
+                </optgroup>
+              </Select>
+            </Field>
+            <Field label="Due in (days)">
+              <TextInput
+                type="number"
+                min={1}
+                max={3650}
+                value={typeof nodeForm.config["durationDays"] === "number" ? nodeForm.config["durationDays"] : ""}
+                onChange={(event) =>
+                  setNodeForm({
+                    ...nodeForm,
+                    config: {
+                      ...nodeForm.config,
+                      durationDays: event.target.value ? Number(event.target.value) : undefined,
+                    },
+                  })
+                }
+              />
+            </Field>
+          </>
+        ) : (
+          <>
+            <Field label="Approver">
+              <Select
+                value={(() => {
+                  const approver = nodeForm.config["approver"];
+                  if (
+                    approver &&
+                    typeof approver === "object" &&
+                    "type" in approver &&
+                    "id" in approver &&
+                    (approver.type === "user" || approver.type === "role") &&
+                    typeof approver.id === "string"
+                  ) {
+                    return `${approver.type}:${approver.id}`;
+                  }
+                  return "";
+                })()}
+                onChange={(event) => {
+                  const [type, id] = event.target.value.split(":");
+                  const config = { ...nodeForm.config };
+                  if ((type === "user" || type === "role") && id) {
+                    config["approver"] = { type, id };
+                  } else {
+                    delete config["approver"];
+                  }
+                  setNodeForm({ ...nodeForm, config });
+                }}
+              >
+                <option value="">Select an approver</option>
+                <optgroup label="Users">
+                  {users.map((user) => (
+                    <option key={user.id} value={`user:${user.id}`}>
+                      {user.name}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Roles">
+                  {roles.map((role) => (
+                    <option key={role.id} value={`role:${role.id}`}>
+                      {role.name}
+                    </option>
+                  ))}
+                </optgroup>
+              </Select>
+            </Field>
+            <Field label="Approval expires in (hours)">
+              <TextInput
+                type="number"
+                min={1}
+                max={8760}
+                value={typeof nodeForm.config["expiresInHours"] === "number" ? nodeForm.config["expiresInHours"] : ""}
+                onChange={(event) =>
+                  setNodeForm({
+                    ...nodeForm,
+                    config: {
+                      ...nodeForm.config,
+                      expiresInHours: event.target.value ? Number(event.target.value) : undefined,
+                    },
+                  })
+                }
+              />
+            </Field>
+            <p className="text-xs text-muted">An approval reason is required when the case is created.</p>
+          </>
+        )}
         <Field label="Task Supporting Files">
           <FileUpload files={selectedFiles} onChange={setSelectedFiles} />
         </Field>
@@ -634,13 +924,13 @@ function WorkflowBuilder() {
               metadata={metadata}
               onRemove={(relationship) => {
                 if (window.confirm("Remove this attachment from the task?")) {
-                  removeAttachment(relationship.id);
+                  void removeAttachment(relationship.id).catch((error: unknown) =>
+                    window.alert(error instanceof Error ? error.message : "Unable to unlink document."),
+                  );
                 }
               }}
               onView={(fileId) => {
-                void fileStorageService
-                  .getFileMetadata(fileId)
-                  .then((file) => setPreviewFile(file));
+                setPreviewFile(metadata[fileId] ?? null);
               }}
               emptyText="No supporting files yet."
             />
@@ -661,22 +951,24 @@ function WorkflowBuilder() {
         <FilePreview file={previewFile} />
       </Modal>
 
-      <Modal open={confirmDelete} title="Delete workflow" onClose={() => setConfirmDelete(false)}>
+      <Modal open={confirmDelete} title="Archive workflow" onClose={() => setConfirmDelete(false)}>
         <p className="text-sm text-muted">
-          Deleting <span className="text-foreground font-medium">{wf.name}</span> removes its
-          workflow associations. {running.length} related case{running.length === 1 ? "" : "s"}{" "}
-          remain available, and referenced files are retained while other entities still use them.
+          Archive <span className="text-foreground font-medium">{wf.name}</span>? {running.length}{" "}
+          related case{running.length === 1 ? "" : "s"} remain available on their pinned workflow version.
         </p>
         <div className="flex justify-end gap-2 pt-1">
           <GhostButton onClick={() => setConfirmDelete(false)}>Cancel</GhostButton>
           <button
             onClick={() => {
-              deleteWorkflow(wf.id);
-              navigate({ to: "/app" });
+              void deleteWorkflow(wf.id)
+                .then(() => navigate({ to: "/workflows" }))
+                .catch((error: unknown) =>
+                  window.alert(error instanceof Error ? error.message : "Unable to archive workflow."),
+                );
             }}
             className="px-3.5 py-2 rounded-lg text-sm font-semibold bg-danger text-primary-foreground hover:bg-danger/90"
           >
-            Delete
+            Archive
           </button>
         </div>
       </Modal>

@@ -43,7 +43,16 @@ function errorHandler(rawErr, req, res, next) {
   const message = isAppError ? err.message : 'An unexpected error occurred.';
 
   if (statusCode >= 500) {
-    logger.error({ err, requestId: req.requestId }, 'Unhandled error');
+    logger.error(
+      {
+        error: {
+          name: typeof err.name === 'string' ? err.name : 'Error',
+          ...(typeof err.code === 'string' ? { code: err.code } : {}),
+        },
+        requestId: req.requestId,
+      },
+      'Unhandled error',
+    );
   } else {
     logger.warn({ code, requestId: req.requestId }, message);
   }

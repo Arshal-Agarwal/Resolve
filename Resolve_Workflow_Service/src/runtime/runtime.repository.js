@@ -405,10 +405,30 @@ async function loadInstance(db, tenantId, instanceId, { lock = false } = {}) {
 
 async function createWorkflowInstance({
     tenantId, caseId, workflowId, workflowVersion, actorId,
-    approvalReasons = {}, approvalRoleIds = {}, requestId, traceId
+    approvalReasons = {}, approvalRoleIds = {}, idempotencyKey, requestId, traceId
 }) {
     return withTransaction(async (db) => {
         await lockCaseTasks(db, tenantId, caseId);
+        const canonicalReasons = Object.fromEntries(
+            Object.entries(approvalReasons).sort(([left], [right]) => left.localeCompare(right))
+        );
+        const requestFingerprint = createHash("sha256").update(JSON.stringify({
+            workflowId,
+            approvalReasons: canonicalReasons
+        })).digest("hex");
+        const existingRequest = await db.query(
+            `SELECT request_fingerprint, response_body
+               FROM workflow_instance_idempotency
+              WHERE tenant_id = $1 AND case_id = $2 AND idempotency_key = $3
+              FOR UPDATE`,
+            [tenantId, caseId, idempotencyKey]
+        );
+        if (existingRequest.rowCount) {
+            if (existingRequest.rows[0].request_fingerprint !== requestFingerprint) {
+                throw new HttpError(409, "WORKFLOW_IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was already used with a different workflow request");
+            }
+            return existingRequest.rows[0].response_body;
+        }
         const workflowResult = await db.query(
             `SELECT status, active_version
                FROM workflows
@@ -530,7 +550,15 @@ async function createWorkflowInstance({
                 );
             }
         }
-        return loadInstance(db, tenantId, instanceId);
+        const instance = await loadInstance(db, tenantId, instanceId);
+        await db.query(
+            `INSERT INTO workflow_instance_idempotency
+                (tenant_id, case_id, idempotency_key, request_fingerprint,
+                 workflow_instance_id, response_body)
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+            [tenantId, caseId, idempotencyKey, requestFingerprint, instanceId, JSON.stringify(instance)]
+        );
+        return instance;
     });
 }
 
@@ -1005,6 +1033,34 @@ async function advanceWorkflowStage({
                 expectedCaseVersion, requestedBy, convictionNote, JSON.stringify(response)
             ]
         );
+        const eventId = randomUUID();
+        const stageEvent = {
+            eventId,
+            eventType: "WorkflowStageAdvanced",
+            eventVersion: 1,
+            tenantId,
+            actorId: requestedBy,
+            resourceType: "CASE",
+            resourceId: caseId,
+            timestamp: advancedAt,
+            metadata: {
+                caseId,
+                workflowId,
+                workflowInstanceId: instance.id,
+                workflowVersion: instance.workflow_version,
+                fromStageId: currentStage.id,
+                toStageId: nextStage ? nextStage.id : currentStage.id,
+                operationId,
+                completed: !nextStage,
+                convictionNote
+            }
+        };
+        await db.query(
+            `INSERT INTO workflow_event_outbox
+                (event_id, tenant_id, topic, aggregate_type, aggregate_id, event_type, payload)
+             VALUES ($1, $2, 'resolve.workflow.stageadvanced', 'workflow_instance', $3, $4, $5::jsonb)`,
+            [eventId, tenantId, instance.id, stageEvent.eventType, JSON.stringify(stageEvent)]
+        );
         return { response };
     });
 
@@ -1013,6 +1069,109 @@ async function advanceWorkflowStage({
         throw new HttpError(status, code, message, errors);
     }
     return outcome.response;
+}
+
+async function checkCaseLifecycleEligibility({
+    tenantId, caseId, workflowId, targetLifecycleState
+}) {
+    return withTransaction(async (db) => {
+        const instanceResult = await db.query(
+            `SELECT id, workflow_id, status, current_stage_id
+               FROM workflow_instances
+              WHERE tenant_id = $1 AND case_id = $2
+              FOR UPDATE`,
+            [tenantId, caseId]
+        );
+        if (!instanceResult.rowCount) {
+            throw new HttpError(409, "WORKFLOW_INSTANCE_REQUIRED", "A workflow instance is required for this case transition");
+        }
+        const instance = instanceResult.rows[0];
+        if (instance.workflow_id !== workflowId) {
+            throw new HttpError(409, "CASE_WORKFLOW_MISMATCH", "Workflow instance does not match the case workflow");
+        }
+
+        await expirePendingApprovals(db, {
+            tenantId,
+            caseId,
+            workflowInstanceId: instance.id
+        });
+
+        if (targetLifecycleState === "RESOLVED") {
+            if (instance.status !== "completed") {
+                throw new HttpError(409, "WORKFLOW_NOT_COMPLETE", "The workflow must be complete before the case can be resolved");
+            }
+            return { eligible: true };
+        }
+
+        const incompleteTasks = await db.query(
+            `SELECT id
+               FROM runtime_tasks
+              WHERE tenant_id = $1 AND workflow_instance_id = $2 AND stage_id = $3
+                AND required_for_stage = true AND status <> 'completed'
+              ORDER BY created_at, id`,
+            [tenantId, instance.id, instance.current_stage_id]
+        );
+        if (incompleteTasks.rowCount) {
+            throw new HttpError(
+                409,
+                "WORKFLOW_REQUIRED_TASKS_INCOMPLETE",
+                "All required tasks for the current stage must be completed first",
+                incompleteTasks.rows.map((task) => ({
+                    field: "requiredTaskIds",
+                    code: "TASK_INCOMPLETE",
+                    message: task.id
+                }))
+            );
+        }
+        if (targetLifecycleState === "REVIEW") {
+            return { eligible: true };
+        }
+
+        const approvals = await db.query(
+            `SELECT id, status
+               FROM runtime_approvals
+              WHERE tenant_id = $1 AND workflow_instance_id = $2 AND stage_id = $3
+              ORDER BY created_at, id`,
+            [tenantId, instance.id, instance.current_stage_id]
+        );
+        if (targetLifecycleState === "APPROVED") {
+            if (!approvals.rowCount) {
+                throw new HttpError(409, "WORKFLOW_APPROVAL_REQUIRED", "A recorded approval decision is required before approval");
+            }
+            const blocked = approvals.rows.filter((approval) => approval.status !== "approved");
+            if (blocked.length) {
+                throw new HttpError(
+                    409,
+                    "WORKFLOW_APPROVALS_INCOMPLETE",
+                    "All current-stage approvals must be approved first",
+                    blocked.map((approval) => ({
+                        field: "approvalIds",
+                        code: `APPROVAL_${approval.status.toUpperCase()}`,
+                        message: approval.id
+                    }))
+                );
+            }
+            return { eligible: true };
+        }
+
+        const rejected = approvals.rows.some((approval) => approval.status === "rejected");
+        const unresolved = approvals.rows.filter((approval) =>
+            approval.status === "pending" || approval.status === "expired"
+        );
+        if (!rejected || unresolved.length) {
+            throw new HttpError(
+                409,
+                "WORKFLOW_REJECTION_REQUIRED",
+                "A rejected approval decision with no unresolved approvals is required",
+                unresolved.map((approval) => ({
+                    field: "approvalIds",
+                    code: `APPROVAL_${approval.status.toUpperCase()}`,
+                    message: approval.id
+                }))
+            );
+        }
+        return { eligible: true };
+    });
 }
 
 async function createTask({
@@ -1355,6 +1514,7 @@ module.exports = {
     countPendingApprovalsByCase,
     decideApproval,
     advanceWorkflowStage,
+    checkCaseLifecycleEligibility,
     createTask,
     getTask,
     listTasks,

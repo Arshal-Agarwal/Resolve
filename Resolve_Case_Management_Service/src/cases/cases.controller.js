@@ -6,8 +6,8 @@ const recordAuthorization = require("../middleware/recordAuthorization");
 const { getExpectedVersion } = require("./cases.validation");
 const { HttpError } = require("../errors/HttpError");
 const { resolveAssignmentTargets: resolveAssignmentTargetsClient } = require("../security/assignmentTargetClient");
-const { advanceWorkflowStage } = require("../security/workflowClient");
-const { transitionPermission } = require("./caseLifecycle");
+const { advanceWorkflowStage, assertLifecycleTransitionEligible } = require("../security/workflowClient");
+const { transitionPermission, requiresWorkflowGate } = require("./caseLifecycle");
 
 const assignmentFields = new Set([
     "ownerUserId",
@@ -64,7 +64,7 @@ function createCasesController({
     authorizeRecord,
     getExpectedCaseVersion,
     resolveAssignmentTargets = resolveAssignmentTargetsClient,
-    workflowClient = { advanceWorkflowStage }
+    workflowClient = { advanceWorkflowStage, assertLifecycleTransitionEligible }
 }) {
     async function setCaseBlocked(req, res, blocked) {
         if (!req.permissions.includes("CASE_BLOCK")) {
@@ -212,13 +212,25 @@ function createCasesController({
         },
 
         async transitionCase(req, res) {
-            const permission = transitionPermission(req.validatedBody.targetLifecycleState);
+            const targetLifecycleState = req.validatedBody.targetLifecycleState;
+            const permission = transitionPermission(targetLifecycleState);
             if (!req.permissions.includes(permission)) {
                 throw new HttpError(403, "AUTHZ_FORBIDDEN", `Missing required permission: ${permission}`);
             }
             const record = await casesRepository.findCase(req.organizationId, req.params.caseId);
             if (!record || !(await authorizeRecord(req, record, permission))) {
                 throw new HttpError(404, "CASE_NOT_FOUND", "Case not found");
+            }
+            if (requiresWorkflowGate(targetLifecycleState)) {
+                if (!record.workflowId) {
+                    throw new HttpError(409, "CASE_WORKFLOW_REQUIRED", "Assign a workflow before entering this lifecycle state");
+                }
+                await workflowClient.assertLifecycleTransitionEligible({
+                    caseId: req.params.caseId,
+                    workflowId: record.workflowId,
+                    organizationId: req.organizationId,
+                    targetLifecycleState
+                });
             }
             const updated = await casesRepository.transitionCase({
                 tenantId: req.organizationId,

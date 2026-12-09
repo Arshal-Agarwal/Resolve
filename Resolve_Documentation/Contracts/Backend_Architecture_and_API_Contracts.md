@@ -212,6 +212,7 @@ Canonical permission codes are uppercase dot-free identifiers. Frontend dotted p
 | `workflows.edit` | `WORKFLOW_UPDATE` |
 | `workflows.manage` | `WORKFLOW_MANAGE` |
 | `approvals.view` | `APPROVAL_READ` |
+| `approvals.request` | `APPROVAL_REQUEST` |
 | `approvals.approve` | `APPROVAL_APPROVE` |
 | `approvals.reject` | `APPROVAL_REJECT` |
 | `documents.view` | `DOCUMENT_READ` |
@@ -221,7 +222,7 @@ Canonical permission codes are uppercase dot-free identifiers. Frontend dotted p
 | `audit.view` | `AUDIT_READ` |
 | `security.view` | `SECURITY_READ` |
 
-Backend-only permissions required to secure existing service operations are `TEAM_READ`, `TEAM_MANAGE`, `TASK_ASSIGN`, `APPROVAL_REQUEST`, `CASE_BLOCK`, `CASE_REOPEN`, `NOTIFICATION_READ`, `NOTIFICATION_MANAGE`, `ORG_MEMBERSHIP_MANAGE`, `AUTH_SETTINGS_MANAGE`, `ORG_LIST`, `ORG_READ_ALL`, `ORG_UPDATE_ALL`, `ORG_SUSPEND`, and `PLATFORM_ADMIN_ASSIGN`. `ORG_ARCHIVE` is the canonical frontend permission for platform organization archival. These permissions do not create extra frontend identifiers. Require both the resource permission and the appropriate record-level policy. In particular, changing an assignee requires `TASK_UPDATE` plus `TASK_ASSIGN`; approval decisions require the matching approve/reject permission and assignment to the caller; archive is soft-delete and cannot erase history.
+Backend-only permissions required to secure existing service operations are `TEAM_READ`, `TEAM_MANAGE`, `TASK_ASSIGN`, `CASE_BLOCK`, `CASE_REOPEN`, `NOTIFICATION_READ`, `NOTIFICATION_MANAGE`, `ORG_MEMBERSHIP_MANAGE`, `AUTH_SETTINGS_MANAGE`, `ORG_LIST`, `ORG_READ_ALL`, `ORG_UPDATE_ALL`, `ORG_SUSPEND`, and `PLATFORM_ADMIN_ASSIGN`. `ORG_ARCHIVE` is the canonical frontend permission for platform organization archival. These permissions do not create extra frontend identifiers. Require both the resource permission and the appropriate record-level policy. In particular, changing an assignee requires `TASK_UPDATE` plus `TASK_ASSIGN`; approval decisions require the matching approve/reject permission and assignment to the caller; archive is soft-delete and cannot erase history.
 
 RBAC seeds all nine prototype roles as immutable global system roles and returns their mapped prototype ID as `frontendRoleId`; the role UUID remains the mutation key. Role-catalog and assignment reads require `ROLE_READ`; role and assignment mutations require `ROLE_MANAGE`. Permission-cache entries are invalidated after assignments and role-permission changes. Revoking the final `ORG_ADMIN` assignment in a tenant returns `AUTHZ_LAST_ORG_ADMIN`; a replacement must be assigned first.
 

@@ -965,7 +965,8 @@ async function completeWorkflowAdvance({
         );
         await client.query(
             `UPDATE case_command_idempotency
-             SET state = 'COMPLETED', response_body = $1::jsonb, completed_at = now()
+             SET state = 'COMPLETED', response_body = $1::jsonb, completed_at = now(),
+                 claimed_at = NULL, last_error = NULL
              WHERE tenant_id = $2 AND case_id = $3
                AND command_type = 'WORKFLOW_STAGE_ADVANCE' AND idempotency_key = $4`,
             [JSON.stringify(response), tenantId, caseId, idempotencyKey]
@@ -983,16 +984,59 @@ async function completeWorkflowAdvance({
 async function failWorkflowAdvance({ tenantId, caseId, idempotencyKey, operationId, failure }) {
     const result = await pool.query(
         `UPDATE case_command_idempotency
-         SET state = 'FAILED', response_body = $1::jsonb, completed_at = now()
+         SET state = 'FAILED', response_body = $1::jsonb, completed_at = now(),
+             claimed_at = NULL, last_error = $6
          WHERE tenant_id = $2 AND case_id = $3
            AND command_type = 'WORKFLOW_STAGE_ADVANCE' AND idempotency_key = $4
            AND operation_id = $5 AND state = 'PENDING'
          RETURNING operation_id`,
-        [JSON.stringify(failure), tenantId, caseId, idempotencyKey, operationId]
+        [JSON.stringify(failure), tenantId, caseId, idempotencyKey, operationId, failure.message || failure.code]
     );
     if (!result.rowCount) {
         throw new HttpError(409, "WORKFLOW_COMMAND_NOT_FOUND", "Workflow advancement command is no longer pending");
     }
+}
+
+async function claimPendingWorkflowAdvances({ limit = 20 } = {}) {
+    const result = await pool.query(
+        `WITH candidates AS (
+            SELECT tenant_id, case_id, command_type, idempotency_key
+              FROM case_command_idempotency
+             WHERE command_type = 'WORKFLOW_STAGE_ADVANCE'
+               AND state = 'PENDING'
+               AND available_at <= now()
+               AND (claimed_at IS NULL OR claimed_at < now() - interval '1 minute')
+             ORDER BY available_at, created_at
+             LIMIT $1
+             FOR UPDATE SKIP LOCKED
+         )
+         UPDATE case_command_idempotency AS commands
+            SET claimed_at = now()
+           FROM candidates
+          WHERE commands.tenant_id = candidates.tenant_id
+            AND commands.case_id = candidates.case_id
+            AND commands.command_type = candidates.command_type
+            AND commands.idempotency_key = candidates.idempotency_key
+         RETURNING commands.tenant_id, commands.case_id, commands.idempotency_key,
+                   commands.operation_id, commands.actor_id, commands.expected_version,
+                   commands.workflow_id, commands.request_body, commands.request_id,
+                   commands.trace_id, commands.attempt_count`,
+        [limit]
+    );
+    return result.rows;
+}
+
+async function retryWorkflowAdvance({ operationId, error }) {
+    const message = String(error && error.message ? error.message : error).slice(0, 2000);
+    await pool.query(
+        `UPDATE case_command_idempotency
+            SET attempt_count = attempt_count + 1,
+                available_at = now() + (LEAST(300000, 1000 * power(2, attempt_count + 1))::text || ' milliseconds')::interval,
+                claimed_at = NULL,
+                last_error = $2
+          WHERE operation_id = $1 AND state = 'PENDING'`,
+        [operationId, message]
+    );
 }
 
 async function listHistory({ tenantId, caseId, limit, offset }) {
@@ -1035,5 +1079,7 @@ module.exports = {
     listAssignmentHistory,
     beginWorkflowAdvance,
     completeWorkflowAdvance,
-    failWorkflowAdvance
+    failWorkflowAdvance,
+    claimPendingWorkflowAdvances,
+    retryWorkflowAdvance
 };

@@ -21,8 +21,34 @@ export interface AppDependencies extends HealthDependencies {
 export function createApp(config: AppConfig, dependencies: AppDependencies): Express {
   const app = express();
   const logger = createLogger(config);
+  const allowedOrigins = new Set(
+    (process.env.WEB_ORIGINS ?? 'http://localhost:5173,http://127.0.0.1:5173')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean),
+  );
 
   app.disable('x-powered-by');
+  app.use((request, response, next) => {
+    const origin = request.get('origin');
+    if (origin && allowedOrigins.has(origin)) {
+      response.setHeader('Access-Control-Allow-Origin', origin);
+      response.setHeader('Vary', 'Origin');
+      response.setHeader('Access-Control-Allow-Credentials', 'true');
+      response.setHeader(
+        'Access-Control-Allow-Headers',
+        'Authorization, Content-Type, Idempotency-Key, X-Idempotency-Key, X-Request-Id, X-Resolve-Client',
+      );
+      response.setHeader(
+        'Access-Control-Allow-Methods',
+        'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+      );
+    }
+    if (request.method === 'OPTIONS') {
+      return response.sendStatus(origin && allowedOrigins.has(origin) ? 204 : 403);
+    }
+    return next();
+  });
   app.use(requestIdMiddleware);
   app.use(createRequestLoggingMiddleware(logger));
   app.use(express.json());

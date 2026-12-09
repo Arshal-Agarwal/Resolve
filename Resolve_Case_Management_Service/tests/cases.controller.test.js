@@ -193,6 +193,95 @@ test("lifecycle changes select action permissions and fail before persistence wh
     assert.equal(persisted, false);
 });
 
+test("gated lifecycle transitions require Workflow eligibility before Case persistence", async () => {
+    let eligibilityInput;
+    let persisted = false;
+    const controller = createCasesController({
+        casesRepository: {
+            async findCase() {
+                return { id: "case-id", workflowId: "workflow-id" };
+            },
+            async transitionCase() {
+                persisted = true;
+                return { id: "case-id", version: 2 };
+            }
+        },
+        service: {},
+        authorizeRecord: async () => true,
+        getExpectedCaseVersion: () => 1,
+        workflowClient: {
+            async assertLifecycleTransitionEligible(input) {
+                eligibilityInput = input;
+            },
+            async advanceWorkflowStage() {}
+        }
+    });
+    const req = request({
+        permissions: ["CASE_UPDATE"],
+        body: { targetLifecycleState: "REVIEW" }
+    });
+
+    await controller.transitionCase(req, response());
+
+    assert.deepEqual(eligibilityInput, {
+        caseId: req.params.caseId,
+        workflowId: "workflow-id",
+        organizationId: req.organizationId,
+        targetLifecycleState: "REVIEW"
+    });
+    assert.equal(persisted, true);
+});
+
+test("Workflow ineligibility fails closed for gated transitions", async () => {
+    let persisted = false;
+    const controller = createCasesController({
+        casesRepository: {
+            async findCase() {
+                return { id: "case-id", workflowId: "workflow-id" };
+            },
+            async transitionCase() {
+                persisted = true;
+            }
+        },
+        service: {},
+        authorizeRecord: async () => true,
+        getExpectedCaseVersion: () => 1,
+        workflowClient: {
+            async assertLifecycleTransitionEligible() {
+                throw { status: 409, code: "WORKFLOW_REQUIRED_TASKS_INCOMPLETE" };
+            },
+            async advanceWorkflowStage() {}
+        }
+    });
+
+    await assert.rejects(controller.transitionCase(
+        request({ permissions: ["CASE_UPDATE"], body: { targetLifecycleState: "REVIEW" } }),
+        response()
+    ), { status: 409, code: "WORKFLOW_REQUIRED_TASKS_INCOMPLETE" });
+    assert.equal(persisted, false);
+
+    const unavailableController = createCasesController({
+        casesRepository: {
+            async findCase() { return { id: "case-id", workflowId: "workflow-id" }; },
+            async transitionCase() { persisted = true; }
+        },
+        service: {},
+        authorizeRecord: async () => true,
+        getExpectedCaseVersion: () => 1,
+        workflowClient: {
+            async assertLifecycleTransitionEligible() {
+                throw { status: 503, code: "WORKFLOW_UNAVAILABLE" };
+            },
+            async advanceWorkflowStage() {}
+        }
+    });
+    await assert.rejects(unavailableController.transitionCase(
+        request({ permissions: ["CASE_UPDATE"], body: { targetLifecycleState: "REVIEW" } }),
+        response()
+    ), { status: 503, code: "WORKFLOW_UNAVAILABLE" });
+    assert.equal(persisted, false);
+});
+
 test("workflow advancement sends conviction note and records completion idempotently", async () => {
     let workflowInput;
     let completionInput;

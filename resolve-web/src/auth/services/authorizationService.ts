@@ -13,7 +13,45 @@ import type {
 export interface AuthorizationContext {
   user: User | null;
   roleIds: RoleId[];
+  permissionCodes?: ReadonlySet<string>;
 }
+
+const backendPermissionCodes: Record<Permission, string[]> = {
+  "dashboard.view": ["DASHBOARD_READ"],
+  "organizations.view": ["ORG_READ"],
+  "organizations.create": ["ORG_CREATE"],
+  "organizations.edit": ["ORG_UPDATE"],
+  "organizations.delete": ["ORG_ARCHIVE"],
+  "users.view": ["USER_READ"],
+  "users.create": ["USER_CREATE"],
+  "users.edit": ["USER_UPDATE"],
+  "users.delete": ["USER_ARCHIVE"],
+  "roles.view": ["ROLE_READ"],
+  "roles.manage": ["ROLE_MANAGE"],
+  "cases.view": ["CASE_READ"],
+  "cases.create": ["CASE_CREATE"],
+  "cases.edit": ["CASE_UPDATE"],
+  "cases.assign": ["CASE_ASSIGN"],
+  "cases.delete": ["CASE_ARCHIVE"],
+  "case_tasks.view": ["TASK_READ"],
+  "case_tasks.create": ["TASK_CREATE"],
+  "case_tasks.edit": ["TASK_UPDATE"],
+  "case_tasks.delete": ["TASK_DELETE"],
+  "workflows.view": ["WORKFLOW_READ"],
+  "workflows.create": ["WORKFLOW_CREATE"],
+  "workflows.edit": ["WORKFLOW_UPDATE"],
+  "workflows.manage": ["WORKFLOW_MANAGE"],
+  "approvals.view": ["APPROVAL_READ"],
+  "approvals.request": ["APPROVAL_REQUEST"],
+  "approvals.approve": ["APPROVAL_APPROVE"],
+  "approvals.reject": ["APPROVAL_REJECT"],
+  "documents.view": ["DOCUMENT_READ"],
+  "documents.upload": ["DOCUMENT_UPLOAD"],
+  "documents.download": ["DOCUMENT_DOWNLOAD"],
+  "documents.delete": ["DOCUMENT_DELETE"],
+  "audit.view": ["AUDIT_READ"],
+  "security.view": ["SECURITY_READ"],
+};
 
 export class AuthorizationService {
   constructor(private readonly snapshot: AuthorizationSnapshot) {}
@@ -28,6 +66,9 @@ export class AuthorizationService {
 
   hasPermission(context: AuthorizationContext, permission: Permission): boolean {
     if (!context.user || context.user.status !== "active") return false;
+    if (context.permissionCodes) {
+      return backendPermissionCodes[permission].some((code) => context.permissionCodes?.has(code));
+    }
     return context.roleIds.some(
       (roleId) => getRoleDefinition(roleId)?.permissions.includes(permission) ?? false,
     );

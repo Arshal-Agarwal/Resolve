@@ -24,27 +24,22 @@ a contract change, that's a cross-team conversation first, a code change second.
 
 ## Dependency services
 
-This service calls **User & Team Service** (credential verification, password
+This Service calls **User & Team Service** (credential verification, password
 hashing), **Organization Service** (slug → org resolution), and **RBAC
 Service** (permission checks for `/api/v1/auth/token-settings`) over internal
 HTTP. `rbac-service` is a real, separately-built sibling service (not a
-paper contract) — see its own repo. User & Team / Organization are still
-being built in parallel by other teams. To avoid blocking on their
-availability:
+paper contract) — see its own repo.
 
-- `USE_MOCKS=true` (default, see `.env.example`) routes User & Team /
-  Organization calls to a local mock server (`mocks/server.js`) that
+- `USE_MOCKS=true` routes User & Team / Organization calls to a local mock
+  server (`mocks/server.js`) that
   implements exactly the request/response shapes frozen in
   `Contracts/Authentication_Service.md` §14. The same file also includes a
   lightweight RBAC mock (`buildRbacMock`), scoped to exactly what this
   service needs from RBAC — the real `rbac-service` is a fully independent,
   fully tested service in its own right, not something this mock replaces.
-- Flip to `USE_MOCKS=false` and set `USER_TEAM_SERVICE_URL` /
-  `ORGANIZATION_SERVICE_URL` once the real services are reachable — no other
-  code changes should be needed if the real services match the contract.
-  `RBAC_SERVICE_URL` points at a real `rbac-service` instance by default
-  (`http://localhost:4300`) since that service already exists and was
-  verified running alongside this one.
+- `.env.example` sets `USE_MOCKS=false` and points to the native local service
+  ports. Keep this mode for full-stack development; use mocks only for isolated
+  Authentication Service work.
 - **If a real service's behavior ever disagrees with the mock, the contract
   doc is the tiebreaker** — file it as a cross-team issue rather than quietly
   special-casing the client code.

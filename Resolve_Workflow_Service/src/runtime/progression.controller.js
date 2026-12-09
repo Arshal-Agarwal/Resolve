@@ -15,6 +15,16 @@ function createProgressionController({ repository = runtimeRepository } = {}) {
                 idempotencyKey: req.idempotencyKey
             });
             return res.status(200).json(result);
+        },
+        async checkLifecycleEligibility(req, res) {
+            const body = req.validatedBody;
+            const result = await repository.checkCaseLifecycleEligibility({
+                tenantId: body.organizationId,
+                caseId: body.caseId,
+                workflowId: body.workflowId,
+                targetLifecycleState: body.targetLifecycleState
+            });
+            return res.status(200).json(result);
         }
     };
 }

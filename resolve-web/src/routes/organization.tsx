@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Crumb, Shell } from "@/components/Shell";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Field, Modal, PrimaryButton, Tag, TextInput } from "@/components/bits";
 import { useResolve, type User } from "@/lib/resolve-store";
 import { useAuthorization } from "@/auth/context/AuthContext";
+import { newIdempotencyKey } from "@/services/backendApi";
 
 export const Route = createFileRoute("/organization")({
   head: () => ({
@@ -23,6 +24,7 @@ const roleTone: Record<User["role"], "primary" | "warn" | "success" | "muted"> =
   Manager: "warn",
   Investigator: "success",
   Reviewer: "muted",
+  Unassigned: "muted",
 };
 
 const statusTone: Record<User["status"], "success" | "muted"> = {
@@ -41,15 +43,20 @@ function initials(name: string): string {
 
 function OrganizationPage() {
   const [createOpen, setCreateOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [orgName, setOrgName] = useState("");
   const [orgSlug, setOrgSlug] = useState("");
+  const [editName, setEditName] = useState("");
+  const [editSlug, setEditSlug] = useState("");
+  const [initialAdministratorEmail, setInitialAdministratorEmail] = useState("");
+  const createIdempotencyKey = useRef(newIdempotencyKey());
   const {
     users,
     teams,
     organizations,
     selectedOrganizationId,
     updateOrganizationStatus,
-    simulateAction,
+    updateOrganization,
     busyAction,
     createOrganization,
     ready,
@@ -68,7 +75,9 @@ function OrganizationPage() {
       user.organizationId === selectedOrganization.id,
   );
   const teamById = new Map(teams.map((t) => [t.id, t]));
-  const memberCount = (teamId: string) => visibleUsers.filter((u) => u.teamId === teamId).length;
+  const memberCount = (teamId: string) =>
+    teamById.get(teamId)?.memberIds?.length ??
+    visibleUsers.filter((user) => user.teamId === teamId).length;
 
   const roles: User["role"][] = ["Administrator", "Manager", "Investigator", "Reviewer"];
   const countByRole = (role: User["role"]) => visibleUsers.filter((u) => u.role === role).length;
@@ -106,33 +115,45 @@ function OrganizationPage() {
                 </Tag>
               </div>
               <p className="mt-0.5 font-mono text-[10px] text-muted">
-                /{selectedOrganization.slug} · Tenant prototype
+                /{selectedOrganization.slug} · Tenant
               </p>
             </div>
             {hasPermission("organizations.edit") && (
-              <PrimaryButton
-                onClick={() => {
-                  const nextStatus =
-                    selectedOrganization.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
-                  void simulateAction(
-                    () => updateOrganizationStatus(selectedOrganization.id, nextStatus),
-                    `Organization ${nextStatus === "ACTIVE" ? "reactivated" : "suspended"}`,
-                    `${selectedOrganization.name} is now ${nextStatus.toLowerCase()}.`,
-                  );
-                }}
-                className={
-                  selectedOrganization.status === "ACTIVE"
-                    ? "bg-danger text-primary-foreground ring-danger/30"
-                    : ""
-                }
-                disabled={busyAction !== null}
-              >
-                {busyAction
-                  ? "Saving..."
-                  : selectedOrganization.status === "ACTIVE"
-                    ? "Suspend tenant"
-                    : "Reactivate tenant"}
-              </PrimaryButton>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => {
+                    setEditName(selectedOrganization.name);
+                    setEditSlug(selectedOrganization.slug);
+                    setEditOpen(true);
+                  }}
+                  className="rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-foreground/5"
+                  disabled={busyAction !== null}
+                >
+                  Edit profile
+                </button>
+                <PrimaryButton
+                  onClick={() => {
+                    const nextStatus =
+                      selectedOrganization.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
+                    void updateOrganizationStatus(selectedOrganization.id, nextStatus).catch(
+                      (error: unknown) =>
+                        window.alert(error instanceof Error ? error.message : "Unable to update organization status."),
+                    );
+                  }}
+                  className={
+                    selectedOrganization.status === "ACTIVE"
+                      ? "bg-danger text-primary-foreground ring-danger/30"
+                      : ""
+                  }
+                  disabled={busyAction !== null}
+                >
+                  {busyAction
+                    ? "Saving..."
+                    : selectedOrganization.status === "ACTIVE"
+                      ? "Suspend tenant"
+                      : "Reactivate tenant"}
+                </PrimaryButton>
+              </div>
             )}
           </div>
         )}
@@ -246,17 +267,32 @@ function OrganizationPage() {
         <Field label="Organization name">
           <TextInput
             value={orgName}
-            onChange={(event) => setOrgName(event.target.value)}
+            onChange={(event) => {
+              createIdempotencyKey.current = newIdempotencyKey();
+              setOrgName(event.target.value);
+            }}
             placeholder="Meridian Compliance"
           />
         </Field>
         <Field label="Slug">
           <TextInput
             value={orgSlug}
-            onChange={(event) =>
-              setOrgSlug(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))
-            }
+            onChange={(event) => {
+              createIdempotencyKey.current = newIdempotencyKey();
+              setOrgSlug(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"));
+            }}
             placeholder="meridian-compliance"
+          />
+        </Field>
+        <Field label="Initial administrator email">
+          <TextInput
+            type="email"
+            value={initialAdministratorEmail}
+            onChange={(event) => {
+              createIdempotencyKey.current = newIdempotencyKey();
+              setInitialAdministratorEmail(event.target.value);
+            }}
+            placeholder="admin@example.com"
           />
         </Field>
         <div className="flex justify-end gap-2">
@@ -264,20 +300,63 @@ function OrganizationPage() {
             Cancel
           </button>
           <PrimaryButton
-            disabled={!orgName.trim() || !orgSlug.trim()}
+            disabled={
+              !orgName.trim() || !orgSlug.trim() || !initialAdministratorEmail.includes("@")
+            }
             onClick={() => {
-              void simulateAction(
-                () => createOrganization({ name: orgName.trim(), slug: orgSlug.trim() }),
-                "Organization created",
-                `${orgName.trim()} was provisioned.`,
-              ).then(() => {
-                setCreateOpen(false);
-                setOrgName("");
-                setOrgSlug("");
-              });
+              void createOrganization({
+                name: orgName.trim(),
+                slug: orgSlug.trim(),
+                initialAdministratorEmail: initialAdministratorEmail.trim(),
+                idempotencyKey: createIdempotencyKey.current,
+              })
+                .then(() => {
+                  setCreateOpen(false);
+                  setOrgName("");
+                  setOrgSlug("");
+                  setInitialAdministratorEmail("");
+                  createIdempotencyKey.current = newIdempotencyKey();
+                })
+                .catch((error: unknown) =>
+                  window.alert(error instanceof Error ? error.message : "Unable to create organization."),
+                );
             }}
           >
             Create organization
+          </PrimaryButton>
+        </div>
+      </Modal>
+      <Modal open={editOpen} title="Edit organization profile" onClose={() => setEditOpen(false)}>
+        <Field label="Organization name">
+          <TextInput value={editName} onChange={(event) => setEditName(event.target.value)} />
+        </Field>
+        <Field label="Slug">
+          <TextInput
+            value={editSlug}
+            onChange={(event) =>
+              setEditSlug(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))
+            }
+          />
+        </Field>
+        <div className="flex justify-end gap-2">
+          <button onClick={() => setEditOpen(false)} className="px-3 py-2 text-sm text-muted">
+            Cancel
+          </button>
+          <PrimaryButton
+            disabled={!selectedOrganization || !editName.trim() || !editSlug.trim() || busyAction !== null}
+            onClick={() => {
+              if (!selectedOrganization) return;
+              void updateOrganization(selectedOrganization.id, {
+                name: editName.trim(),
+                slug: editSlug.trim(),
+              })
+                .then(() => setEditOpen(false))
+                .catch((error: unknown) =>
+                  window.alert(error instanceof Error ? error.message : "Unable to update organization."),
+                );
+            }}
+          >
+            Save profile
           </PrimaryButton>
         </div>
       </Modal>

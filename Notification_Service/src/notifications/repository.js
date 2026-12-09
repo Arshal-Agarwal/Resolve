@@ -63,9 +63,9 @@ function createNotificationRepository(pool) {
         async recordAttempt({ topic, partition, offset, eventId, rawMessage }) {
             const result = await pool.query(
                 `INSERT INTO notification_event_processing
-                    (topic, partition, offset, event_id, attempt_count, raw_message)
+                    (topic, partition, "offset", event_id, attempt_count, raw_message)
                  VALUES ($1, $2, $3, $4, 1, $5)
-                 ON CONFLICT (topic, partition, offset) DO UPDATE
+                 ON CONFLICT (topic, partition, "offset") DO UPDATE
                     SET event_id = COALESCE(notification_event_processing.event_id, EXCLUDED.event_id),
                         attempt_count = CASE
                             WHEN notification_event_processing.status = 'PENDING'
@@ -85,7 +85,7 @@ function createNotificationRepository(pool) {
                 `UPDATE notification_event_processing
                     SET event_id = COALESCE(event_id, $4),
                         status = 'DEAD_LETTERED', last_error = $5, updated_at = now()
-                  WHERE topic = $1 AND partition = $2 AND offset = $3`,
+                  WHERE topic = $1 AND partition = $2 AND "offset" = $3`,
                 [topic, partition, offset, eventId, String(error).slice(0, 2000)]
             );
         },
@@ -127,7 +127,7 @@ function createNotificationRepository(pool) {
                     `UPDATE notification_event_processing
                         SET event_id = COALESCE(event_id, $4), status = 'PROCESSED',
                             last_error = NULL, updated_at = now()
-                      WHERE topic = $1 AND partition = $2 AND offset = $3`,
+                      WHERE topic = $1 AND partition = $2 AND "offset" = $3`,
                     [coordinates.topic, coordinates.partition, coordinates.offset, event.eventId]
                 );
                 await client.query("COMMIT");

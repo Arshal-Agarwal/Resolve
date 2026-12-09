@@ -1,12 +1,20 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
-import { DangerButton, Modal, PrimaryButton, Select, Tag, TextArea } from "@/components/bits";
+import {
+  DangerButton,
+  Field,
+  Modal,
+  PrimaryButton,
+  Select,
+  Tag,
+  TextArea,
+  TextInput,
+} from "@/components/bits";
 import { useResolve, type ApprovalRequest } from "@/lib/resolve-store";
 import { FileAttachmentList } from "@/components/files/FileAttachmentList";
 import { FilePreview } from "@/components/files/FilePreview";
-import { fileStorageService } from "@/services/fileStorageService";
-import type { StoredFileMetadata } from "@/types/file.types";
+import { toStoredFileMetadata, type StoredFileMetadata } from "@/types/file.types";
 import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/approvals/")({ component: ApprovalsPage });
@@ -15,13 +23,26 @@ export default function ApprovalsPage() {
   const {
     approvals,
     cases,
+    documents,
+    users,
+    roles,
+    createApproval,
     approveRequest,
     rejectRequest,
-    simulateAction,
     attachmentRelationships,
     ready,
   } = useResolve();
   const { hasPermission, canAccessApproval, canPerformAction } = useAuthorization();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [requestForm, setRequestForm] = useState({
+    caseId: "",
+    title: "Case approval request",
+    approverType: "user" as "user" | "role",
+    approverId: "",
+    reason: "",
+    expiresAt: "",
+  });
   const [status, setStatus] = useState("all");
   const [caseId, setCaseId] = useState("all");
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -29,19 +50,12 @@ export default function ApprovalsPage() {
   const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
 
   useEffect(() => {
-    void Promise.all(
-      attachmentRelationships.map(async (relationship) => {
-        const file = await fileStorageService.getFileMetadata(relationship.fileId);
-        return file ? ([relationship.fileId, file] as const) : null;
-      }),
-    ).then((entries) =>
-      setMetadata(
-        Object.fromEntries(
-          entries.filter((entry): entry is readonly [string, StoredFileMetadata] => !!entry),
-        ),
+    setMetadata(
+      Object.fromEntries(
+        documents.map((document) => [document.id, toStoredFileMetadata(document)]),
       ),
     );
-  }, [attachmentRelationships]);
+  }, [documents]);
 
   const filtered = useMemo(
     () =>
@@ -67,20 +81,77 @@ export default function ApprovalsPage() {
       return;
     }
     const note = notes[approval.id]?.trim() ?? "";
-    void simulateAction(
-      () =>
-        decision === "approved"
-          ? approveRequest(approval.id, note)
-          : rejectRequest(approval.id, note),
-      decision === "approved" ? "Approval approved" : "Approval rejected",
-      `The request was ${decision}.`,
-    ).then(() => setNotes((current) => ({ ...current, [approval.id]: "" })));
+    void (
+      decision === "approved" ? approveRequest(approval.id, note) : rejectRequest(approval.id, note)
+    )
+      .then(() => setNotes((current) => ({ ...current, [approval.id]: "" })))
+      .catch((error: unknown) =>
+        window.alert(error instanceof Error ? error.message : "Unable to decide approval."),
+      );
+  };
+
+  const requestableCases = cases.filter(
+    (item) => item.workflowInstanceId && item.currentStageId && canPerformAction("approvals.request"),
+  );
+  const requestApproval = async () => {
+    const caseRecord = requestableCases.find((item) => item.id === requestForm.caseId);
+    if (!caseRecord?.workflowInstanceId || !caseRecord.currentStageId || !requestForm.approverId) {
+      window.alert("Select a case with an active workflow stage and an approver.");
+      return;
+    }
+    if (!requestForm.reason.trim()) {
+      window.alert("Enter the reason for this approval.");
+      return;
+    }
+    setCreating(true);
+    try {
+      await createApproval({
+        caseId: caseRecord.id,
+        workflowInstanceId: caseRecord.workflowInstanceId,
+        stageId: caseRecord.currentStageId,
+        title: requestForm.title.trim() || "Case approval request",
+        approver: { type: requestForm.approverType, id: requestForm.approverId },
+        reason: requestForm.reason.trim(),
+        expiresAt: requestForm.expiresAt
+          ? new Date(requestForm.expiresAt).toISOString()
+          : null,
+      });
+      setCreateOpen(false);
+      setRequestForm({
+        caseId: "",
+        title: "Case approval request",
+        approverType: "user",
+        approverId: "",
+        reason: "",
+        expiresAt: "",
+      });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to request approval.");
+    } finally {
+      setCreating(false);
+    }
   };
 
   if (!ready) return null;
 
   return (
-    <Shell breadcrumb={<Crumb parts={["Operations", "Approvals"]} />}>
+    <Shell
+      breadcrumb={<Crumb parts={["Operations", "Approvals"]} />}
+      actions={
+        canPerformAction("approvals.request") ? (
+          <PrimaryButton
+            disabled={requestableCases.length === 0}
+            onClick={() => {
+              const firstCase = requestableCases[0];
+              setRequestForm((form) => ({ ...form, caseId: firstCase?.id ?? "" }));
+              setCreateOpen(true);
+            }}
+          >
+            + Request approval
+          </PrimaryButton>
+        ) : null
+      }
+    >
       <div className="mx-auto max-w-[1100px] px-6 py-6">
         <div className="rise">
           <h1 className="text-2xl font-bold tracking-tight">Approvals</h1>
@@ -154,14 +225,7 @@ export default function ApprovalsPage() {
                       )}
                       metadata={metadata}
                       onView={(fileId) => {
-                        void fileStorageService
-                          .getFileMetadata(fileId)
-                          .then((file) => setPreviewFile(file))
-                          .catch((error) =>
-                            window.alert(
-                              error instanceof Error ? error.message : "Unable to open file.",
-                            ),
-                          );
+                        setPreviewFile(metadata[fileId] ?? null);
                       }}
                       emptyText="No supporting documents attached to this approval."
                     />
@@ -208,6 +272,86 @@ export default function ApprovalsPage() {
       </div>
       <Modal open={!!previewFile} title="File preview" onClose={() => setPreviewFile(null)}>
         <FilePreview file={previewFile} />
+      </Modal>
+      <Modal open={createOpen} title="Request approval" onClose={() => setCreateOpen(false)}>
+        <Field label="Case and current stage">
+          <Select
+            value={requestForm.caseId}
+            onChange={(event) => setRequestForm({ ...requestForm, caseId: event.target.value })}
+          >
+            {requestableCases.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.ref} · {item.title}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Title">
+          <TextInput
+            value={requestForm.title}
+            onChange={(event) => setRequestForm({ ...requestForm, title: event.target.value })}
+          />
+        </Field>
+        <Field label="Approver type">
+          <Select
+            value={requestForm.approverType}
+            onChange={(event) => {
+              const approverType = event.target.value as "user" | "role";
+              setRequestForm({ ...requestForm, approverType, approverId: "" });
+            }}
+          >
+            <option value="user">User</option>
+            <option value="role">Role</option>
+          </Select>
+        </Field>
+        <Field label="Approver">
+          <Select
+            value={requestForm.approverId}
+            onChange={(event) => setRequestForm({ ...requestForm, approverId: event.target.value })}
+          >
+            <option value="">Select an approver</option>
+            {requestForm.approverType === "user"
+              ? users.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.name}
+                  </option>
+                ))
+              : roles.map((role) => (
+                  <option key={role.id} value={role.id}>
+                    {role.name}
+                  </option>
+                ))}
+          </Select>
+        </Field>
+        <Field label="Reason">
+          <TextArea
+            value={requestForm.reason}
+            onChange={(event) => setRequestForm({ ...requestForm, reason: event.target.value })}
+            placeholder="Explain why this approval is required"
+          />
+        </Field>
+        <Field label="Expires at (optional)">
+          <TextInput
+            type="datetime-local"
+            value={requestForm.expiresAt}
+            onChange={(event) => setRequestForm({ ...requestForm, expiresAt: event.target.value })}
+          />
+        </Field>
+        <div className="flex justify-end gap-2">
+          <button
+            onClick={() => setCreateOpen(false)}
+            disabled={creating}
+            className="px-3 py-2 text-sm text-muted"
+          >
+            Cancel
+          </button>
+          <PrimaryButton
+            disabled={creating || !requestForm.caseId || !requestForm.approverId || !requestForm.reason.trim()}
+            onClick={() => void requestApproval()}
+          >
+            {creating ? "Requesting..." : "Request approval"}
+          </PrimaryButton>
+        </div>
       </Modal>
     </Shell>
   );

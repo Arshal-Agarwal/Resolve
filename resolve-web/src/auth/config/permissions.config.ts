@@ -26,6 +26,7 @@ export const PERMISSION_CATALOG: readonly Permission[] = [
   "workflows.edit",
   "workflows.manage",
   "approvals.view",
+  "approvals.request",
   "approvals.approve",
   "approvals.reject",
   "documents.view",

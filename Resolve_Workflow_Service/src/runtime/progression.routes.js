@@ -13,5 +13,12 @@ router.post(
     validation.validateStageAdvance,
     asyncHandler(controller.advanceStage)
 );
+router.post(
+    "/cases/:caseId/lifecycle-eligibility",
+    authenticateCaseManagement,
+    validation.validateCaseId,
+    validation.validateLifecycleEligibility,
+    asyncHandler(controller.checkLifecycleEligibility)
+);
 
 module.exports = { router };

@@ -15,7 +15,7 @@ describe("environment configuration", () => {
   it("loads PostgreSQL and local Kafka-disabled defaults", () => {
     const config = loadConfig(baseEnvironment);
 
-    expect(config.PORT).toBe(3000);
+    expect(config.PORT).toBe(3002);
     expect(config.SERVICE_NAME).toBe("audit-service");
     expect(config.KAFKA_ENABLED).toBe(false);
     expect(config.KAFKA_FROM_BEGINNING).toBe(true);

@@ -63,6 +63,42 @@ paths:
           description: Workflow instance not found
         "409":
           description: Stage gate is incomplete, operation conflicts, or case version already advanced
+  /internal/v1/cases/{caseId}/lifecycle-eligibility:
+    post:
+      summary: Check workflow eligibility for a case lifecycle transition
+      description: Internal service contract for Case Management. Requires a short-lived Case Management service JWT and fails closed if workflow runtime cannot evaluate the gate.
+      parameters:
+        - in: path
+          name: caseId
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/internalLifecycleEligibility"
+      responses:
+        "200":
+          description: The workflow permits the requested lifecycle transition
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eligible]
+                properties:
+                  eligible:
+                    type: boolean
+        "400":
+          description: Invalid internal request
+        "401":
+          description: Missing or invalid service token
+        "403":
+          description: Caller is not Case Management
+        "409":
+          description: The workflow instance or its gates do not permit the transition
   /internal/v1/document-resources/{resourceType}/{resourceId}:
     get:
       summary: Resolve a tenant-bound document association target
@@ -947,6 +983,22 @@ components:
           type: string
           minLength: 1
           maxLength: 4000
+    internalLifecycleEligibility:
+      type: object
+      required: [caseId, organizationId, workflowId, targetLifecycleState]
+      properties:
+        caseId:
+          type: string
+          format: uuid
+        organizationId:
+          type: string
+          format: uuid
+        workflowId:
+          type: string
+          format: uuid
+        targetLifecycleState:
+          type: string
+          enum: [REVIEW, APPROVED, REJECTED, RESOLVED]
     stageGate:
       type: object
       nullable: true

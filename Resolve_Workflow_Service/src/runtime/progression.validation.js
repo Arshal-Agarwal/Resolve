@@ -11,6 +11,12 @@ const stageAdvanceSchema = z.object({
     expectedCaseVersion: z.number().int().positive(),
     convictionNote: z.string().trim().min(1).max(4000)
 }).strict();
+const lifecycleEligibilitySchema = z.object({
+    caseId: uuid,
+    organizationId: uuid,
+    workflowId: uuid,
+    targetLifecycleState: z.enum(["REVIEW", "APPROVED", "REJECTED", "RESOLVED"])
+}).strict();
 
 function validationError(error) {
     return new HttpError(400, "WORKFLOW_ADVANCE_VALIDATION_ERROR", "Request validation failed",
@@ -47,4 +53,16 @@ function validateStageAdvance(req, res, next) {
     return next();
 }
 
-module.exports = { validateCaseId, validateStageAdvance };
+function validateLifecycleEligibility(req, res, next) {
+    const parsed = lifecycleEligibilitySchema.safeParse(req.body);
+    if (!parsed.success) {
+        return next(validationError(parsed.error));
+    }
+    if (parsed.data.caseId !== req.params.caseId) {
+        return next(new HttpError(400, "WORKFLOW_ADVANCE_VALIDATION_ERROR", "Case ID must match the route"));
+    }
+    req.validatedBody = parsed.data;
+    return next();
+}
+
+module.exports = { validateCaseId, validateStageAdvance, validateLifecycleEligibility };

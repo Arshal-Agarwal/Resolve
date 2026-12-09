@@ -12,7 +12,16 @@ const { pool } = require('./db/pool');
 const { checkRevocationStore } = require('./security/revocation');
 const app = express();
 const swaggerDocument = YAML.load(path.join(__dirname, '..', 'openapi.yaml'));
-app.use(cors());
+const allowedOrigins = (process.env.WEB_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+app.use(cors({
+  origin: allowedOrigins,
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key', 'X-Idempotency-Key', 'X-Request-Id', 'X-Resolve-Client'],
+}));
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 app.use(express.json({ limit: '1mb' }));
 app.use((req, res, next) => {

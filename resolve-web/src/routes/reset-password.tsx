@@ -4,7 +4,7 @@ import { useAuth } from "@/lib/auth-context";
 
 export const Route = createFileRoute("/reset-password")({
   validateSearch: (search: Record<string, unknown>) => ({
-    token: typeof search.token === "string" ? search.token : "",
+    token: typeof search["token"] === "string" ? search["token"] : "",
   }),
   component: ResetPasswordPage,
 });
@@ -91,7 +91,11 @@ function ResetPasswordPage() {
           </button>
         </form>
         {message && (
-          <Link to="/login" className="mt-5 inline-block text-sm text-cyan-200">
+          <Link
+            to="/login"
+            search={{ redirect: "" }}
+            className="mt-5 inline-block text-sm text-cyan-200"
+          >
             Continue to sign in
           </Link>
         )}

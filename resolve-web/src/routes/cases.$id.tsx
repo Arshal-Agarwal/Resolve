@@ -25,9 +25,11 @@ import { FileUpload } from "@/components/files/FileUpload";
 import { FileAttachmentList } from "@/components/files/FileAttachmentList";
 import { FilePreview } from "@/components/files/FilePreview";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
-import type { StoredFileMetadata } from "@/types/file.types";
-import { fileStorageService } from "@/services/fileStorageService";
+import { toStoredFileMetadata, type StoredFileMetadata } from "@/types/file.types";
 import { useAuthorization } from "@/auth/context/AuthContext";
+import { newIdempotencyKey } from "@/services/backendApi";
+import { getCaseAuditTimeline } from "@/services/auditApi";
+import { useAuth } from "@/lib/auth-context";
 
 export const Route = createFileRoute("/cases/$id")({
   head: () => ({
@@ -165,7 +167,7 @@ const TABS: { key: TabKey; label: string }[] = [
 // ---------------------------------------------------------------------------
 
 function CommentsTab({ caseId }: { caseId: string }) {
-  const { comments, addComment, addAuditEvent } = useResolve();
+  const { comments, addComment } = useResolve();
   const [body, setBody] = useState("");
 
   const caseComments = useMemo(
@@ -176,18 +178,15 @@ function CommentsTab({ caseId }: { caseId: string }) {
     [comments, caseId],
   );
 
-  const submit = () => {
+  const submit = async () => {
     const text = body.trim();
     if (!text) return;
-    addComment(caseId, "R. Okafor", text);
-    addAuditEvent(
-      caseId,
-      "R. Okafor",
-      "Comment added",
-      "comment",
-      text.length > 60 ? `${text.slice(0, 60)}…` : text,
-    );
-    setBody("");
+    try {
+      await addComment(caseId, "", text);
+      setBody("");
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to add comment.");
+    }
   };
 
   const renderThread = (parentId: string | null, depth: number) => {
@@ -259,15 +258,46 @@ function CommentsTab({ caseId }: { caseId: string }) {
 // ---------------------------------------------------------------------------
 
 function AuditTab({ caseId }: { caseId: string }) {
-  const { auditEvents } = useResolve();
+  const { users } = useResolve();
+  const { accessToken } = useAuth();
+  const [events, setEvents] = useState<ReturnType<typeof mapAuditRecord>[]>([]);
+  const [page, setPage] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
-  const events = useMemo(
-    () =>
-      auditEvents
-        .filter((e) => e.caseId === caseId)
-        .sort((a, b) => +new Date(a.timestamp) - +new Date(b.timestamp)),
-    [auditEvents, caseId],
-  );
+  useEffect(() => {
+    if (!accessToken) {
+      setLoadError("Your session has expired. Sign in again.");
+      return;
+    }
+    const controller = new AbortController();
+    if (page === 0) setEvents([]);
+    setLoading(true);
+    setLoadError(null);
+    void getCaseAuditTimeline(
+      caseId,
+      { page, size: 50, sort: "timestamp,asc" },
+      accessToken,
+      controller.signal,
+    )
+      .then((response) => {
+        const pageEvents = response.content.map((record) =>
+          mapAuditRecord(record, users),
+        );
+        setEvents((current) => (page === 0 ? pageEvents : [...current, ...pageEvents]));
+        setTotalPages(response.totalPages);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setLoadError(error instanceof Error ? error.message : "Unable to load case activity.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [accessToken, caseId, page, reloadTick, users]);
 
   return (
     <div
@@ -280,7 +310,16 @@ function AuditTab({ caseId }: { caseId: string }) {
         </p>
       </div>
       <div className="px-4 py-4">
-        {events.length === 0 ? (
+        {loading && page === 0 ? (
+          <p className="text-sm text-muted text-center py-10">Loading case activity...</p>
+        ) : loadError ? (
+          <div className="text-center py-8">
+            <p className="text-sm text-danger">{loadError}</p>
+            <PrimaryButton className="mt-3" onClick={() => setReloadTick((value) => value + 1)}>
+              Retry
+            </PrimaryButton>
+          </div>
+        ) : events.length === 0 ? (
           <p className="text-sm text-muted text-center py-10">No activity recorded yet.</p>
         ) : (
           <div className="relative">
@@ -306,9 +345,47 @@ function AuditTab({ caseId }: { caseId: string }) {
             </div>
           </div>
         )}
+        {events.length > 0 && page + 1 < totalPages && (
+          <div className="mt-5 flex justify-center">
+            <PrimaryButton
+              disabled={loading}
+              onClick={() => setPage((current) => current + 1)}
+            >
+              {loading ? "Loading..." : "Load more activity"}
+            </PrimaryButton>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+function mapAuditRecord(
+  record: {
+    id: string;
+    actorId: string | null;
+    action: string;
+    resourceType: string;
+    resourceId: string;
+    caseId: string | null;
+    details: unknown;
+    timestamp: string;
+  },
+  users: ReturnType<typeof useResolve>["users"],
+) {
+  return {
+    id: record.id,
+    caseId: record.caseId ?? "",
+    actor: users.find((user) => user.id === record.actorId)?.name || record.actorId || "System",
+    action: record.action,
+    resourceType: record.resourceType,
+    resourceId: record.resourceId,
+    details:
+      typeof record.details === "string"
+        ? record.details
+        : JSON.stringify(record.details ?? ""),
+    timestamp: record.timestamp,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -322,13 +399,10 @@ function DocumentsTab({ caseId }: { caseId: string }) {
     cases,
     workflows,
     attachmentRelationships,
-    addAttachment,
     removeAttachment,
-    addDocument,
-    addAuditEvent,
   } = useResolve();
   const { canEditRecord, canPerformAction } = useAuthorization();
-  const { save } = useFileAttachments();
+  const { upload } = useFileAttachments();
   const [uploadOpen, setUploadOpen] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [processing, setProcessing] = useState(false);
@@ -336,19 +410,12 @@ function DocumentsTab({ caseId }: { caseId: string }) {
   const [metadata, setMetadata] = useState<Record<string, StoredFileMetadata>>({});
 
   useEffect(() => {
-    void Promise.all(
-      attachmentRelationships.map(async (relationship) => {
-        const file = await fileStorageService.getFileMetadata(relationship.fileId);
-        return file ? ([relationship.fileId, file] as const) : null;
-      }),
-    ).then((entries) => {
-      setMetadata(
-        Object.fromEntries(
-          entries.filter((entry): entry is readonly [string, StoredFileMetadata] => !!entry),
-        ),
-      );
-    });
-  }, [attachmentRelationships]);
+    setMetadata(
+      Object.fromEntries(
+        documents.map((document) => [document.id, toStoredFileMetadata(document)]),
+      ),
+    );
+  }, [documents]);
 
   const caseTaskIds = new Set(
     tasks.filter((task) => task.caseId === caseId).map((task) => task.id),
@@ -408,24 +475,8 @@ function DocumentsTab({ caseId }: { caseId: string }) {
     setProcessing(true);
     try {
       for (const file of selectedFiles) {
-        const record = await save(file);
-        addAttachment(record.id, "case", caseId);
-        addDocument(
-          caseId,
-          record.originalName,
-          record.mimeType,
-          record.size,
-          "R. Okafor",
-          record.id,
-        );
+        await upload(file, "case", caseId);
       }
-      addAuditEvent(
-        caseId,
-        "R. Okafor",
-        "Documents uploaded",
-        "document",
-        `${selectedFiles.length} supporting file(s)`,
-      );
       setSelectedFiles([]);
       setUploadOpen(false);
     } catch (error) {
@@ -457,15 +508,12 @@ function DocumentsTab({ caseId }: { caseId: string }) {
                 metadata={metadata}
                 onRemove={(relationship) => {
                   if (!window.confirm("Remove this attachment from the case?")) return;
-                  void removeAttachment(relationship.id);
+                  void removeAttachment(relationship.id).catch((error: unknown) =>
+                    window.alert(error instanceof Error ? error.message : "Unable to unlink document."),
+                  );
                 }}
                 onView={(fileId) => {
-                  void fileStorageService
-                    .getFileMetadata(fileId)
-                    .then((file) => setPreviewFile(file))
-                    .catch((error) =>
-                      window.alert(error instanceof Error ? error.message : "Unable to open file."),
-                    );
+                  setPreviewFile(metadata[fileId] ?? null);
                 }}
                 emptyText="No files uploaded directly to this case."
               />
@@ -481,15 +529,12 @@ function DocumentsTab({ caseId }: { caseId: string }) {
                 metadata={metadata}
                 onRemove={(relationship) => {
                   if (!window.confirm("Remove this attachment from the task?")) return;
-                  void removeAttachment(relationship.id);
+                  void removeAttachment(relationship.id).catch((error: unknown) =>
+                    window.alert(error instanceof Error ? error.message : "Unable to unlink document."),
+                  );
                 }}
                 onView={(fileId) => {
-                  void fileStorageService
-                    .getFileMetadata(fileId)
-                    .then((file) => setPreviewFile(file))
-                    .catch((error) =>
-                      window.alert(error instanceof Error ? error.message : "Unable to open file."),
-                    );
+                  setPreviewFile(metadata[fileId] ?? null);
                 }}
                 emptyText="No task files associated with this case."
               />
@@ -504,12 +549,7 @@ function DocumentsTab({ caseId }: { caseId: string }) {
                 relationships={workflowRelationships}
                 metadata={metadata}
                 onView={(fileId) => {
-                  void fileStorageService
-                    .getFileMetadata(fileId)
-                    .then((file) => setPreviewFile(file))
-                    .catch((error) =>
-                      window.alert(error instanceof Error ? error.message : "Unable to open file."),
-                    );
+                  setPreviewFile(metadata[fileId] ?? null);
                 }}
                 emptyText="No workflow documents associated with this case."
               />
@@ -525,15 +565,12 @@ function DocumentsTab({ caseId }: { caseId: string }) {
                 metadata={metadata}
                 onRemove={(relationship) => {
                   if (!window.confirm("Remove this document attachment?")) return;
-                  void removeAttachment(relationship.id);
+                  void removeAttachment(relationship.id).catch((error: unknown) =>
+                    window.alert(error instanceof Error ? error.message : "Unable to unlink document."),
+                  );
                 }}
                 onView={(fileId) => {
-                  void fileStorageService
-                    .getFileMetadata(fileId)
-                    .then((file) => setPreviewFile(file))
-                    .catch((error) =>
-                      window.alert(error instanceof Error ? error.message : "Unable to open file."),
-                    );
+                  setPreviewFile(metadata[fileId] ?? null);
                 }}
                 emptyText="No document records for this case."
               />
@@ -574,26 +611,19 @@ function DocumentsTab({ caseId }: { caseId: string }) {
 // ---------------------------------------------------------------------------
 
 function ApprovalsTab({ caseId }: { caseId: string }) {
-  const { approvals, approveRequest, rejectRequest, addAuditEvent, attachmentRelationships } =
+  const { approvals, documents, approveRequest, rejectRequest, attachmentRelationships } =
     useResolve();
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [metadata, setMetadata] = useState<Record<string, StoredFileMetadata>>({});
   const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
 
   useEffect(() => {
-    void Promise.all(
-      attachmentRelationships.map(async (relationship) => {
-        const file = await fileStorageService.getFileMetadata(relationship.fileId);
-        return file ? ([relationship.fileId, file] as const) : null;
-      }),
-    ).then((entries) =>
-      setMetadata(
-        Object.fromEntries(
-          entries.filter((entry): entry is readonly [string, StoredFileMetadata] => !!entry),
-        ),
+    setMetadata(
+      Object.fromEntries(
+        documents.map((document) => [document.id, toStoredFileMetadata(document)]),
       ),
     );
-  }, [attachmentRelationships]);
+  }, [documents]);
 
   const caseApprovals = useMemo(
     () =>
@@ -603,18 +633,15 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
     [approvals, caseId],
   );
 
-  const decide = (a: ApprovalRequest, decision: "approved" | "rejected") => {
+  const decide = async (a: ApprovalRequest, decision: "approved" | "rejected") => {
     const note = (notes[a.id] ?? "").trim();
-    if (decision === "approved") approveRequest(a.id, note);
-    else rejectRequest(a.id, note);
-    addAuditEvent(
-      caseId,
-      "R. Okafor",
-      decision === "approved" ? "Approval approved" : "Approval rejected",
-      "approval",
-      note || (decision === "approved" ? "Approved without notes" : "Rejected without notes"),
-    );
-    setNotes((n) => ({ ...n, [a.id]: "" }));
+    try {
+      if (decision === "approved") await approveRequest(a.id, note);
+      else await rejectRequest(a.id, note);
+      setNotes((n) => ({ ...n, [a.id]: "" }));
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to decide approval.");
+    }
   };
 
   return (
@@ -663,14 +690,7 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
                         )}
                         metadata={metadata}
                         onView={(fileId) => {
-                          void fileStorageService
-                            .getFileMetadata(fileId)
-                            .then((file) => setPreviewFile(file))
-                            .catch((error) =>
-                              window.alert(
-                                error instanceof Error ? error.message : "Unable to open file.",
-                              ),
-                            );
+                          setPreviewFile(metadata[fileId] ?? null);
                         }}
                         emptyText="No supporting documents attached to this approval."
                       />
@@ -725,13 +745,11 @@ function CaseDetail() {
     workflows,
     cases,
     comments,
-    auditEvents,
     documents,
     approvals,
     updateCase,
     deleteCase,
     toggleNode,
-    addAuditEvent,
     ready,
   } = useResolve();
   const { canEditRecord, canPerformAction } = useAuthorization();
@@ -743,6 +761,7 @@ function CaseDetail() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [stageAdvance, setStageAdvance] = useState<{ targetIndex: number } | null>(null);
   const [stageConviction, setStageConviction] = useState("");
+  const [stageIdempotencyKey, setStageIdempotencyKey] = useState("");
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
 
   const [form, setForm] = useState({
@@ -777,19 +796,23 @@ function CaseDetail() {
     setEditModal(true);
   };
 
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (!form.title.trim()) return;
     if (!canEditRecord(caseRecord)) {
       window.alert("You do not have permission to edit this case.");
       return;
     }
-    updateCase(caseRecord.id, {
-      title: form.title,
-      summary: form.summary,
-      priority: form.priority as CaseRecord["priority"],
-      owner: form.owner,
-    });
-    setEditModal(false);
+    try {
+      await updateCase(caseRecord.id, {
+        title: form.title,
+        summary: form.summary,
+        priority: form.priority as CaseRecord["priority"],
+        owner: form.owner,
+      });
+      setEditModal(false);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to update case.");
+    }
   };
 
   const advanceStage = (dir: 1 | -1) => {
@@ -797,38 +820,30 @@ function CaseDetail() {
     const newIdx = caseRecord.stageIndex + dir;
     if (newIdx < 0 || newIdx >= workflow.stages.length) return;
 
-    if (dir === 1) {
-      setStageConviction("");
-      setStageAdvance({ targetIndex: newIdx });
-      return;
-    }
-
-    updateCase(caseRecord.id, { stageIndex: newIdx });
+    if (dir !== 1) return;
+    setStageConviction("");
+    setStageIdempotencyKey(newIdempotencyKey());
+    setStageAdvance({ targetIndex: newIdx });
   };
 
-  const confirmStageAdvance = () => {
+  const confirmStageAdvance = async () => {
     if (!workflow || !stageAdvance || !stageConviction.trim()) return;
-    const completedStage = workflow.stages[caseRecord.stageIndex];
-    const targetStage = workflow.stages[stageAdvance.targetIndex];
-
-    updateCase(caseRecord.id, {
-      stageIndex: stageAdvance.targetIndex,
-      stageConviction: stageConviction.trim(),
-    });
-    addAuditEvent(
-      caseRecord.id,
-      "R. Okafor",
-      "Stage approved",
-      "stage",
-      `${completedStage?.name ?? "Stage"} marked complete and moved to ${targetStage?.name ?? "next stage"}. Conviction: ${stageConviction.trim()}`,
-    );
-    setStageAdvance(null);
-    setStageConviction("");
+    try {
+      await updateCase(caseRecord.id, {
+        stageIndex: stageAdvance.targetIndex,
+        stageConviction: stageConviction.trim(),
+        stageIdempotencyKey,
+      });
+      setStageAdvance(null);
+      setStageConviction("");
+      setStageIdempotencyKey("");
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to advance workflow.");
+    }
   };
 
   // Counts for tab badges
   const commentCount = comments.filter((c) => c.caseId === caseRecord.id).length;
-  const auditCount = auditEvents.filter((e) => e.caseId === caseRecord.id).length;
   const docCount = documents.filter((d) => d.caseId === caseRecord.id).length;
   const pendingApprovals = approvals.filter(
     (a) => a.caseId === caseRecord.id && a.status === "pending",
@@ -839,7 +854,7 @@ function CaseDetail() {
       case "comments":
         return commentCount;
       case "audit":
-        return auditCount;
+        return null;
       case "documents":
         return docCount;
       case "approvals":
@@ -858,7 +873,11 @@ function CaseDetail() {
             value={caseRecord.status}
             disabled={!canEditRecord(caseRecord)}
             onChange={(e) =>
-              updateCase(caseRecord.id, { status: e.target.value as CaseRecord["status"] })
+              void updateCase(caseRecord.id, {
+                status: e.target.value as CaseRecord["status"],
+              }).catch((error: unknown) =>
+                window.alert(error instanceof Error ? error.message : "Unable to update case status."),
+              )
             }
             className="rounded-lg border border-border bg-white/70 px-2.5 py-1.5 text-sm outline-none"
           >
@@ -870,7 +889,7 @@ function CaseDetail() {
           {canEditRecord(caseRecord) && <GhostButton onClick={openEdit}>Edit</GhostButton>}
           {canPerformAction("cases.delete", caseRecord.organizationId) &&
             canEditRecord(caseRecord) && (
-              <DangerButton onClick={() => setConfirmDelete(true)}>Delete case</DangerButton>
+              <DangerButton onClick={() => setConfirmDelete(true)}>Archive case</DangerButton>
             )}
         </>
       }
@@ -1018,13 +1037,6 @@ function CaseDetail() {
                     </div>
                     <div className="ml-auto flex items-center gap-2">
                       <button
-                        onClick={() => advanceStage(-1)}
-                        disabled={caseRecord.stageIndex === 0}
-                        className="text-[11px] font-mono text-muted hover:text-foreground px-2 py-1 rounded disabled:opacity-30 disabled:hover:text-muted bg-foreground/5 hover:bg-foreground/10 transition-colors"
-                      >
-                        ← Prev stage
-                      </button>
-                      <button
                         onClick={() => advanceStage(1)}
                         disabled={caseRecord.stageIndex === workflow.stages.length - 1}
                         className="text-[11px] font-mono text-primary hover:text-primary px-2 py-1 rounded disabled:opacity-30 disabled:hover:text-primary bg-primary/10 hover:bg-primary/20 transition-colors"
@@ -1124,7 +1136,10 @@ function CaseDetail() {
             value={stageConviction}
             autoFocus
             placeholder="Explain why this stage is complete and provide the decision rationale..."
-            onChange={(event) => setStageConviction(event.target.value)}
+            onChange={(event) => {
+              setStageConviction(event.target.value);
+              setStageIdempotencyKey(newIdempotencyKey());
+            }}
           />
         </Field>
         {stageAdvance && workflow && (
@@ -1155,10 +1170,10 @@ function CaseDetail() {
       </Modal>
 
       {/* Delete modal */}
-      <Modal open={confirmDelete} title="Delete case" onClose={() => setConfirmDelete(false)}>
+      <Modal open={confirmDelete} title="Archive case" onClose={() => setConfirmDelete(false)}>
         <p className="text-sm text-muted">
-          Deleting case <span className="text-foreground font-medium">{caseRecord.ref}</span> cannot
-          be undone.
+          Archive case <span className="text-foreground font-medium">{caseRecord.ref}</span>? Its
+          workflow history and associated documents are retained.
         </p>
         <div className="flex justify-end gap-2 pt-1">
           <GhostButton onClick={() => setConfirmDelete(false)}>Cancel</GhostButton>
@@ -1171,12 +1186,15 @@ function CaseDetail() {
                 window.alert("You do not have permission to delete this case.");
                 return;
               }
-              deleteCase(caseRecord.id);
-              navigate({ to: "/cases" });
+              void deleteCase(caseRecord.id)
+                .then(() => navigate({ to: "/cases" }))
+                .catch((error: unknown) =>
+                  window.alert(error instanceof Error ? error.message : "Unable to archive case."),
+                );
             }}
             className="px-3.5 py-2 rounded-lg text-sm font-semibold bg-danger text-primary-foreground hover:bg-danger/90"
           >
-            Delete
+            Archive
           </button>
         </div>
       </Modal>

@@ -1,67 +1,35 @@
-# Resolve Local File Storage
+# Resolve Document Service Storage
 
-## Architecture overview
+Resolve's production document and attachment flows use the authenticated Document
+Service API. File binaries are not stored in `localStorage` or IndexedDB.
 
-Resolve keeps prototype metadata in `localStorage` and stores actual file binaries in IndexedDB. Attachment relationships connect entities to a single stored file record.
+## Architecture
 
-## Why IndexedDB
+- Uploads send the binary and association context to the Document Service.
+- Document metadata and associations are read from the service-backed provider.
+- Unlinking removes one association; archiving a document is a service operation.
+- Preview and download request a service URL and load the returned file content.
+- The service owns binary storage, versions, checksums, and scan state.
 
-IndexedDB persists binary `Blob`/`File` data in the browser, avoids storing large base64 strings in `localStorage`, supports refresh and browser-profile persistence, and provides quota/error handling.
+Supported association contexts are `document`, `case`, `case_task`,
+`workflow_task`, `workflow`, and `approval`.
 
-## Storage structure
+## UI behavior
 
-- Database: `resolve_prototype_storage`
-- Object store: `files`
-- Key path: `id`
+The shared file components provide upload selection, metadata display, preview,
+download, and unlink operations. Upload and archive actions are available from
+the Documents, Cases, Tasks, Workflows, and Approvals screens where relevant.
+Mutation failures are surfaced through the application's error notification
+state; file previews also display request failures.
 
-Each file record contains `id`, `originalName`, `mimeType`, `size`, `uploadedAt`, `lastModified`, `storageType`, and `blob`.
+Archived or scan-blocked downloads are rejected by the Document Service. The
+frontend does not fall back to a browser-local copy.
 
-## Attachment relationships
+## Integration requirements
 
-Relationships are persisted in the Resolve prototype store under `attachmentRelationships`. Each relationship contains `id`, `fileId`, `entityType`, `entityId`, `uploadedAt`, `uploadedBy`, and optional `description`.
-
-Supported entity types are `document`, `case`, `case_task`, `workflow_task`, `workflow`, and `approval`. A file is stored once and can be referenced by multiple entities.
-
-## Upload flow
-
-The shared `FileUpload` component validates empty files, duplicate selections, and the 25 MB default size limit. Valid files are saved through `fileStorageService.saveFile()` and relationships or document records are then added to Resolve state.
-
-## Viewing
-
-PDF files use an embedded browser viewer. Images use an image preview. Text files are displayed as readable text. Unsupported formats show `Preview unavailable — download to open this file.` SVG and arbitrary HTML are not rendered as application content.
-
-## Download
-
-Downloads retrieve the actual `Blob` from IndexedDB and use the original filename.
-
-## Removal and cleanup
-
-Removing an attachment removes only its relationship. A binary is deleted from IndexedDB only by the safe orphan cleanup path when no attachment or document relationship remains. Deleting a document or entity removes its relationships; shared binaries remain while another relationship references them.
-
-## Supported modules
-
-- Document Management
-- Case creation, editing, and detail
-- Case task creation and editing
-- Workflow task creation and editing
-- Workflow-level supporting documents
-- Approval supporting documents
-- Workflow documents visible on the related case page
-
-## Testing
-
-1. Upload a PDF in Documents and verify the document row.
-2. Refresh and open or download the file.
-3. Create a case with supporting files.
-4. Add and remove case attachments.
-5. Create or edit a case task and workflow task with supporting files.
-6. Refresh and verify relationships remain visible.
-7. Remove one entity association and confirm other references remain intact.
-
-## Known limitations
-
-Storage is scoped to the current browser profile and origin. Clearing browser storage removes IndexedDB and prototype metadata. Browser-local storage is not a backup or shared backend.
-
-## Future backend integration
-
-Replace IndexedDB writes with signed upload/download API operations, persist relationships in the backend, use server-side malware/type validation, and continue to keep binary bodies out of metadata and `localStorage`.
+- Configure the authenticated Document Service URL using `VITE_DOCUMENT_API_URL`.
+- The service's redirect to a signed object-storage URL must be permitted by the
+  deployment's browser CORS policy.
+- Browser-level upload, preview, download, scan-gating, and shared-association
+  checks require a running backend and object store; a frontend build alone does
+  not verify those flows.

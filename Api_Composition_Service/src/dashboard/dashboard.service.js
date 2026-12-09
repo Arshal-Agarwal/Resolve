@@ -88,8 +88,7 @@ function createDashboardService({ config, httpClient, healthService }) {
                         apiUrl("audit", "/api/v1/audit", {
                             page: 0,
                             size: 8,
-                            sortBy: "timestamp",
-                            sortDirection: "desc"
+                            sort: "timestamp,desc"
                         }),
                         { accessToken: token }
                     );

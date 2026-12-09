@@ -83,7 +83,7 @@ function optionalHttpUrl(name) {
 
 module.exports = {
     nodeEnv: process.env.NODE_ENV || "development",
-    port: positiveInteger("PORT", 3002),
+    port: positiveInteger("PORT", 3003),
     databaseUrl,
     jwtJwksUrl: requiredHttpUrl("JWT_JWKS_URL"),
     jwtIssuer: required("JWT_ISSUER"),

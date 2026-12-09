@@ -79,7 +79,11 @@ function ForgotPasswordPage() {
             {loading ? "Submitting…" : "Send reset link"}
           </button>
         </form>
-        <Link to="/login" className="mt-5 inline-block text-sm text-cyan-200 hover:text-cyan-100">
+        <Link
+          to="/login"
+          search={{ redirect: "" }}
+          className="mt-5 inline-block text-sm text-cyan-200 hover:text-cyan-100"
+        >
           Back to sign in
         </Link>
       </section>

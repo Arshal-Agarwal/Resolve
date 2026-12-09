@@ -48,35 +48,43 @@ function WorkflowsPage() {
     setOpen(true);
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!form.name.trim()) return;
     if (editing) {
       if (!canPerformAction("workflows.edit", editing.organizationId)) {
         window.alert("You do not have permission to edit this workflow.");
         return;
       }
-      updateWorkflow(editing.id, {
-        name: form.name,
-        description: form.description,
-        status: form.status as Workflow["status"],
-      });
-      setOpen(false);
+      try {
+        await updateWorkflow(editing.id, {
+          name: form.name,
+          description: form.description,
+          status: form.status as Workflow["status"],
+        });
+        setOpen(false);
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : "Unable to update workflow.");
+      }
       return;
     }
     if (!canPerformAction("workflows.create")) {
       window.alert("You do not have permission to create workflows.");
       return;
     }
-    const wf = createWorkflow({
-      name: form.name,
-      description: form.description,
-      status: form.status as Workflow["status"],
-      ...(currentUser?.organizationId ? { organizationId: currentUser.organizationId } : {}),
-      ...(currentUser?.id ? { createdBy: currentUser.id, assignedUserId: currentUser.id } : {}),
-      relatedUserIds: currentUser ? [currentUser.id] : [],
-    });
-    setOpen(false);
-    navigate({ to: "/workflows/$id", params: { id: wf.id } });
+    try {
+      const wf = await createWorkflow({
+        name: form.name,
+        description: form.description,
+        status: form.status as Workflow["status"],
+        ...(currentUser?.organizationId ? { organizationId: currentUser.organizationId } : {}),
+        ...(currentUser?.id ? { createdBy: currentUser.id, assignedUserId: currentUser.id } : {}),
+        relatedUserIds: currentUser ? [currentUser.id] : [],
+      });
+      setOpen(false);
+      navigate({ to: "/workflows/$id", params: { id: wf.id } });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to create workflow.");
+    }
   };
 
   return (
@@ -201,8 +209,8 @@ function WorkflowsPage() {
 
       <Modal open={!!confirm} title="Delete workflow" onClose={() => setConfirm(null)}>
         <p className="text-sm text-muted">
-          Deleting <span className="text-foreground font-medium">{confirm?.name}</span> also removes
-          every case running on it. This cannot be undone.
+          Archive <span className="text-foreground font-medium">{confirm?.name}</span>? Existing
+          cases retain their pinned workflow version.
         </p>
         <div className="flex justify-end gap-2 pt-1">
           <button
@@ -214,15 +222,19 @@ function WorkflowsPage() {
           <button
             onClick={() => {
               if (confirm && canPerformAction("workflows.manage", confirm.organizationId)) {
-                deleteWorkflow(confirm.id);
+                void deleteWorkflow(confirm.id)
+                  .then(() => setConfirm(null))
+                  .catch((error: unknown) =>
+                    window.alert(error instanceof Error ? error.message : "Unable to archive workflow."),
+                  );
               } else if (confirm) {
                 window.alert("You do not have permission to delete this workflow.");
+                setConfirm(null);
               }
-              setConfirm(null);
             }}
             className="px-3.5 py-2 rounded-lg text-sm font-semibold bg-danger text-primary-foreground hover:bg-danger/90"
           >
-            Delete
+            Archive
           </button>
         </div>
       </Modal>

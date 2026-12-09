@@ -23,7 +23,7 @@ import { useAuthorization } from "@/auth/context/AuthContext";
 import { searchResolve, type GlobalSearchResponse } from "@/services/globalSearchService";
 
 const NOTIFICATION_API_URL = (
-  import.meta.env.VITE_NOTIFICATION_API_URL || "http://localhost:3007"
+  import.meta.env["VITE_NOTIFICATION_API_URL"] || "http://localhost:3007"
 ).replace(/\/$/, "");
 
 interface InboxNotification {
@@ -89,14 +89,13 @@ function NotificationBell() {
       const body = (await response.json()) as NotificationPage & {
         error?: { message?: string };
       };
-      if (!response.ok) throw new Error(body.error?.message || "Notifications could not be loaded.");
+      if (!response.ok)
+        throw new Error(body.error?.message || "Notifications could not be loaded.");
       setNotifications(body.content);
       setUnreadCount(body.unreadCount);
     } catch (requestError) {
       setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Notifications could not be loaded.",
+        requestError instanceof Error ? requestError.message : "Notifications could not be loaded.",
       );
     } finally {
       setLoading(false);
@@ -114,37 +113,45 @@ function NotificationBell() {
     return () => window.clearInterval(interval);
   }, [accessToken, loadNotifications, status, user?.id, user?.organizationId]);
 
-  const markNotificationRead = useCallback(async (notificationId: string) => {
-    if (!accessToken) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const response = await fetch(
-        `${NOTIFICATION_API_URL}/api/v1/notifications/${encodeURIComponent(notificationId)}/read`,
-        { method: "PATCH", headers: { Authorization: `Bearer ${accessToken}` } },
-      );
-      const body = (await response.json()) as InboxNotification & {
-        error?: { message?: string };
-      };
-      if (!response.ok) throw new Error(body.error?.message || "Notification could not be marked read.");
-      setNotifications((current) =>
-        current.map((notification) =>
-          notification.id === notificationId ? { ...notification, isRead: true } : notification,
-        ),
-      );
-      setUnreadCount((current) =>
-        Math.max(0, current - (notifications.find((item) => item.id === notificationId && !item.isRead) ? 1 : 0)),
-      );
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Notification could not be marked read.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }, [accessToken, notifications]);
+  const markNotificationRead = useCallback(
+    async (notificationId: string) => {
+      if (!accessToken) return;
+      setSaving(true);
+      setError(null);
+      try {
+        const response = await fetch(
+          `${NOTIFICATION_API_URL}/api/v1/notifications/${encodeURIComponent(notificationId)}/read`,
+          { method: "PATCH", headers: { Authorization: `Bearer ${accessToken}` } },
+        );
+        const body = (await response.json()) as InboxNotification & {
+          error?: { message?: string };
+        };
+        if (!response.ok)
+          throw new Error(body.error?.message || "Notification could not be marked read.");
+        setNotifications((current) =>
+          current.map((notification) =>
+            notification.id === notificationId ? { ...notification, isRead: true } : notification,
+          ),
+        );
+        setUnreadCount((current) =>
+          Math.max(
+            0,
+            current -
+              (notifications.find((item) => item.id === notificationId && !item.isRead) ? 1 : 0),
+          ),
+        );
+      } catch (requestError) {
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : "Notification could not be marked read.",
+        );
+      } finally {
+        setSaving(false);
+      }
+    },
+    [accessToken, notifications],
+  );
 
   const markAllNotificationsRead = useCallback(async () => {
     if (!accessToken) return;
@@ -156,8 +163,11 @@ function NotificationBell() {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       const body = (await response.json()) as { error?: { message?: string } };
-      if (!response.ok) throw new Error(body.error?.message || "Notifications could not be marked read.");
-      setNotifications((current) => current.map((notification) => ({ ...notification, isRead: true })));
+      if (!response.ok)
+        throw new Error(body.error?.message || "Notifications could not be marked read.");
+      setNotifications((current) =>
+        current.map((notification) => ({ ...notification, isRead: true })),
+      );
       setUnreadCount(0);
     } catch (requestError) {
       setError(
@@ -224,10 +234,7 @@ function NotificationBell() {
             {error && (
               <div className="px-4 py-3 text-xs text-danger" role="alert">
                 <p>{error}</p>
-                <button
-                  onClick={() => void loadNotifications()}
-                  className="mt-1 underline"
-                >
+                <button onClick={() => void loadNotifications()} className="mt-1 underline">
                   Retry
                 </button>
               </div>
@@ -235,10 +242,8 @@ function NotificationBell() {
             {loading && notifications.length === 0 && (
               <p className="px-4 py-6 text-sm text-muted text-center">Loading notifications...</p>
             )}
-            {notifications.length === 0 && (
-              !loading && !error && (
-                <p className="px-4 py-6 text-sm text-muted text-center">No notifications</p>
-              )
+            {notifications.length === 0 && !loading && !error && (
+              <p className="px-4 py-6 text-sm text-muted text-center">No notifications</p>
             )}
             {notifications.map((n) => (
               <button
@@ -324,16 +329,11 @@ export function Shell({
     tasks,
     organizations,
     selectedOrganizationId,
-    selectOrganization,
-    resetDemo,
+    reload,
     notify,
   } = useResolve();
-  const {
-    currentUser,
-    hasPermission,
-    canAccessCase,
-  } = useAuthorization();
-  const { logout, accessToken, status: authStatus } = useAuth();
+  const { currentUser, hasPermission, canAccessCase } = useAuthorization();
+  const { logout, switchOrganization, accessToken, status: authStatus } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -343,6 +343,7 @@ export function Shell({
   const [searchResponse, setSearchResponse] = useState<GlobalSearchResponse | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [tenantSwitching, setTenantSwitching] = useState(false);
 
   const selectedOrganization =
     organizations.find((organization) => organization.id === selectedOrganizationId) ??
@@ -383,7 +384,9 @@ export function Shell({
         .catch((requestError: unknown) => {
           if (controller.signal.aborted) return;
           setSearchError(
-            requestError instanceof Error ? requestError.message : "Search is temporarily unavailable.",
+            requestError instanceof Error
+              ? requestError.message
+              : "Search is temporarily unavailable.",
           );
         })
         .finally(() => {
@@ -532,10 +535,26 @@ export function Shell({
                     {organizations.map((organization) => (
                       <button
                         key={organization.id}
+                        disabled={tenantSwitching || organization.status !== "ACTIVE"}
                         onClick={() => {
-                          selectOrganization(organization.id);
-                          setTenantOpen(false);
-                          notify("Organization context changed", organization.name, "info");
+                          if (organization.id === selectedOrganizationId) {
+                            setTenantOpen(false);
+                            return;
+                          }
+                          setTenantSwitching(true);
+                          void switchOrganization(organization.id)
+                            .then(() => {
+                              setTenantOpen(false);
+                              notify("Organization context changed", organization.name, "info");
+                            })
+                            .catch((error: unknown) =>
+                              notify(
+                                "Organization switch failed",
+                                error instanceof Error ? error.message : "The request failed.",
+                                "danger",
+                              ),
+                            )
+                            .finally(() => setTenantSwitching(false));
                         }}
                         className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-foreground/5 ${organization.id === selectedOrganizationId ? "bg-primary/5 text-primary" : ""}`}
                       >
@@ -582,18 +601,13 @@ export function Shell({
                     </div>
                     <button
                       onClick={() => {
-                        resetDemo();
+                        void reload();
                         setProfileOpen(false);
-                        notify(
-                          "Demo data reset",
-                          "The prototype workspace has been restored.",
-                          "success",
-                        );
                       }}
                       className="mt-1 flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-muted hover:bg-foreground/5 hover:text-foreground"
                     >
                       <RotateCcw className="size-4" />
-                      Reset demo state
+                      Reload workspace data
                     </button>
                     <button
                       onClick={async () => {
@@ -660,10 +674,14 @@ export function Shell({
             </div>
             <div className="max-h-96 overflow-y-auto p-2">
               {searchError && (
-                <p className="px-3 py-4 text-center text-sm text-danger" role="alert">{searchError}</p>
+                <p className="px-3 py-4 text-center text-sm text-danger" role="alert">
+                  {searchError}
+                </p>
               )}
               {searchLoading && (
-                <p className="px-3 py-6 text-center text-sm text-muted" role="status">Searching...</p>
+                <p className="px-3 py-6 text-center text-sm text-muted" role="status">
+                  Searching...
+                </p>
               )}
               {searchQuery.trim().length < 2 && (
                 <p className="px-3 py-8 text-center text-sm text-muted">
@@ -699,7 +717,7 @@ export function Shell({
               ))}
               {searchResponse &&
                 (searchResponse.hasMore === true ||
-                (searchResponse.completeness === "complete" && searchPage < 9)) &&
+                  (searchResponse.completeness === "complete" && searchPage < 9)) &&
                 searchPage < 9 && (
                   <button
                     className="w-full rounded-lg px-3 py-2 text-sm text-primary hover:bg-foreground/5 disabled:opacity-50"
@@ -709,8 +727,7 @@ export function Shell({
                     Load more results
                   </button>
                 )}
-              {searchPage === 9 &&
-                searchResponse?.resultWindowLimited && (
+              {searchPage === 9 && searchResponse?.resultWindowLimited && (
                 <p className="px-3 py-3 text-center text-xs text-muted">
                   Refine your query to search beyond the 100-result window.
                 </p>

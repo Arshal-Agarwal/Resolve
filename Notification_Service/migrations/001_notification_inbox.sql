@@ -30,7 +30,7 @@ CREATE INDEX notifications_unread_idx
 CREATE TABLE notification_event_processing (
     topic VARCHAR(255) NOT NULL,
     partition INTEGER NOT NULL CHECK (partition >= 0),
-    offset BIGINT NOT NULL CHECK (offset >= 0),
+    "offset" BIGINT NOT NULL CHECK ("offset" >= 0),
     event_id UUID,
     attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
     status VARCHAR(20) NOT NULL DEFAULT 'PENDING'
@@ -39,7 +39,7 @@ CREATE TABLE notification_event_processing (
     raw_message BYTEA,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (topic, partition, offset)
+    PRIMARY KEY (topic, partition, "offset")
 );
 
 CREATE INDEX notification_event_processing_status_idx

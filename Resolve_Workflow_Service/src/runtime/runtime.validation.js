@@ -199,6 +199,15 @@ function validateUuidParam(param, resource, code) {
     };
 }
 
+function validateIdempotencyKey(req, res, next) {
+    const key = req.get("idempotency-key");
+    if (!key || !key.trim() || key.length > 255) {
+        return next(new HttpError(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key must contain 1 to 255 characters"));
+    }
+    req.idempotencyKey = key;
+    return next();
+}
+
 module.exports = {
     uuid,
     validationErrors,
@@ -206,6 +215,7 @@ module.exports = {
     validateCreateTask,
     validateUpdateTask: body(updateTaskSchema),
     validateCreateInstance: body(createInstanceSchema),
+    validateIdempotencyKey,
     validateListQuery,
     validateTaskSearchQuery,
     validateCaseListQuery: validateListQueryWith(listCaseTaskQuerySchema),

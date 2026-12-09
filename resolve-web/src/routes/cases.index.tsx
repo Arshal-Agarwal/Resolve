@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import {
   DangerButton,
@@ -15,6 +15,7 @@ import { statusLabel, timeAgo, useResolve, type CaseRecord } from "@/lib/resolve
 import { FileUpload } from "@/components/files/FileUpload";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { useAuthorization } from "@/auth/context/AuthContext";
+import { newIdempotencyKey } from "@/services/backendApi";
 
 export const Route = createFileRoute("/cases/")({
   head: () => ({
@@ -58,10 +59,10 @@ const STATUS_TABS = ["all", "open", "in_review", "blocked", "resolved"] as const
 type StatusTab = (typeof STATUS_TABS)[number];
 
 function CasesPage() {
-  const { workflows, cases, createCase, updateCase, deleteCase, addAttachment, ready } =
+  const { workflows, cases, createCase, updateCase, deleteCase, ready } =
     useResolve();
   const { currentUser, hasPermission, canAccessCase, canPerformAction } = useAuthorization();
-  const { save } = useFileAttachments();
+  const { upload } = useFileAttachments();
   const navigate = useNavigate();
 
   const [open, setOpen] = useState(false);
@@ -77,6 +78,14 @@ function CasesPage() {
   });
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
+  const createKey = useRef(newIdempotencyKey());
+  const activeWorkflows = workflows.filter((workflow) => workflow.status === "active");
+  const selectedWorkflow = activeWorkflows.find((workflow) => workflow.id === form.workflowId);
+  const approvalNodes =
+    selectedWorkflow?.stages.flatMap((stage) =>
+      stage.nodes.filter((node) => node.kind === "approval"),
+    ) ?? [];
+  const [approvalReasons, setApprovalReasons] = useState<Record<string, string>>({});
 
   // Filters
   const [search, setSearch] = useState("");
@@ -108,10 +117,12 @@ function CasesPage() {
     setForm({
       title: "",
       summary: "",
-      workflowId: workflows.length > 0 ? (workflows[0]?.id ?? "") : "",
+      workflowId: activeWorkflows[0]?.id ?? "",
       priority: "medium",
       owner: "",
     });
+    createKey.current = newIdempotencyKey();
+    setApprovalReasons({});
     setSelectedFiles([]);
     setOpen(true);
   };
@@ -125,6 +136,7 @@ function CasesPage() {
       priority: c.priority,
       owner: c.owner,
     });
+    setApprovalReasons({});
     setSelectedFiles([]);
     setOpen(true);
   };
@@ -135,54 +147,57 @@ function CasesPage() {
       window.alert("You do not have permission to manage cases.");
       return;
     }
+    if (
+      !editing &&
+      approvalNodes.some((node) => !approvalReasons[node.id]?.trim())
+    ) {
+      window.alert("Enter a reason for each required workflow approval.");
+      return;
+    }
     setUploading(true);
-    if (editing) {
-      if (!canPerformAction("cases.edit", editing.organizationId)) {
-        setUploading(false);
-        window.alert("You do not have permission to edit this case.");
+    try {
+      if (editing) {
+        if (!canPerformAction("cases.edit", editing.organizationId)) {
+          throw new Error("You do not have permission to edit this case.");
+        }
+        await updateCase(editing.id, {
+          title: form.title,
+          summary: form.summary,
+          workflowId: form.workflowId,
+          priority: form.priority as CaseRecord["priority"],
+          owner: form.owner,
+        });
+        for (const file of selectedFiles) {
+          await upload(file, "case", editing.id);
+        }
+        setOpen(false);
         return;
       }
-      updateCase(editing.id, {
+
+      const newCase = await createCase({
         title: form.title,
         summary: form.summary,
         workflowId: form.workflowId,
         priority: form.priority as CaseRecord["priority"],
         owner: form.owner,
+        approvalReasons,
+        idempotencyKey: createKey.current,
+        ...(currentUser?.organizationId ? { organizationId: currentUser.organizationId } : {}),
+        ...(currentUser?.id ? { createdBy: currentUser.id, assignedUserId: currentUser.id } : {}),
+        assignedRoleIds: [],
+        relatedUserIds: currentUser ? [currentUser.id] : [],
       });
       for (const file of selectedFiles) {
-        try {
-          const record = await save(file);
-          addAttachment(record.id, "case", editing.id);
-        } catch (error) {
-          window.alert(error instanceof Error ? error.message : "Upload failed.");
-        }
+        await upload(file, "case", newCase.id);
       }
       setOpen(false);
+      createKey.current = newIdempotencyKey();
+      navigate({ to: "/cases/$id", params: { id: newCase.id } });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to save the case.");
+    } finally {
       setUploading(false);
-      return;
     }
-    const newCase = createCase({
-      title: form.title,
-      summary: form.summary,
-      workflowId: form.workflowId,
-      priority: form.priority as CaseRecord["priority"],
-      owner: form.owner,
-      ...(currentUser?.organizationId ? { organizationId: currentUser.organizationId } : {}),
-      ...(currentUser?.id ? { createdBy: currentUser.id, assignedUserId: currentUser.id } : {}),
-      assignedRoleIds: [],
-      relatedUserIds: currentUser ? [currentUser.id] : [],
-    });
-    for (const file of selectedFiles) {
-      try {
-        const record = await save(file);
-        addAttachment(record.id, "case", newCase.id);
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : "Upload failed.");
-      }
-    }
-    setOpen(false);
-    setUploading(false);
-    navigate({ to: "/cases/$id", params: { id: newCase.id } });
   };
 
   const tabCount = (tab: StatusTab) =>
@@ -195,7 +210,7 @@ function CasesPage() {
       breadcrumb={<Crumb parts={["Workspace", "Cases"]} />}
       actions={
         hasPermission("cases.create") ? (
-          <PrimaryButton onClick={openCreate} disabled={workflows.length === 0}>
+          <PrimaryButton onClick={openCreate} disabled={activeWorkflows.length === 0}>
             + New case
           </PrimaryButton>
         ) : null
@@ -252,7 +267,10 @@ function CasesPage() {
             className="rounded-lg border border-border bg-white/70 px-2.5 py-2 text-sm outline-none min-w-[130px]"
           >
             <option value="all">All workflows</option>
-            {workflows.map((w) => (
+            {(editing
+              ? workflows.filter((workflow) => workflow.id === editing.workflowId)
+              : activeWorkflows
+            ).map((w) => (
               <option key={w.id} value={w.id}>
                 {w.name}
               </option>
@@ -376,6 +394,18 @@ function CasesPage() {
             ))}
           </Select>
         </Field>
+        {!editing &&
+          approvalNodes.map((node) => (
+            <Field key={node.id} label={`Reason for approval: ${node.title}`}>
+              <TextArea
+                value={approvalReasons[node.id] ?? ""}
+                onChange={(event) =>
+                  setApprovalReasons((current) => ({ ...current, [node.id]: event.target.value }))
+                }
+                placeholder="Explain why this approval is required"
+              />
+            </Field>
+          ))}
         <Field label="Priority">
           <Select
             value={form.priority}
@@ -425,7 +455,11 @@ function CasesPage() {
           <button
             onClick={() => {
               if (confirm && canPerformAction("cases.delete", confirm.organizationId)) {
-                deleteCase(confirm.id);
+                void deleteCase(confirm.id)
+                  .then(() => navigate({ to: "/cases" }))
+                  .catch((error: unknown) =>
+                    window.alert(error instanceof Error ? error.message : "Unable to delete case."),
+                  );
               } else if (confirm) {
                 window.alert("You do not have permission to delete this case.");
               }

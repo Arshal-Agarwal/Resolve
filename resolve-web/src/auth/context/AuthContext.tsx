@@ -16,6 +16,19 @@ import type { AuthorizationSnapshot } from "@/auth/policies/accessPolicies";
 import type { Permission, RoleId } from "@/auth/types/auth.types";
 import { useAuth } from "@/lib/auth-context";
 
+const backendRoleNames: Record<string, RoleId> = {
+  platformadministrator: "role-platform-admin",
+  organizationadministrator: "role-org-admin",
+  orgadministrator: "role-org-admin",
+  securityanalyst: "role-security-analyst",
+  casemanager: "role-case-manager",
+  workflowmanager: "role-workflow-manager",
+  approvalmanager: "role-approval-manager",
+  complianceanalyst: "role-compliance-analyst",
+  auditor: "role-auditor",
+  standarduser: "role-standard-user",
+};
+
 interface AuthContextValue {
   currentUser: User | null;
   authorization: AuthorizationContext;
@@ -70,8 +83,23 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
       attachmentRelationships: state.attachmentRelationships,
     };
     const service = new AuthorizationService(snapshot);
-    const roleIds = currentUser ? service.getRoleIds(currentUser.id) : [];
-    const authorization: AuthorizationContext = { user: currentUser, roleIds };
+    const assignedRoleNames = state.roles
+      .filter((role) =>
+        state.userRoleAssignments.some(
+          (assignment) =>
+            assignment.userId === authenticatedUser?.id && assignment.roleId === role.id,
+        ),
+      )
+      .map((role) => backendRoleNames[role.name.toLowerCase().replace(/[^a-z]/g, "")])
+      .filter((roleId): roleId is RoleId => Boolean(roleId));
+    const roleIds = currentUser
+      ? [...new Set([...service.getRoleIds(currentUser.id), ...assignedRoleNames])]
+      : [];
+    const authorization: AuthorizationContext = {
+      user: currentUser,
+      roleIds,
+      permissionCodes: new Set(authenticatedUser?.permissions ?? []),
+    };
 
     return {
       currentUser,

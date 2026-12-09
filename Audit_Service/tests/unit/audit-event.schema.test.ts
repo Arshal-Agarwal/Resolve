@@ -17,6 +17,11 @@ const ids = {
   approval: "f1a2b3c4-0000-4000-8000-000000000055",
   team: "a1b2c3d4-0000-4000-8000-000000000066",
   role: "a2b3c4d5-0000-4000-8000-000000000067",
+  workflow: "a3b4c5d6-0000-4000-8000-000000000068",
+  instance: "a4b5c6d7-0000-4000-8000-000000000069",
+  stage: "a5b6c7d8-0000-4000-8000-000000000070",
+  nextStage: "a6b7c8d9-0000-4000-8000-000000000071",
+  operation: "a7b8c9d0-0000-4000-8000-000000000072",
 };
 
 const eventCases: Array<{
@@ -189,6 +194,22 @@ const eventCases: Array<{
     metadata: { caseId: ids.case },
   },
   {
+    type: "WorkflowStageAdvanced",
+    resourceType: "CASE",
+    resourceId: ids.case,
+    metadata: {
+      caseId: ids.case,
+      workflowId: ids.workflow,
+      workflowInstanceId: ids.instance,
+      workflowVersion: 1,
+      fromStageId: ids.stage,
+      toStageId: ids.nextStage,
+      operationId: ids.operation,
+      completed: false,
+      convictionNote: "Required review complete",
+    },
+  },
+  {
     type: "TaskCreated",
     resourceType: "TASK",
     resourceId: ids.task,
@@ -311,7 +332,7 @@ describe("Resolve Kafka event contracts", () => {
   );
 
   it("declares exactly the documented topic subscriptions", () => {
-    expect(getAuditEventTypes()).toHaveLength(31);
+    expect(getAuditEventTypes()).toHaveLength(32);
     expect(Object.values(auditEventTopics)).toEqual([
       "resolve.organization.created",
       "resolve.organization.updated",
@@ -338,6 +359,7 @@ describe("Resolve Kafka event contracts", () => {
       "resolve.case.archived",
       "resolve.case.blocked",
       "resolve.case.unblocked",
+      "resolve.workflow.stageadvanced",
       "resolve.task.created",
       "resolve.task.completed",
       "resolve.document.uploaded",

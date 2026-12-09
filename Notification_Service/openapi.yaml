@@ -1,0 +1,128 @@
+openapi: 3.0.3
+info:
+  title: Resolve Notification Service
+  version: 1.0.0
+  description: Persistent per-user notification inbox with durable read state.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+paths:
+  /health/live:
+    get:
+      security: []
+      responses:
+        "200":
+          description: Service liveness
+  /health/ready:
+    get:
+      security: []
+      responses:
+        "200":
+          description: Database, Redis and Kafka are ready
+        "503":
+          description: One or more readiness dependencies are unavailable
+  /api/v1/notifications:
+    get:
+      summary: List the authenticated user's notifications
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 0, default: 0 }
+        - in: query
+          name: size
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - in: query
+          name: unreadOnly
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: User inbox page and unread count
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPage"
+        "400":
+          description: Invalid pagination or unreadOnly parameter
+        "401":
+          description: Authentication is required
+  /api/v1/notifications/{id}/read:
+    patch:
+      summary: Mark one notification as read
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Updated notification
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Notification"
+        "400":
+          description: Invalid notification ID
+        "401":
+          description: Authentication is required
+        "404":
+          description: Notification does not exist in the user's inbox
+  /api/v1/notifications/read-all:
+    put:
+      summary: Mark all authenticated-user notifications as read
+      responses:
+        "200":
+          description: Number of notifications changed to read
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updatedCount]
+                properties:
+                  updatedCount: { type: integer, minimum: 0 }
+        "401":
+          description: Authentication is required
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    NotificationPage:
+      type: object
+      required: [content, page, size, totalElements, totalPages, unreadCount]
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/Notification"
+        page: { type: integer }
+        size: { type: integer }
+        totalElements: { type: integer }
+        totalPages: { type: integer }
+        unreadCount: { type: integer, minimum: 0 }
+    Notification:
+      type: object
+      required:
+        - id
+        - eventType
+        - type
+        - title
+        - body
+        - resourceType
+        - resourceId
+        - isRead
+        - createdAt
+        - readAt
+      properties:
+        id: { type: string, format: uuid }
+        eventType: { type: string }
+        type: { type: string }
+        title: { type: string }
+        body: { type: string }
+        resourceType: { type: string }
+        resourceId: { type: string, format: uuid }
+        isRead: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        readAt: { type: string, format: date-time, nullable: true }

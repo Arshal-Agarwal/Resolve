@@ -7,12 +7,7 @@ export interface StoredFileMetadata {
   mimeType: string;
   size: number;
   uploadedAt: string;
-  lastModified: number;
-  storageType: "indexeddb";
-}
-
-export interface StoredFileRecord extends StoredFileMetadata {
-  blob: Blob;
+  storageType: "service";
 }
 
 export interface AttachmentRelationship {
@@ -23,4 +18,21 @@ export interface AttachmentRelationship {
   uploadedAt: string;
   uploadedBy: string;
   description?: string;
+}
+
+export function toStoredFileMetadata(document: {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+}): StoredFileMetadata {
+  return {
+    id: document.id,
+    originalName: document.filename,
+    mimeType: document.mimeType,
+    size: document.sizeBytes,
+    uploadedAt: document.createdAt,
+    storageType: "service",
+  };
 }

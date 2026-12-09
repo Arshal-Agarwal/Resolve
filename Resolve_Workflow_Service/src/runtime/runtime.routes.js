@@ -14,6 +14,7 @@ router.post(
     authorize("WORKFLOW_READ"),
     validation.validateCaseId,
     validation.validateCreateInstance,
+    validation.validateIdempotencyKey,
     asyncHandler(controller.createWorkflowInstance)
 );
 router.get(

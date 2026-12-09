@@ -9,6 +9,55 @@ const responseSchema = z.object({
     stageName: z.string().min(1).max(255),
     advancedAt: z.string().datetime()
 }).strict();
+const eligibilityResponseSchema = z.object({ eligible: z.literal(true) }).strict();
+
+async function assertLifecycleTransitionEligible({
+    caseId, workflowId, organizationId, targetLifecycleState
+}) {
+    if (!env.workflowServiceUrl) {
+        throw new HttpError(503, "WORKFLOW_UNAVAILABLE", "Workflow service is not configured");
+    }
+
+    let response;
+    try {
+        response = await fetch(
+            `${env.workflowServiceUrl}/internal/v1/cases/${encodeURIComponent(caseId)}/lifecycle-eligibility`,
+            {
+                method: "POST",
+                headers: {
+                    authorization: `Bearer ${await createServiceToken()}`,
+                    "content-type": "application/json"
+                },
+                body: JSON.stringify({ caseId, workflowId, organizationId, targetLifecycleState }),
+                signal: AbortSignal.timeout(env.workflowServiceTimeoutMs)
+            }
+        );
+    } catch (error) {
+        throw new HttpError(503, "WORKFLOW_UNAVAILABLE", "Workflow service is temporarily unavailable", undefined, { cause: error });
+    }
+
+    let payload;
+    try {
+        payload = await response.json();
+    } catch (error) {
+        if (response.ok) {
+            throw new HttpError(502, "WORKFLOW_INVALID_RESPONSE", "Workflow service returned an invalid response", undefined, { cause: error });
+        }
+    }
+    if (!response.ok) {
+        if (response.status >= 500 || response.status === 401 || response.status === 403) {
+            throw new HttpError(503, "WORKFLOW_UNAVAILABLE", "Workflow service is temporarily unavailable");
+        }
+        const code = typeof payload?.code === "string" ? payload.code : "WORKFLOW_LIFECYCLE_GATE_REJECTED";
+        const message = typeof payload?.message === "string"
+            ? payload.message
+            : "Workflow service rejected the lifecycle transition";
+        throw new HttpError(response.status === 409 ? 409 : 422, code, message, payload?.errors);
+    }
+    if (!eligibilityResponseSchema.safeParse(payload).success) {
+        throw new HttpError(502, "WORKFLOW_INVALID_RESPONSE", "Workflow service returned an invalid eligibility response");
+    }
+}
 
 async function advanceWorkflowStage({
     operationId, workflowId, caseId, organizationId, actorId,
@@ -70,4 +119,4 @@ async function advanceWorkflowStage({
     return parsed.data;
 }
 
-module.exports = { advanceWorkflowStage };
+module.exports = { advanceWorkflowStage, assertLifecycleTransitionEligible };

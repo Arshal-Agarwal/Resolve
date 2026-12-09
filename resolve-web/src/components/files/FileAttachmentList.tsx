@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { GhostButton } from "@/components/bits";
 import { formatBytes, timeAgo } from "@/lib/resolve-store";
-import { fileStorageService } from "@/services/fileStorageService";
+import { downloadDocument } from "@/services/documentsApi";
 import type { AttachmentRelationship, StoredFileMetadata } from "@/types/file.types";
 import { useAuthorization } from "@/auth/context/AuthContext";
+import { useAuth } from "@/lib/auth-context";
 
 interface Props {
   relationships: AttachmentRelationship[];
@@ -22,6 +23,7 @@ export function FileAttachmentList({
 }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const { canAccessFile } = useAuthorization();
+  const { accessToken } = useAuth();
 
   const download = async (fileId: string) => {
     if (!canAccessFile(fileId)) {
@@ -30,7 +32,9 @@ export function FileAttachmentList({
     }
     setBusyId(fileId);
     try {
-      await fileStorageService.downloadFile(fileId);
+      const file = metadata[fileId];
+      if (!file || !accessToken) throw new Error("Document metadata is unavailable.");
+      await downloadDocument(fileId, file.originalName, accessToken);
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "The file could not be downloaded.");
     } finally {

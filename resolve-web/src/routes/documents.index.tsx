@@ -1,23 +1,30 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import { Field, Modal, PrimaryButton, Select, Tag, TextInput } from "@/components/bits";
 import { formatBytes, timeAgo, useResolve } from "@/lib/resolve-store";
 import { FileUpload } from "@/components/files/FileUpload";
 import { FilePreview } from "@/components/files/FilePreview";
-import { fileStorageService } from "@/services/fileStorageService";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
-import type { StoredFileMetadata } from "@/types/file.types";
+import {
+  downloadDocument,
+  downloadDocumentVersion,
+  listDocumentVersions,
+  uploadDocumentVersion,
+  type DocumentVersionDto,
+} from "@/services/documentsApi";
+import { toStoredFileMetadata, type StoredFileMetadata } from "@/types/file.types";
 import { useAuthorization } from "@/auth/context/AuthContext";
+import { useAuth } from "@/lib/auth-context";
 
 export const Route = createFileRoute("/documents/")({ component: DocumentsPage });
 
 export default function DocumentsPage() {
-  const { documents, cases, uploadDocument, deleteDocument, recordAuditEvent, ready } =
-    useResolve();
-  const { currentUser, hasPermission, canAccessDocument, canAccessFile, canPerformAction } =
+  const { documents, cases, deleteDocument, reload, ready } = useResolve();
+  const { hasPermission, canAccessDocument, canAccessFile, canPerformAction } =
     useAuthorization();
-  const { save } = useFileAttachments();
+  const { accessToken } = useAuth();
+  const { upload } = useFileAttachments();
   const [query, setQuery] = useState("");
   const [scan, setScan] = useState("all");
   const [caseFilter, setCaseFilter] = useState("all");
@@ -26,6 +33,22 @@ export default function DocumentsPage() {
   const [processing, setProcessing] = useState(false);
   const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
   const [caseId, setCaseId] = useState(cases[0]?.id ?? "");
+  const [metadata, setMetadata] = useState<Record<string, StoredFileMetadata>>({});
+  const [versionDocument, setVersionDocument] = useState<(typeof documents)[number] | null>(null);
+  const [versions, setVersions] = useState<DocumentVersionDto[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versionFiles, setVersionFiles] = useState<File[]>([]);
+  const [versionUploading, setVersionUploading] = useState(false);
+
+  useEffect(() => {
+    setMetadata(
+      Object.fromEntries(documents.map((item) => [item.id, toStoredFileMetadata(item)])),
+    );
+  }, [documents]);
+
+  useEffect(() => {
+    if (!caseId && cases.length > 0) setCaseId(cases[0]!.id);
+  }, [caseId, cases]);
 
   const filtered = useMemo(
     () =>
@@ -37,6 +60,24 @@ export default function DocumentsPage() {
       }),
     [documents, query, scan, caseFilter, canAccessDocument],
   );
+
+  const openVersionHistory = async (item: (typeof documents)[number]) => {
+    if (!accessToken) {
+      window.alert("Your session has expired. Sign in again.");
+      return;
+    }
+    setVersionDocument(item);
+    setVersions([]);
+    setVersionsLoading(true);
+    try {
+      setVersions(await listDocumentVersions(item.id, accessToken));
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to load document versions.");
+      setVersionDocument(null);
+    } finally {
+      setVersionsLoading(false);
+    }
+  };
 
   if (!ready) return null;
 
@@ -53,7 +94,7 @@ export default function DocumentsPage() {
         <div className="rise">
           <h1 className="text-2xl font-bold tracking-tight">Documents</h1>
           <p className="mt-1 text-sm text-muted">
-            Case files, scan states and mock version metadata.
+            Authorized documents, scan states and versioned service metadata.
           </p>
         </div>
         <div className="rise mt-5 flex flex-wrap gap-2">
@@ -142,10 +183,7 @@ export default function DocumentsPage() {
                                       return;
                                     }
                                     try {
-                                      const file = await fileStorageService.getFileMetadata(
-                                        document.fileId!,
-                                      );
-                                      setPreviewFile(file);
+                                      setPreviewFile(metadata[document.fileId] ?? null);
                                     } catch (error) {
                                       window.alert(
                                         error instanceof Error
@@ -158,6 +196,14 @@ export default function DocumentsPage() {
                                   View
                                 </button>
                               )}
+                              {canPerformAction("documents.view") && (
+                                <button
+                                  className="text-xs text-muted"
+                                  onClick={() => void openVersionHistory(document)}
+                                >
+                                  Versions
+                                </button>
+                              )}
                               {canPerformAction("documents.download") && (
                                 <button
                                   className="text-xs text-muted"
@@ -168,15 +214,19 @@ export default function DocumentsPage() {
                                       );
                                       return;
                                     }
-                                    void fileStorageService
-                                      .downloadFile(document.fileId!)
-                                      .catch((error) =>
-                                        window.alert(
-                                          error instanceof Error
-                                            ? error.message
-                                            : "Download failed.",
-                                        ),
-                                      );
+                                    if (!accessToken) {
+                                      window.alert("Your session has expired. Sign in again.");
+                                      return;
+                                    }
+                                    void downloadDocument(
+                                      document.fileId,
+                                      document.filename,
+                                      accessToken,
+                                    ).catch((error: unknown) =>
+                                      window.alert(
+                                        error instanceof Error ? error.message : "Download failed.",
+                                      ),
+                                    );
                                   }}
                                 >
                                   Download
@@ -188,7 +238,7 @@ export default function DocumentsPage() {
                             <button
                               className="text-xs text-danger"
                               onClick={() => {
-                                if (!window.confirm(`Delete ${document.filename}?`)) return;
+                                if (!window.confirm(`Archive ${document.filename}?`)) return;
                                 if (
                                   (document.fileId && !canAccessFile(document.fileId)) ||
                                   !canAccessDocument(document.id)
@@ -198,18 +248,14 @@ export default function DocumentsPage() {
                                   );
                                   return;
                                 }
-                                deleteDocument(document.id);
-                                recordAuditEvent({
-                                  caseId: document.caseId,
-                                  actor: currentUser?.name ?? "Demo user",
-                                  action: "Document deleted",
-                                  resourceType: "document",
-                                  resourceId: document.id,
-                                  details: document.filename,
-                                });
+                                void deleteDocument(document.id).catch((error: unknown) =>
+                                  window.alert(
+                                    error instanceof Error ? error.message : "Unable to archive document.",
+                                  ),
+                                );
                               }}
                             >
-                              Delete
+                              Archive
                             </button>
                           )}
                         </div>
@@ -258,27 +304,7 @@ export default function DocumentsPage() {
               setProcessing(true);
               try {
                 for (const file of selectedFiles) {
-                  const record = await save(file);
-                  const document = uploadDocument({
-                    caseId,
-                    ...(currentUser?.organizationId
-                      ? { organizationId: currentUser.organizationId }
-                      : {}),
-                    ...(currentUser?.id ? { createdBy: currentUser.id } : {}),
-                    fileId: record.id,
-                    filename: record.originalName,
-                    mimeType: record.mimeType,
-                    sizeBytes: record.size,
-                    uploadedBy: currentUser?.name ?? "Demo user",
-                  });
-                  recordAuditEvent({
-                    caseId,
-                    actor: currentUser?.name ?? "Demo user",
-                    action: "Document uploaded",
-                    resourceType: "document",
-                    resourceId: document.id,
-                    details: `${record.originalName} was uploaded and queued for scanning`,
-                  });
+                  await upload(file, "case", caseId);
                 }
                 setUploadOpen(false);
                 setSelectedFiles([]);
@@ -295,6 +321,92 @@ export default function DocumentsPage() {
       </Modal>
       <Modal open={!!previewFile} title="File preview" onClose={() => setPreviewFile(null)}>
         <FilePreview file={previewFile} />
+      </Modal>
+      <Modal
+        open={!!versionDocument}
+        title={versionDocument ? `Versions · ${versionDocument.filename}` : "Document versions"}
+        onClose={() => {
+          setVersionDocument(null);
+          setVersionFiles([]);
+        }}
+      >
+        {canPerformAction("documents.upload") && (
+          <div className="space-y-2 border-b border-border pb-4">
+            <Field label="Upload a new version">
+              <FileUpload files={versionFiles} onChange={setVersionFiles} disabled={versionUploading} />
+            </Field>
+            <div className="flex justify-end">
+              <PrimaryButton
+                disabled={!versionDocument || versionFiles.length === 0 || versionUploading}
+                onClick={() => {
+                  if (!versionDocument || !accessToken) return;
+                  void (async () => {
+                    setVersionUploading(true);
+                    try {
+                      for (const file of versionFiles) {
+                        await uploadDocumentVersion(versionDocument.id, file, accessToken);
+                      }
+                      setVersionFiles([]);
+                      setVersions(await listDocumentVersions(versionDocument.id, accessToken));
+                      await reload();
+                    } catch (error) {
+                      window.alert(error instanceof Error ? error.message : "Unable to upload document version.");
+                    } finally {
+                      setVersionUploading(false);
+                    }
+                  })();
+                }}
+              >
+                {versionUploading ? "Uploading..." : "Upload version"}
+              </PrimaryButton>
+            </div>
+          </div>
+        )}
+        {versionsLoading ? (
+          <p className="py-6 text-sm text-muted">Loading version history...</p>
+        ) : versions.length > 0 ? (
+          <div className="mt-4 divide-y divide-border">
+            {versions.map((version) => (
+              <div key={version.versionNumber} className="flex items-center gap-3 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">
+                    Version {version.versionNumber} · {version.filename}
+                  </p>
+                  <p className="mt-1 text-xs text-muted">
+                    {formatBytes(version.sizeBytes)} · {version.scanStatus.toUpperCase()} ·{" "}
+                    {timeAgo(version.createdAt)}
+                  </p>
+                  <p className="mt-1 truncate font-mono text-[10px] text-muted">
+                    SHA-256 {version.checksum}
+                  </p>
+                </div>
+                {canPerformAction("documents.download") && (
+                  <button
+                    className="text-xs text-primary disabled:opacity-40"
+                    disabled={version.scanStatus.toLowerCase() !== "clean" || !accessToken || !versionDocument}
+                    onClick={() => {
+                      if (!versionDocument || !accessToken) return;
+                      void downloadDocumentVersion(
+                        versionDocument.id,
+                        version.versionNumber,
+                        version.filename,
+                        accessToken,
+                      ).catch((error: unknown) =>
+                        window.alert(error instanceof Error ? error.message : "Unable to download document version."),
+                      );
+                    }}
+                  >
+                    Download
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          !versionsLoading && (
+            <p className="py-6 text-sm text-muted">No versions are available.</p>
+          )
+        )}
       </Modal>
     </Shell>
   );

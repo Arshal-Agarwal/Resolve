@@ -20,7 +20,16 @@ function createApp() {
 
   app.disable('x-powered-by');
   app.use(helmet());
-  app.use(cors());
+  const allowedOrigins = (process.env.WEB_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  app.use(cors({
+    origin: allowedOrigins,
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key', 'X-Idempotency-Key', 'X-Request-Id', 'X-Resolve-Client'],
+  }));
   app.use(compression());
   // requestContext must run BEFORE the body parser so parse errors still
   // carry a requestId/traceId (Contract §2).

@@ -1,8 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import { Field, Modal, PrimaryButton, Select, Tag, TextInput } from "@/components/bits";
 import { useResolve, type User } from "@/lib/resolve-store";
+import { newIdempotencyKey } from "@/services/backendApi";
 import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/users/")({ component: UsersPage });
@@ -14,9 +15,8 @@ export default function UsersPage() {
     roles,
     userRoleAssignments,
     updateUserStatus,
+    updateUser,
     createUser,
-    assignRole,
-    simulateAction,
     ready,
   } = useResolve();
   const { currentUser, hasPermission, hasRole } = useAuthorization();
@@ -25,11 +25,24 @@ export default function UsersPage() {
   const [team, setTeam] = useState("all");
   const [selected, setSelected] = useState<User | null>(null);
   const [formStatus, setFormStatus] = useState<User["status"]>("active");
+  const [formName, setFormName] = useState("");
+  const [formEmail, setFormEmail] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState("role-standard-user");
   const [newTeam, setNewTeam] = useState("");
+  const createIdempotencyKey = useRef(newIdempotencyKey());
+  const rotateCreateKey = () => {
+    createIdempotencyKey.current = newIdempotencyKey();
+  };
+
+  useEffect(() => {
+    const firstRole = roles[0];
+    if (firstRole && !roles.some((role) => role.id === newRole)) {
+      setNewRole(firstRole.id);
+    }
+  }, [roles, newRole]);
 
   const teamById = new Map(teams.map((item) => [item.id, item]));
   const filtered = useMemo(
@@ -135,6 +148,8 @@ export default function UsersPage() {
                           onClick={() => {
                             setSelected(user);
                             setFormStatus(user.status);
+                            setFormName(user.name);
+                            setFormEmail(user.email);
                           }}
                           className="rounded-lg px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/10"
                         >
@@ -159,7 +174,10 @@ export default function UsersPage() {
         <Field label="Full name">
           <TextInput
             value={newName}
-            onChange={(event) => setNewName(event.target.value)}
+            onChange={(event) => {
+              rotateCreateKey();
+              setNewName(event.target.value);
+            }}
             placeholder="Morgan Price"
           />
         </Field>
@@ -167,7 +185,10 @@ export default function UsersPage() {
           <TextInput
             type="email"
             value={newEmail}
-            onChange={(event) => setNewEmail(event.target.value)}
+            onChange={(event) => {
+              rotateCreateKey();
+              setNewEmail(event.target.value);
+            }}
             placeholder="morgan.price@resolve.io"
           />
         </Field>
@@ -181,7 +202,13 @@ export default function UsersPage() {
           </Select>
         </Field>
         <Field label="Team">
-          <Select value={newTeam} onChange={(event) => setNewTeam(event.target.value)}>
+          <Select
+            value={newTeam}
+            onChange={(event) => {
+              rotateCreateKey();
+              setNewTeam(event.target.value);
+            }}
+          >
             <option value="">No team</option>
             {teams.map((team) => (
               <option key={team.id} value={team.id}>
@@ -197,33 +224,22 @@ export default function UsersPage() {
           <PrimaryButton
             disabled={!newName.trim() || !newEmail.includes("@")}
             onClick={() => {
-              const role = roles.find((item) => item.id === newRole);
-              void simulateAction(
-                () => {
-                  const user = createUser({
-                    name: newName.trim(),
-                    email: newEmail.trim(),
-                    role:
-                      role?.name === "CASE_MANAGER"
-                        ? "Manager"
-                        : role?.name === "ORG_ADMIN"
-                          ? "Administrator"
-                          : role?.name === "SECURITY_OPERATIONS_ANALYST"
-                            ? "Investigator"
-                            : "Reviewer",
-                    status: "active",
-                    teamId: newTeam || null,
-                  });
-                  assignRole(user.id, newRole);
-                },
-                "User created",
-                `${newName.trim()} was provisioned.`,
-              ).then(() => {
-                setCreateOpen(false);
-                setNewName("");
-                setNewEmail("");
-                setNewTeam("");
-              });
+              void createUser({
+                name: newName.trim(),
+                email: newEmail.trim(),
+                roleId: newRole,
+                status: "active",
+                teamId: newTeam || null,
+                idempotencyKey: createIdempotencyKey.current,
+              })
+                .then(() => {
+                  setCreateOpen(false);
+                  setNewName("");
+                  setNewEmail("");
+                  setNewTeam("");
+                  createIdempotencyKey.current = newIdempotencyKey();
+                })
+                .catch(() => undefined);
             }}
           >
             Create user
@@ -234,8 +250,15 @@ export default function UsersPage() {
       <Modal open={!!selected} title="Manage user" onClose={() => setSelected(null)}>
         {selected && (
           <>
-            <Field label="User">
-              <TextInput value={selected.name} readOnly />
+            <Field label="Full name">
+              <TextInput value={formName} onChange={(event) => setFormName(event.target.value)} />
+            </Field>
+            <Field label="Email">
+              <TextInput
+                type="email"
+                value={formEmail}
+                onChange={(event) => setFormEmail(event.target.value)}
+              />
             </Field>
             <Field label="Status">
               <Select
@@ -251,13 +274,23 @@ export default function UsersPage() {
                 Cancel
               </button>
               <PrimaryButton
-                onClick={() =>
-                  void simulateAction(
-                    () => updateUserStatus(selected.id, formStatus),
-                    "User status updated",
-                    `${selected.name} is now ${formStatus}.`,
-                  ).then(() => setSelected(null))
-                }
+                disabled={!formName.trim() || !formEmail.includes("@")}
+                onClick={() => {
+                  void (async () => {
+                    try {
+                      await updateUser(selected.id, {
+                        name: formName.trim(),
+                        email: formEmail.trim(),
+                      });
+                      if (formStatus !== selected.status) {
+                        await updateUserStatus(selected.id, formStatus);
+                      }
+                      setSelected(null);
+                    } catch (error) {
+                      window.alert(error instanceof Error ? error.message : "Unable to update user.");
+                    }
+                  })();
+                }}
               >
                 Save
               </PrimaryButton>

@@ -239,6 +239,29 @@ describe("AuthorizationService", () => {
     expect(service.hasPermission(context("missing"), "cases.view")).toBe(false);
   });
 
+  it("uses authenticated backend permission codes instead of prototype role grants", () => {
+    const user = users.find((item) => item.id === "employee")!;
+    const authenticatedContext: AuthorizationContext = {
+      user,
+      roleIds: [],
+      permissionCodes: new Set(["CASE_READ"]),
+    };
+
+    expect(service.hasPermission(authenticatedContext, "cases.view")).toBe(true);
+    expect(service.hasPermission(authenticatedContext, "cases.edit")).toBe(false);
+  });
+
+  it("maps approval requests to the authenticated backend permission", () => {
+    const user = users.find((item) => item.id === "employee")!;
+    const authenticatedContext: AuthorizationContext = {
+      user,
+      roleIds: [],
+      permissionCodes: new Set(["APPROVAL_REQUEST"]),
+    };
+
+    expect(service.hasPermission(authenticatedContext, "approvals.request")).toBe(true);
+  });
+
   it("allows creator access when edit permission is also held", () => {
     expect(service.canAccessCase(context("analyst"), cases[2]!)).toBe(true);
   });

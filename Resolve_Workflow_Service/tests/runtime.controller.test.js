@@ -23,6 +23,7 @@ function request() {
         validatedBody: { workflowId, approvalReasons: {} },
         organizationId: "44444444-4444-4444-8444-444444444444",
         userId: "55555555-5555-4555-8555-555555555555",
+        idempotencyKey: "workflow-instance-request",
         permissions: ["CASE_UPDATE"]
     };
 }
@@ -122,6 +123,7 @@ test("workflow approval nodes require reasons and store resolved role assignment
     await controller.createWorkflowInstance(req, res);
     assert.equal(createCalls[0].approvalReasons[approvalNodeId], "Review the investigation");
     assert.equal(createCalls[0].approvalRoleIds["approval-manager"], roleId);
+    assert.equal(createCalls[0].idempotencyKey, req.idempotencyKey);
 
     req.validatedBody.approvalReasons = {};
     await assert.rejects(controller.createWorkflowInstance(req, response()), {

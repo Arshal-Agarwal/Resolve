@@ -26,7 +26,6 @@ export default function RolesPage() {
     deleteRole,
     assignRole,
     revokeRole,
-    simulateAction,
     ready,
   } = useResolve();
   const { hasPermission } = useAuthorization();
@@ -56,22 +55,17 @@ export default function RolesPage() {
   const save = () => {
     if (!name.trim()) return;
     if (editing)
-      void simulateAction(
-        () =>
-          updateRole(editing.id, {
-            name: name.trim(),
-            description: description.trim(),
-            permissionIds,
-          }),
-        "Role updated",
-        `${name.trim()} permissions were saved.`,
-      ).then(() => setCreateOpen(false));
+      void updateRole(editing.id, {
+        name: name.trim(),
+        description: description.trim(),
+        permissionIds,
+      })
+        .then(() => setCreateOpen(false))
+        .catch(() => undefined);
     else
-      void simulateAction(
-        () => createRole({ name: name.trim(), description: description.trim(), permissionIds }),
-        "Role created",
-        `${name.trim()} is available for assignment.`,
-      ).then(() => setCreateOpen(false));
+      void createRole({ name: name.trim(), description: description.trim(), permissionIds })
+        .then(() => setCreateOpen(false))
+        .catch(() => undefined);
   };
 
   if (!ready) return null;
@@ -127,13 +121,7 @@ export default function RolesPage() {
                       Edit
                     </button>
                     <DangerButton
-                      onClick={() =>
-                        void simulateAction(
-                          () => deleteRole(selected.id),
-                          "Role deleted",
-                          `${selected.name} was removed.`,
-                        )
-                      }
+                      onClick={() => void deleteRole(selected.id).catch(() => undefined)}
                     >
                       Delete
                     </DangerButton>
@@ -180,11 +168,7 @@ export default function RolesPage() {
                           </div>
                           <button
                             onClick={() =>
-                              void simulateAction(
-                                () => revokeRole(user.id, selected.id),
-                                "Role revoked",
-                                `${selected.name} was revoked from ${user.name}.`,
-                              )
+                              void revokeRole(user.id, selected.id).catch(() => undefined)
                             }
                             className="ml-auto text-xs text-danger"
                           >
@@ -210,11 +194,9 @@ export default function RolesPage() {
                   <PrimaryButton
                     onClick={() => {
                       if (assignedUserId)
-                        void simulateAction(
-                          () => assignRole(assignedUserId, selected.id),
-                          "Role assigned",
-                          `${selected.name} was assigned.`,
-                        ).then(() => setAssignedUserId(""));
+                        void assignRole(assignedUserId, selected.id)
+                          .then(() => setAssignedUserId(""))
+                          .catch(() => undefined);
                     }}
                     disabled={!assignedUserId}
                   >

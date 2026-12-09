@@ -160,6 +160,7 @@ function createRuntimeController({
                 actorId: req.userId,
                 approvalReasons: Object.fromEntries(reasons),
                 approvalRoleIds,
+                idempotencyKey: req.idempotencyKey,
                 requestId: req.requestId,
                 traceId: req.traceId
             });

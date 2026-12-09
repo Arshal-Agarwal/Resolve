@@ -70,7 +70,7 @@ if (scanStaleAfterMs <= scanTimeoutMs) {
 
 const env = {
     nodeEnv: process.env.NODE_ENV || "development",
-    port: positiveInteger("PORT", 3000),
+    port: positiveInteger("PORT", 3001),
     databaseUrl,
     jwtJwksUrl: requiredUrl("JWT_JWKS_URL"),
     jwtIssuer: required("JWT_ISSUER"),

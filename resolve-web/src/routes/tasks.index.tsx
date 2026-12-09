@@ -7,8 +7,7 @@ import { FileUpload } from "@/components/files/FileUpload";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { FileAttachmentList } from "@/components/files/FileAttachmentList";
 import { FilePreview } from "@/components/files/FilePreview";
-import { fileStorageService } from "@/services/fileStorageService";
-import type { StoredFileMetadata } from "@/types/file.types";
+import { toStoredFileMetadata, type StoredFileMetadata } from "@/types/file.types";
 import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/tasks/")({ component: TasksPage });
@@ -17,20 +16,19 @@ export default function TasksPage() {
   const {
     tasks,
     cases,
+    documents,
     users,
     teams,
     createTask,
     updateTask,
     deleteTask,
     completeTask,
-    addAttachment,
     removeAttachment,
     attachmentRelationships,
-    simulateAction,
     ready,
   } = useResolve();
   const { currentUser, hasPermission, canAccessTask, canPerformAction } = useAuthorization();
-  const { save } = useFileAttachments();
+  const { upload } = useFileAttachments();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [assignee, setAssignee] = useState("all");
@@ -48,23 +46,16 @@ export default function TasksPage() {
     priority: "medium",
     dueDate: "",
     requiredForStage: false,
-    dependsOnTaskId: "",
+    dependsOnTaskIds: [] as string[],
   });
 
   useEffect(() => {
-    void Promise.all(
-      attachmentRelationships.map(async (relationship) => {
-        const file = await fileStorageService.getFileMetadata(relationship.fileId);
-        return file ? ([relationship.fileId, file] as const) : null;
-      }),
-    ).then((entries) =>
-      setMetadata(
-        Object.fromEntries(
-          entries.filter((entry): entry is readonly [string, StoredFileMetadata] => !!entry),
-        ),
+    setMetadata(
+      Object.fromEntries(
+        documents.map((document) => [document.id, toStoredFileMetadata(document)]),
       ),
     );
-  }, [attachmentRelationships]);
+  }, [documents]);
 
   const caseById = new Map(cases.map((item) => [item.id, item]));
   const teamById = new Map(teams.map((item) => [item.id, item]));
@@ -93,12 +84,12 @@ export default function TasksPage() {
       title: "",
       description: "",
       caseId: cases[0]?.id ?? "",
-      assignee: users[0]?.name ?? "",
+      assignee: users[0] ? `user:${users[0].id}` : teams[0] ? `team:${teams[0].id}` : "",
       status: "pending",
       priority: "medium",
       dueDate: "",
       requiredForStage: false,
-      dependsOnTaskId: "",
+      dependsOnTaskIds: [],
     });
     setCreateOpen(true);
   };
@@ -109,12 +100,16 @@ export default function TasksPage() {
       title: task.title,
       description: task.description,
       caseId: task.caseId,
-      assignee: task.assignee,
+      assignee: task.assigneeTeamId
+        ? `team:${task.assigneeTeamId}`
+        : task.assigneeUserId
+          ? `user:${task.assigneeUserId}`
+          : "",
       status: task.status,
       priority: task.priority,
       dueDate: task.dueDate ? task.dueDate.slice(0, 10) : "",
       requiredForStage: task.requiredForStage,
-      dependsOnTaskId: task.dependsOnTaskId ?? "",
+      dependsOnTaskIds: task.dependsOnTaskIds ?? (task.dependsOnTaskId ? [task.dependsOnTaskId] : []),
     });
     setCreateOpen(true);
   };
@@ -133,53 +128,39 @@ export default function TasksPage() {
       caseId: form.caseId,
       ...(currentUser?.organizationId ? { organizationId: currentUser.organizationId } : {}),
       ...(currentUser?.id ? { createdBy: currentUser.id } : {}),
-      ...(users.find((user) => user.name === form.assignee)?.id
-        ? { assigneeUserId: users.find((user) => user.name === form.assignee)!.id }
+      ...(form.assignee.startsWith("user:")
+        ? { assigneeUserId: form.assignee.slice("user:".length) }
         : {}),
       assignedRoleIds: [],
-      relatedUserIds: [users.find((user) => user.name === form.assignee)?.id].filter(
-        (id): id is string => !!id,
-      ),
-      assignee: form.assignee,
-      status: form.status,
+      relatedUserIds: form.assignee.startsWith("user:")
+        ? [form.assignee.slice("user:".length)]
+        : [],
+      assignee:
+        users.find((user) => `user:${user.id}` === form.assignee)?.name ||
+        teams.find((team) => `team:${team.id}` === form.assignee)?.name ||
+        "",
+      status: editing ? form.status : "pending",
+      ...(form.assignee.startsWith("team:")
+        ? { assigneeTeamId: form.assignee.slice("team:".length) }
+        : { assigneeTeamId: null }),
+      ...(editing && form.status !== editing.status ? { status: form.status } : {}),
       priority: form.priority as TaskRecord["priority"],
       dueDate: form.dueDate ? new Date(`${form.dueDate}T12:00:00`).toISOString() : null,
       requiredForStage: form.requiredForStage,
-      dependsOnTaskId: form.dependsOnTaskId || null,
-      assigneeTeamId: teams.find((team) => team.name === form.assignee)?.id ?? null,
+      dependsOnTaskIds: form.dependsOnTaskIds,
     };
     if (editing) {
-      await simulateAction(
-        () => {
-          updateTask(editing.id, payload);
-          return editing.id;
-        },
-        "Task updated",
-        `${form.title.trim()} was saved.`,
-      );
+      await updateTask(editing.id, payload);
       for (const file of selectedFiles) {
-        try {
-          const record = await save(file);
-          addAttachment(record.id, "case_task", editing.id);
-        } catch (error) {
-          window.alert(error instanceof Error ? error.message : "Upload failed.");
-        }
+        await upload(file, "case_task", editing.id);
       }
       setCreateOpen(false);
       setSelectedFiles([]);
     } else {
-      const task = await simulateAction(
-        () => createTask(payload),
-        "Task created",
-        `${form.title.trim()} was added to the case.`,
-      );
+      const task = await createTask(payload);
+      setEditing(task);
       for (const file of selectedFiles) {
-        try {
-          const record = await save(file);
-          addAttachment(record.id, "case_task", task.id);
-        } catch (error) {
-          window.alert(error instanceof Error ? error.message : "Upload failed.");
-        }
+        await upload(file, "case_task", task.id);
       }
       setCreateOpen(false);
       setSelectedFiles([]);
@@ -258,9 +239,13 @@ export default function TasksPage() {
                     {task.assigneeTeamId && (
                       <span>Team: {teamById.get(task.assigneeTeamId)?.name}</span>
                     )}
-                    {task.dependsOnTaskId && (
+                    {task.dependsOnTaskIds && task.dependsOnTaskIds.length > 0 && (
                       <span>
-                        Depends on: {tasks.find((item) => item.id === task.dependsOnTaskId)?.title}
+                        Depends on:{" "}
+                        {task.dependsOnTaskIds
+                          .map((dependencyId) => tasks.find((item) => item.id === dependencyId)?.title)
+                          .filter(Boolean)
+                          .join(", ")}
                       </span>
                     )}
                   </div>
@@ -277,10 +262,10 @@ export default function TasksPage() {
                   {task.status !== "completed" && canPerformAction("case_tasks.edit") && (
                     <PrimaryButton
                       onClick={() =>
-                        void simulateAction(
-                          () => completeTask(task.id),
-                          "Task completed",
-                          `${task.title} is complete.`,
+                        void completeTask(task.id).catch((error: unknown) =>
+                          window.alert(
+                            error instanceof Error ? error.message : "Unable to complete task.",
+                          ),
                         )
                       }
                       className="text-xs"
@@ -291,10 +276,10 @@ export default function TasksPage() {
                   {canPerformAction("case_tasks.delete") && (
                     <button
                       onClick={() =>
-                        void simulateAction(
-                          () => deleteTask(task.id),
-                          "Task deleted",
-                          `${task.title} was removed.`,
+                        void deleteTask(task.id).catch((error: unknown) =>
+                          window.alert(
+                            error instanceof Error ? error.message : "Unable to delete task.",
+                          ),
                         )
                       }
                       className="rounded-lg px-2 py-1.5 text-xs text-danger"
@@ -334,7 +319,10 @@ export default function TasksPage() {
           <Field label="Case">
             <Select
               value={form.caseId}
-              onChange={(event) => setForm({ ...form, caseId: event.target.value })}
+              disabled={Boolean(editing)}
+              onChange={(event) =>
+                setForm({ ...form, caseId: event.target.value, dependsOnTaskIds: [] })
+              }
             >
               <option value="">Select case</option>
               {cases.map((item) => (
@@ -349,22 +337,35 @@ export default function TasksPage() {
               value={form.assignee}
               onChange={(event) => setForm({ ...form, assignee: event.target.value })}
             >
-              {users.map((user) => (
-                <option key={user.id} value={user.name}>
-                  {user.name}
-                </option>
-              ))}
+              <option value="">Unassigned</option>
+              <optgroup label="Users">
+                {users.map((user) => (
+                  <option key={user.id} value={`user:${user.id}`}>
+                    {user.name}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Teams">
+                {teams.map((team) => (
+                  <option key={team.id} value={`team:${team.id}`}>
+                    {team.name}
+                  </option>
+                ))}
+              </optgroup>
             </Select>
           </Field>
           <Field label="Status">
             <Select
               value={form.status}
+              disabled={
+                !editing || editing.status === "completed" || editing.status === "cancelled"
+              }
               onChange={(event) => setForm({ ...form, status: event.target.value as TaskStatus })}
             >
               <option value="pending">Pending</option>
               <option value="in_progress">In progress</option>
-              <option value="completed">Completed</option>
-              <option value="cancelled">Cancelled</option>
+              {editing?.status === "completed" && <option value="completed">Completed</option>}
+              {editing?.status === "cancelled" && <option value="cancelled">Cancelled</option>}
             </Select>
           </Field>
           <Field label="Priority">
@@ -386,12 +387,20 @@ export default function TasksPage() {
           </Field>
           <Field label="Depends on">
             <Select
-              value={form.dependsOnTaskId}
-              onChange={(event) => setForm({ ...form, dependsOnTaskId: event.target.value })}
+              multiple
+              value={form.dependsOnTaskIds}
+              onChange={(event) =>
+                setForm({
+                  ...form,
+                  dependsOnTaskIds: Array.from(
+                    event.currentTarget.selectedOptions,
+                    (option) => option.value,
+                  ),
+                })
+              }
             >
-              <option value="">No dependency</option>
               {tasks
-                .filter((task) => task.id !== editing?.id)
+                .filter((task) => task.caseId === form.caseId && task.id !== editing?.id)
                 .map((task) => (
                   <option key={task.id} value={task.id}>
                     {task.title}
@@ -421,13 +430,15 @@ export default function TasksPage() {
               metadata={metadata}
               onRemove={(relationship) => {
                 if (window.confirm("Remove this attachment from the task?")) {
-                  removeAttachment(relationship.id);
+                  void removeAttachment(relationship.id).catch((error: unknown) =>
+                    window.alert(
+                      error instanceof Error ? error.message : "Unable to unlink document.",
+                    ),
+                  );
                 }
               }}
               onView={(fileId) => {
-                void fileStorageService
-                  .getFileMetadata(fileId)
-                  .then((file) => setPreviewFile(file));
+                setPreviewFile(metadata[fileId] ?? null);
               }}
               emptyText="No supporting files yet."
             />
@@ -439,7 +450,11 @@ export default function TasksPage() {
           </button>
           <PrimaryButton
             disabled={!form.title.trim() || !form.caseId}
-            onClick={() => void saveTask()}
+            onClick={() =>
+              void saveTask().catch((error: unknown) =>
+                window.alert(error instanceof Error ? error.message : "Unable to save task."),
+              )
+            }
           >
             {editing ? "Save changes" : "Create task"}
           </PrimaryButton>

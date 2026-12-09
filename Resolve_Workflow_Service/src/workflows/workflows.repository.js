@@ -358,9 +358,11 @@ async function reorderStages(params, ids) {
     });
 }
 
-async function addStage(params, stage) {
+async function addStage({ tenantId, workflowId, actorId, stage }) {
     return mutateDefinition({
-        ...params,
+        tenantId,
+        workflowId,
+        actorId,
         mutate(item) {
             item.stages.push({
                 id: randomUUID(),

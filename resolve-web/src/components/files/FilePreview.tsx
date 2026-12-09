@@ -1,47 +1,40 @@
 import { useEffect, useState } from "react";
-import { fileStorageService } from "@/services/fileStorageService";
+import { createDocumentObjectUrl } from "@/services/documentsApi";
 import type { StoredFileMetadata } from "@/types/file.types";
+import { useAuth } from "@/lib/auth-context";
 
 export function FilePreview({ file }: { file: StoredFileMetadata | null }) {
   const [url, setUrl] = useState<string | null>(null);
-  const [text, setText] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { accessToken } = useAuth();
 
   useEffect(() => {
     let activeUrl: string | null = null;
     let cancelled = false;
     setUrl(null);
-    setText(null);
+    setError(null);
     if (!file) return;
-
-    void fileStorageService
-      .getFileBlob(file.id)
-      .then(async (blob) => {
-        if (!blob || cancelled) return;
-        if (file.mimeType === "text/plain" || file.mimeType.startsWith("text/")) {
-          setText((await blob.text()).slice(0, 100000));
-        } else if (
-          file.mimeType === "application/pdf" ||
-          [
-            "image/png",
-            "image/jpeg",
-            "image/gif",
-            "image/webp",
-            "image/avif",
-            "image/bmp",
-          ].includes(file.mimeType)
-        ) {
-          activeUrl = URL.createObjectURL(blob);
-          setUrl(activeUrl);
+    if (!accessToken) {
+      setError("Your session has expired. Sign in again.");
+      return;
+    }
+    void createDocumentObjectUrl(file.id, "preview", accessToken)
+      .then((objectUrl) => {
+        if (cancelled) {
+          URL.revokeObjectURL(objectUrl);
+          return;
         }
+        activeUrl = objectUrl;
+        setUrl(objectUrl);
       })
-      .catch(() => {
-        if (!cancelled) setText("The stored file could not be opened.");
-      });
+      .catch((cause: unknown) =>
+        setError(cause instanceof Error ? cause.message : "The document preview failed."),
+      );
     return () => {
       cancelled = true;
       if (activeUrl) URL.revokeObjectURL(activeUrl);
     };
-  }, [file]);
+  }, [file, accessToken]);
 
   if (!file) return null;
   if (file.mimeType === "application/pdf" && url) {
@@ -67,11 +60,11 @@ export function FilePreview({ file }: { file: StoredFileMetadata | null }) {
       />
     );
   }
-  if (text !== null) {
+  if (error) {
     return (
-      <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-surface-solid p-4 text-xs">
-        {text}
-      </pre>
+      <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 p-4 text-sm">
+        {error}
+      </div>
     );
   }
   return (

@@ -16,6 +16,7 @@ export interface AuthContextValue {
   accessToken: string | null;
   mfaRequired: boolean;
   login: (email: string, password: string, organizationSlug: string) => Promise<boolean>;
+  switchOrganization: (organizationId: string) => Promise<void>;
   verifyMfa: (code: string) => Promise<void>;
   logout: () => Promise<void>;
   requestPasswordReset: (email: string, organizationSlug: string) => Promise<void>;

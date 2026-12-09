@@ -1,5 +1,10 @@
 # Resolve Frontend Implementation Guide
 
+> Historical discovery specification: this guide describes the pre-integration
+> frontend baseline and recommended implementation sequence. Task 21 has since
+> connected production routes to backend APIs; consult the source and current
+> service contracts for implementation status.
+
 > Scope: repository-grounded implementation guide for building on top of the existing `resolve-web` TanStack Start application.
 >
 > This is a discovery and implementation specification only. It does not implement frontend changes or modify backend services.
@@ -25,32 +30,32 @@ Do not present workflow, case, comment, approval, or notification CRUD as backen
 
 ## 2. Existing `resolve-web` structure
 
-| Path | Responsibility | Implementation note |
-|---|---|---|
-| [package.json](./package.json) | dependencies and scripts | React 19, TanStack Start/Router/Query, Tailwind 4, Radix UI, Zod, Recharts, React Hook Form |
-| [vite.config.ts](./vite.config.ts) | Lovable/TanStack/Vite configuration | Do not add duplicate TanStack or Tailwind plugins |
-| [src/routes/__root.tsx](./src/routes/__root.tsx) | root HTML layout, provider composition, error UI | Preserve `<Outlet />` and `ResolveProvider` |
-| [src/routes/index.tsx](./src/routes/index.tsx) | `/` dashboard | local prototype metrics, status and priority breakdowns, recent activity |
-| [src/routes/cases.index.tsx](./src/routes/cases.index.tsx) | `/cases` | local case list, search, status/priority/workflow filters, create/edit/delete |
-| [src/routes/cases.$id.tsx](./src/routes/cases.$id.tsx) | `/cases/:id` | local case detail, stage progress, comments, audit, documents, approvals |
-| [src/routes/workflows.index.tsx](./src/routes/workflows.index.tsx) | `/workflows` | local workflow list and create/edit/delete |
-| [src/routes/workflows.$id.tsx](./src/routes/workflows.$id.tsx) | `/workflows/:id` | local stage and nested task/gate builder |
-| [src/routes/organization.tsx](./src/routes/organization.tsx) | `/organization` | local seed-based users and teams view |
-| [src/components/Shell.tsx](./src/components/Shell.tsx) | app shell | sidebar, header, breadcrumbs, notification menu |
-| [src/components/bits.tsx](./src/components/bits.tsx) | reusable basic controls | buttons, tags, modal, field, input, textarea, select |
-| [src/components/ui](./src/components/ui) | Radix UI component library | accordion, dialog, drawer, table, tabs, tooltip, chart, and related primitives |
-| [src/lib/resolve-store.tsx](./src/lib/resolve-store.tsx) | prototype data store | all current application data and mutations live in browser `localStorage` |
-| [src/lib/utils.ts](./src/lib/utils.ts) | shared utilities | class-name merging/utility helpers |
-| [src/lib/error-capture.ts](./src/lib/error-capture.ts) | Lovable error capture | browser-side error diagnostics |
-| [src/lib/error-page.ts](./src/lib/error-page.ts) | rendered error fallback | recoverable and catastrophic error screen |
-| [src/lib/lovable-error-reporting.ts](./src/lib/lovable-error-reporting.ts) | error reporting integration | Lovable-specific reporting |
-| [src/router.tsx](./src/router.tsx) | TanStack router construction | creates `QueryClient` and router context |
-| [src/routeTree.gen.ts](./src/routeTree.gen.ts) | generated route tree | generated; do not edit manually |
-| [src/styles.css](./src/styles.css) | design tokens and global styles | light frosted-console visual system; rise/slide/flow utilities |
-| [src/server.ts](./src/server.ts) | SSR server entry | custom error normalization |
-| [src/start.ts](./src/start.ts) | TanStack Start middleware | error middleware and CSRF middleware |
-| [RESOLVE_DOCUMENTATION.md](./RESOLVE_DOCUMENTATION.md) | current prototype product description | describes local workflow/case behavior; must not be treated as backend documentation |
-| [AGENTS.md](./AGENTS.md) | local coding conventions | TanStack file routing conventions |
+| Path                                                                       | Responsibility                                   | Implementation note                                                                         |
+| -------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| [package.json](./package.json)                                             | dependencies and scripts                         | React 19, TanStack Start/Router/Query, Tailwind 4, Radix UI, Zod, Recharts, React Hook Form |
+| [vite.config.ts](./vite.config.ts)                                         | Lovable/TanStack/Vite configuration              | Do not add duplicate TanStack or Tailwind plugins                                           |
+| [src/routes/__root.tsx](./src/routes/__root.tsx)                           | root HTML layout, provider composition, error UI | Preserve `<Outlet />` and `ResolveProvider`                                                 |
+| [src/routes/index.tsx](./src/routes/index.tsx)                             | `/` dashboard                                    | local prototype metrics, status and priority breakdowns, recent activity                    |
+| [src/routes/cases.index.tsx](./src/routes/cases.index.tsx)                 | `/cases`                                         | local case list, search, status/priority/workflow filters, create/edit/delete               |
+| [src/routes/cases.$id.tsx](./src/routes/cases.$id.tsx)                     | `/cases/:id`                                     | local case detail, stage progress, comments, audit, documents, approvals                    |
+| [src/routes/workflows.index.tsx](./src/routes/workflows.index.tsx)         | `/workflows`                                     | local workflow list and create/edit/delete                                                  |
+| [src/routes/workflows.$id.tsx](./src/routes/workflows.$id.tsx)             | `/workflows/:id`                                 | local stage and nested task/gate builder                                                    |
+| [src/routes/organization.tsx](./src/routes/organization.tsx)               | `/organization`                                  | local seed-based users and teams view                                                       |
+| [src/components/Shell.tsx](./src/components/Shell.tsx)                     | app shell                                        | sidebar, header, breadcrumbs, notification menu                                             |
+| [src/components/bits.tsx](./src/components/bits.tsx)                       | reusable basic controls                          | buttons, tags, modal, field, input, textarea, select                                        |
+| [src/components/ui](./src/components/ui)                                   | Radix UI component library                       | accordion, dialog, drawer, table, tabs, tooltip, chart, and related primitives              |
+| [src/lib/resolve-store.tsx](./src/lib/resolve-store.tsx)                   | prototype data store                             | all current application data and mutations live in browser `localStorage`                   |
+| [src/lib/utils.ts](./src/lib/utils.ts)                                     | shared utilities                                 | class-name merging/utility helpers                                                          |
+| [src/lib/error-capture.ts](./src/lib/error-capture.ts)                     | Lovable error capture                            | browser-side error diagnostics                                                              |
+| [src/lib/error-page.ts](./src/lib/error-page.ts)                           | rendered error fallback                          | recoverable and catastrophic error screen                                                   |
+| [src/lib/lovable-error-reporting.ts](./src/lib/lovable-error-reporting.ts) | error reporting integration                      | Lovable-specific reporting                                                                  |
+| [src/router.tsx](./src/router.tsx)                                         | TanStack router construction                     | creates `QueryClient` and router context                                                    |
+| [src/routeTree.gen.ts](./src/routeTree.gen.ts)                             | generated route tree                             | generated; do not edit manually                                                             |
+| [src/styles.css](./src/styles.css)                                         | design tokens and global styles                  | light frosted-console visual system; rise/slide/flow utilities                              |
+| [src/server.ts](./src/server.ts)                                           | SSR server entry                                 | custom error normalization                                                                  |
+| [src/start.ts](./src/start.ts)                                             | TanStack Start middleware                        | error middleware and CSRF middleware                                                        |
+| [RESOLVE_DOCUMENTATION.md](./RESOLVE_DOCUMENTATION.md)                     | current prototype product description            | describes local workflow/case behavior; must not be treated as backend documentation        |
+| [AGENTS.md](./AGENTS.md)                                                   | local coding conventions                         | TanStack file routing conventions                                                           |
 
 ### Existing UI language
 
@@ -733,19 +738,19 @@ Do not silently present prototype actions as real platform operations.
 
 The existing store is the source of current demo types. It is not an API contract.
 
-| Existing prototype type | Current behavior | Required backend mapping |
-|---|---|---|
-| `Workflow` | stage/node hierarchy in local state | future Workflow Service aggregate |
-| `CaseRecord.status` | lowercase open/in_review/blocked/resolved | future Case status enum; cross-check actual API contract |
-| `CaseRecord.priority` | low/medium/high | local field only; no documented implemented backend endpoint |
-| `Comment` | nested comment threads | future Case comments endpoint |
-| `AuditEvent.resourceType` | case/task/approval/document/comment/stage | Audit event contracts use event types and resource types; map via the audit payload |
-| `DocumentRecord.scanStatus` | clean/pending | backend values are PENDING/CLEAN/INFECTED/FAILED |
-| `Notification` | local unread dropdown | future Notification Service |
-| `User.role` | single display role name | replace with RBAC role assignments and effective permission codes |
-| `User.status` | active/disabled | backend user values are ACTIVE/INACTIVE/SUSPENDED |
-| `Team` | name and description | backend team model is name plus organization; no description field in the documented current API |
-| `ApprovalRequest` | pending/approved/rejected local state | future Workflow/Approval API |
+| Existing prototype type     | Current behavior                          | Required backend mapping                                                                         |
+| --------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `Workflow`                  | stage/node hierarchy in local state       | future Workflow Service aggregate                                                                |
+| `CaseRecord.status`         | lowercase open/in_review/blocked/resolved | future Case status enum; cross-check actual API contract                                         |
+| `CaseRecord.priority`       | low/medium/high                           | local field only; no documented implemented backend endpoint                                     |
+| `Comment`                   | nested comment threads                    | future Case comments endpoint                                                                    |
+| `AuditEvent.resourceType`   | case/task/approval/document/comment/stage | Audit event contracts use event types and resource types; map via the audit payload              |
+| `DocumentRecord.scanStatus` | clean/pending                             | backend values are PENDING/CLEAN/INFECTED/FAILED                                                 |
+| `Notification`              | local unread dropdown                     | future Notification Service                                                                      |
+| `User.role`                 | single display role name                  | replace with RBAC role assignments and effective permission codes                                |
+| `User.status`               | active/disabled                           | backend user values are ACTIVE/INACTIVE/SUSPENDED                                                |
+| `Team`                      | name and description                      | backend team model is name plus organization; no description field in the documented current API |
+| `ApprovalRequest`           | pending/approved/rejected local state     | future Workflow/Approval API                                                                     |
 
 Migration principle: preserve the UI components but replace data types and mutation methods with typed API queries/mutations. Do not copy prototype field names into backend API types.
 
@@ -978,23 +983,23 @@ Use the following as the high-level implementation prompt:
 
 ## 18. Final backend-readiness matrix
 
-| Capability | Backend status | Frontend recommendation |
-|---|---|---|
-| Authentication | Implemented | integrate immediately |
-| Password reset request/confirm | Implemented with delivery gap | integrate UI with delivery limitation |
-| MFA | Implemented routes | integrate immediately |
-| Organizations | Implemented | integrate immediately |
-| Users | Implemented, partly complete | integrate public profile/team flows |
-| Teams | Implemented | integrate immediately |
-| RBAC roles/permissions | Implemented | integrate immediately |
-| Token settings | Implemented | add settings page |
-| Documents | Implemented | integrate case document UI |
-| Audit retrieval | Implemented but authorization closed | implement UI with backend-denied state |
-| Notifications | Documentation only | prototype dropdown only |
-| Workflows | Documentation only | local prototype only |
-| Cases | Documentation only | local prototype only |
-| Comments | Documentation only | local prototype only |
-| Approvals | Documentation only | local prototype only |
-| Case analytics | Documentation only | use placeholders, not fake live metrics |
+| Capability                     | Backend status                       | Frontend recommendation                 |
+| ------------------------------ | ------------------------------------ | --------------------------------------- |
+| Authentication                 | Implemented                          | integrate immediately                   |
+| Password reset request/confirm | Implemented with delivery gap        | integrate UI with delivery limitation   |
+| MFA                            | Implemented routes                   | integrate immediately                   |
+| Organizations                  | Implemented                          | integrate immediately                   |
+| Users                          | Implemented, partly complete         | integrate public profile/team flows     |
+| Teams                          | Implemented                          | integrate immediately                   |
+| RBAC roles/permissions         | Implemented                          | integrate immediately                   |
+| Token settings                 | Implemented                          | add settings page                       |
+| Documents                      | Implemented                          | integrate case document UI              |
+| Audit retrieval                | Implemented but authorization closed | implement UI with backend-denied state  |
+| Notifications                  | Documentation only                   | prototype dropdown only                 |
+| Workflows                      | Documentation only                   | local prototype only                    |
+| Cases                          | Documentation only                   | local prototype only                    |
+| Comments                       | Documentation only                   | local prototype only                    |
+| Approvals                      | Documentation only                   | local prototype only                    |
+| Case analytics                 | Documentation only                   | use placeholders, not fake live metrics |
 
 The frontend is ready to preserve and expand. It is not yet ready to claim a complete backend-connected product without the planned Case, Workflow, Approval, Comment, and Notification services.

@@ -47,6 +47,8 @@ test("dashboard aggregates authorized owner-service responses and health", async
     const result = await service.getSummary("caller-token");
     assert.equal(requests.length, 8);
     assert.ok(requests.every(({ options }) => options.accessToken === "caller-token"));
+    const auditRequest = requests.find(({ url }) => url.pathname.endsWith("/audit"));
+    assert.equal(auditRequest.url.searchParams.get("sort"), "timestamp,desc");
     assert.equal(result.complete, false);
     assert.equal(result.cases.total, 3);
     assert.deepEqual(result.cases.byPriority, { low: 1, medium: 1, high: 1 });

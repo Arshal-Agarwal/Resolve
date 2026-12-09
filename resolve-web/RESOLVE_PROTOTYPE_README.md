@@ -1,4 +1,9 @@
-# Resolve Prototype Frontend
+# Resolve Prototype (Historical)
+
+> This file describes the original local prototype and is retained as historical
+> context only. Production routes now use authenticated backend APIs; the
+> `resolve.store.v3` seed/localStorage behavior described below is no longer
+> part of the application. Frontend
 
 ## Overview
 

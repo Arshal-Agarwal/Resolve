@@ -4,11 +4,20 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import type { AttachmentRelationship } from "@/types/file.types";
-import { fileStorageService } from "@/services/fileStorageService";
+import { archiveDocument, unlinkDocumentAssociation } from "@/services/documentsApi";
+import { useAuth } from "@/lib/auth-context";
+import {
+  apiRequest,
+  BackendApiError,
+  getAllPages,
+  getPage,
+  newIdempotencyKey,
+} from "@/services/backendApi";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -21,6 +30,7 @@ export interface WorkflowNode {
   kind: NodeKind;
   title: string;
   parentId: string | null;
+  config?: Record<string, unknown>;
 }
 
 export interface WorkflowStage {
@@ -61,13 +71,17 @@ export interface CaseRecord {
   assignedTeamId?: string;
   createdBy?: string;
   workflowId: string;
+  workflowInstanceId?: string;
+  currentStageId?: string;
   stageIndex: number;
   status: CaseStatus;
+  lifecycleState?: string;
   priority: "low" | "medium" | "high";
   owner: string;
   completed: string[];
   stageConviction?: string;
   createdAt: string;
+  version?: number;
 }
 
 export interface Comment {
@@ -115,16 +129,6 @@ export interface DocumentRecord {
   scanStatus: "clean" | "pending" | "infected" | "failed";
 }
 
-export interface Notification {
-  id: string;
-  type: "case_assigned" | "approval_requested" | "case_resolved" | "mention";
-  title: string;
-  body: string;
-  relatedResourceId: string;
-  isRead: boolean;
-  createdAt: string;
-}
-
 export interface User {
   id: string;
   name: string;
@@ -140,6 +144,7 @@ export interface Team {
   id: string;
   name: string;
   description: string;
+  memberIds?: string[];
 }
 
 export interface Organization {
@@ -148,12 +153,6 @@ export interface Organization {
   slug: string;
   status: "ACTIVE" | "SUSPENDED";
   createdAt: string;
-}
-
-export interface ServiceStatus {
-  name: string;
-  status: "operational" | "degraded" | "offline";
-  detail: string;
 }
 
 export interface PrototypeToast {
@@ -166,6 +165,7 @@ export interface PrototypeToast {
 export interface ApprovalRequest {
   id: string;
   caseId: string;
+  templateNodeId?: string;
   organizationId?: string;
   requestedByUserId?: string;
   approverUserId?: string;
@@ -190,6 +190,9 @@ export type TaskStatus = "pending" | "in_progress" | "completed" | "cancelled";
 export interface TaskRecord {
   id: string;
   caseId: string;
+  templateNodeId?: string;
+  workflowInstanceId?: string;
+  stageId?: string;
   organizationId?: string;
   assigneeUserId?: string;
   assignedRoleId?: string;
@@ -205,6 +208,7 @@ export interface TaskRecord {
   assigneeTeamId: string | null;
   dueDate: string | null;
   requiredForStage: boolean;
+  dependsOnTaskIds?: string[];
   dependsOnTaskId: string | null;
   completedAt: string | null;
   createdAt: string;
@@ -243,7 +247,6 @@ interface StoreShape {
   auditEvents: AuditEvent[];
   documents: DocumentRecord[];
   attachmentRelationships: AttachmentRelationship[];
-  notifications: Notification[];
   users: User[];
   teams: Team[];
   approvals: ApprovalRequest[];
@@ -251,1129 +254,285 @@ interface StoreShape {
   permissions: Permission[];
   roles: RoleRecord[];
   userRoleAssignments: UserRoleAssignment[];
-  serviceStatuses: ServiceStatus[];
   toast: PrototypeToast | null;
   busyAction: string | null;
 }
 
-const KEY = "resolve.store.v7";
+interface BackendEntity {
+  [key: string]: unknown;
+  action?: unknown;
+  actorId?: unknown;
+  approverId?: unknown;
+  approverType?: unknown;
+  assignedAt?: unknown;
+  assignedRoleIds?: unknown;
+  assignedTeamId?: unknown;
+  assignedUserId?: unknown;
+  assigneeTeamId?: unknown;
+  assigneeUserId?: unknown;
+  associations?: unknown;
+  authorId?: unknown;
+  authorName?: unknown;
+  body?: unknown;
+  caseId?: unknown;
+  code?: unknown;
+  completedAt?: unknown;
+  config?: unknown;
+  createdAt?: unknown;
+  createdBy?: unknown;
+  currentStage?: unknown;
+  decidedAt?: unknown;
+  decisionNote?: unknown;
+  dependsOnTaskIds?: unknown;
+  description?: unknown;
+  details?: unknown;
+  dueDate?: unknown;
+  email?: unknown;
+  expiresAt?: unknown;
+  filename?: unknown;
+  fullName?: unknown;
+  id?: unknown;
+  isEdited?: unknown;
+  isSystemRole?: unknown;
+  kind?: unknown;
+  lifecycleState?: unknown;
+  mimeType?: unknown;
+  name?: unknown;
+  nodes?: unknown;
+  order?: unknown;
+  organizationId?: unknown;
+  owner?: unknown;
+  ownerUserId?: unknown;
+  parentId?: unknown;
+  permissionIds?: unknown;
+  priority?: unknown;
+  reason?: unknown;
+  ref?: unknown;
+  relatedRoleIds?: unknown;
+  relatedUserIds?: unknown;
+  requestedBy?: unknown;
+  requiredForStage?: unknown;
+  resourceId?: unknown;
+  resourceType?: unknown;
+  roleId?: unknown;
+  scanStatus?: unknown;
+  sizeBytes?: unknown;
+  slug?: unknown;
+  stages?: unknown;
+  status?: unknown;
+  summary?: unknown;
+  teamId?: unknown;
+  templateNodeId?: unknown;
+  timestamp?: unknown;
+  title?: unknown;
+  uploadedBy?: unknown;
+  version?: unknown;
+  workflowId?: unknown;
+  workflowInstanceId?: unknown;
+  stageId?: unknown;
+}
 
-export const uid = () => Math.random().toString(36).slice(2, 10);
-
-// ---------------------------------------------------------------------------
-// Seed data
-// ---------------------------------------------------------------------------
-
-function seed(): StoreShape {
-  const now = Date.now();
-  const iso = (offsetMin: number) => new Date(now - offsetMin * 60_000).toISOString();
-
-  const organizations: Organization[] = [
-    {
-      id: "org-apex",
-      name: "Apex Financial Services",
-      slug: "apex-financial",
-      status: "ACTIVE",
-      createdAt: iso(525600),
-    },
-    {
-      id: "org-meridian",
-      name: "Meridian Healthcare Group",
-      slug: "meridian-health",
-      status: "ACTIVE",
-      createdAt: iso(438000),
-    },
-  ];
-
-  const users: User[] = [
-    {
-      id: "u-ananya",
-      name: "Ananya Sharma",
-      email: "ananya.sharma@resolve.demo",
-      role: "Administrator",
-      status: "active",
-      teamId: "t-1",
-      organizationId: "org-apex",
-      department: "Information Security",
-    },
-    {
-      id: "u-rohan",
-      name: "Rohan Mehta",
-      email: "rohan.mehta@resolve.demo",
-      role: "Manager",
-      status: "active",
-      teamId: "t-1",
-      organizationId: "org-apex",
-      department: "Governance, Risk & Compliance",
-    },
-    {
-      id: "u-priya",
-      name: "Priya Nair",
-      email: "priya.nair@resolve.demo",
-      role: "Investigator",
-      status: "active",
-      teamId: "t-2",
-      organizationId: "org-apex",
-      department: "Security Operations",
-    },
-    {
-      id: "u-arjun",
-      name: "Arjun Deshmukh",
-      email: "arjun.deshmukh@resolve.demo",
-      role: "Manager",
-      status: "active",
-      teamId: "t-3",
-      organizationId: "org-apex",
-      department: "Identity & Access Management",
-    },
-    {
-      id: "u-neha",
-      name: "Neha Kulkarni",
-      email: "neha.kulkarni@resolve.demo",
-      role: "Reviewer",
-      status: "active",
-      teamId: "t-3",
-      organizationId: "org-apex",
-      department: "Governance, Risk & Compliance",
-    },
-    {
-      id: "u-karan",
-      name: "Karan Malhotra",
-      email: "karan.malhotra@resolve.demo",
-      role: "Reviewer",
-      status: "active",
-      teamId: null,
-      organizationId: "org-meridian",
-      department: "Internal Audit",
-    },
-    {
-      id: "u-ishita",
-      name: "Ishita Rao",
-      email: "ishita.rao@resolve.demo",
-      role: "Reviewer",
-      status: "active",
-      teamId: null,
-      organizationId: "org-apex",
-      department: "Human Resources",
-    },
-  ];
-
-  const teams: Team[] = [
-    {
-      id: "t-1",
-      name: "Governance, Risk & Compliance",
-      description: "Handles access governance and compliance cases.",
-    },
-    {
-      id: "t-2",
-      name: "Security Operations",
-      description: "Investigates security alerts and suspicious access.",
-    },
-    {
-      id: "t-3",
-      name: "Identity & Access Management",
-      description: "Owns privileged access review and remediation.",
-    },
-  ];
-
-  const wf1: Workflow = {
-    id: "wf-investigation",
-    name: "Privileged Access Review",
-    description: "Validate privileged access, collect evidence, and obtain required approvals.",
-    organizationId: "org-apex",
-    createdBy: "u-rohan",
-    assignedUserId: "u-arjun",
-    assignedRoleIds: ["role-workflow-manager", "role-case-manager"],
-    relatedRoleIds: ["role-security-analyst"],
-    status: "active",
-    createdAt: iso(60000),
-    stages: [
-      {
-        id: "st-1",
-        name: "Created",
-        description: "Case opened and triaged",
-        nodes: [
-          { id: "n-1", kind: "task", title: "Validate requester identity", parentId: null },
-          { id: "n-2", kind: "task", title: "Review assigned privileges", parentId: "n-1" },
-        ],
-      },
-      {
-        id: "st-2",
-        name: "Assigned to Investigator",
-        description: "Ownership and SLA set",
-        nodes: [
-          { id: "n-3", kind: "task", title: "Select lead investigator", parentId: null },
-          { id: "n-4", kind: "task", title: "Set SLA deadline", parentId: null },
-        ],
-      },
-      {
-        id: "st-3",
-        name: "Investigation",
-        description: "Evidence gathering and findings",
-        nodes: [
-          { id: "n-5", kind: "task", title: "Collect supporting evidence", parentId: null },
-          { id: "n-6", kind: "task", title: "Verify access justification", parentId: "n-5" },
-          { id: "n-7", kind: "approval", title: "Lead sign-off", parentId: null },
-        ],
-      },
-      {
-        id: "st-4",
-        name: "Submitted for Review",
-        description: "Packaged for manager review",
-        nodes: [{ id: "n-8", kind: "approval", title: "Manager approval", parentId: null }],
-      },
-      {
-        id: "st-5",
-        name: "Resolved",
-        description: "Audit trail sealed",
-        nodes: [{ id: "n-9", kind: "task", title: "Archive case file", parentId: null }],
-      },
-    ],
-  };
-
-  const wf2: Workflow = {
-    id: "wf-dispute",
-    name: "Access Revocation Process",
-    description: "Confirm and execute timely removal of elevated access.",
-    organizationId: "org-apex",
-    createdBy: "u-arjun",
-    assignedUserId: "u-arjun",
-    assignedRoleIds: ["role-workflow-manager", "role-case-manager"],
-    status: "draft",
-    createdAt: iso(50000),
-    stages: [
-      {
-        id: "st-d1",
-        name: "Intake",
-        description: "Dispute logged",
-        nodes: [
-          { id: "n-d1", kind: "task", title: "Capture transaction reference", parentId: null },
-        ],
-      },
-      {
-        id: "st-d2",
-        name: "Finance Review",
-        description: "Amount verified",
-        nodes: [
-          { id: "n-d2", kind: "task", title: "Verify ledger entry", parentId: null },
-          { id: "n-d3", kind: "approval", title: "Finance sign-off", parentId: null },
-        ],
-      },
-      {
-        id: "st-d3",
-        name: "Closed",
-        description: "Outcome recorded",
-        nodes: [{ id: "n-d4", kind: "task", title: "Notify customer", parentId: null }],
-      },
-    ],
-  };
-
-  const wf3: Workflow = {
-    id: "wf-audit",
-    name: "Quarterly Access Certification",
-    description: "Certify user access and exceptions with evidence-based sign-off.",
-    organizationId: "org-meridian",
-    createdBy: "u-rohan",
-    assignedUserId: "u-neha",
-    assignedRoleIds: ["role-workflow-manager", "role-compliance-analyst"],
-    relatedRoleIds: ["role-auditor"],
-    status: "active",
-    createdAt: iso(40000),
-    stages: [
-      {
-        id: "st-a1",
-        name: "Planning",
-        description: "Scope and timeline",
-        nodes: [
-          { id: "n-a1", kind: "task", title: "Define audit scope", parentId: null },
-          { id: "n-a2", kind: "task", title: "Assign audit team", parentId: null },
-        ],
-      },
-      {
-        id: "st-a2",
-        name: "Fieldwork",
-        description: "Evidence collection",
-        nodes: [
-          { id: "n-a3", kind: "task", title: "Collect control evidence", parentId: null },
-          { id: "n-a4", kind: "task", title: "Interview process owners", parentId: null },
-          { id: "n-a5", kind: "approval", title: "Lead auditor sign-off", parentId: null },
-        ],
-      },
-      {
-        id: "st-a3",
-        name: "Reporting",
-        description: "Findings and recommendations",
-        nodes: [
-          { id: "n-a6", kind: "task", title: "Draft audit report", parentId: null },
-          { id: "n-a7", kind: "approval", title: "Committee approval", parentId: null },
-        ],
-      },
-      {
-        id: "st-a4",
-        name: "Closed",
-        description: "Remediation tracked",
-        nodes: [{ id: "n-a8", kind: "task", title: "Log remediation actions", parentId: null }],
-      },
-    ],
-  };
-
-  const cases: CaseRecord[] = [
-    {
-      id: "c-1",
-      ref: "CASE-2041",
-      title: "Suspicious Privileged Access Activity",
-      summary: "An unapproved privileged role was assigned to a production support account.",
-      workflowId: wf1.id,
-      stageIndex: 2,
-      status: "in_review",
-      priority: "high",
-      owner: "Ananya Sharma",
-      organizationId: "org-apex",
-      assignedUserId: "u-ananya",
-      assignedRoleId: "role-security-analyst",
-      assignedRoleIds: ["role-security-analyst"],
-      relatedUserIds: ["u-ananya", "u-priya"],
-      relatedRoleIds: ["role-security-analyst"],
-      assignedTeamId: "t-2",
-      createdBy: "u-ananya",
-      completed: ["n-1", "n-2", "n-3", "n-4", "n-5"],
-      createdAt: iso(4320),
-    },
-    {
-      id: "c-2",
-      ref: "CASE-2042",
-      title: "Unusual Authentication Pattern",
-      summary: "Repeated privileged sign-ins were detected outside the approved access window.",
-      workflowId: wf1.id,
-      stageIndex: 1,
-      status: "open",
-      priority: "high",
-      owner: "Priya Nair",
-      organizationId: "org-apex",
-      assignedUserId: "u-priya",
-      assignedRoleId: "role-security-analyst",
-      assignedRoleIds: ["role-security-analyst"],
-      relatedUserIds: ["u-priya"],
-      relatedRoleIds: ["role-security-analyst"],
-      assignedTeamId: "t-2",
-      createdBy: "u-arjun",
-      completed: ["n-1", "n-2"],
-      createdAt: iso(2880),
-    },
-    {
-      id: "c-3",
-      ref: "CASE-2043",
-      title: "Inactive Account with Elevated Privileges",
-      summary: "An inactive user account retained database administration privileges.",
-      workflowId: wf2.id,
-      stageIndex: 1,
-      status: "blocked",
-      priority: "medium",
-      owner: "Arjun Deshmukh",
-      organizationId: "org-apex",
-      assignedUserId: "u-arjun",
-      assignedRoleId: "role-case-manager",
-      assignedRoleIds: ["role-case-manager"],
-      relatedUserIds: ["u-arjun"],
-      relatedRoleIds: ["role-case-manager"],
-      assignedTeamId: "t-3",
-      createdBy: "u-arjun",
-      completed: ["n-d1"],
-      createdAt: iso(1440),
-    },
-    {
-      id: "c-4",
-      ref: "CASE-2044",
-      title: "Access Review Exception",
-      summary: "Quarterly certification identified an unresolved entitlement exception.",
-      workflowId: wf3.id,
-      stageIndex: 1,
-      status: "open",
-      priority: "medium",
-      owner: "Neha Kulkarni",
-      organizationId: "org-meridian",
-      assignedUserId: "u-neha",
-      assignedRoleId: "role-compliance-analyst",
-      assignedRoleIds: ["role-compliance-analyst"],
-      relatedUserIds: ["u-neha"],
-      relatedRoleIds: ["role-compliance-analyst"],
-      assignedTeamId: "t-1",
-      createdBy: "u-rohan",
-      completed: ["n-a1"],
-      createdAt: iso(720),
-    },
-    {
-      id: "c-5",
-      ref: "CASE-2045",
-      title: "Policy Violation Investigation",
-      summary: "An identity administrator bypassed the standard access approval process.",
-      workflowId: wf1.id,
-      stageIndex: 0,
-      status: "open",
-      priority: "high",
-      owner: "Priya Nair",
-      organizationId: "org-apex",
-      assignedUserId: "u-priya",
-      assignedRoleId: "role-security-analyst",
-      assignedRoleIds: ["role-security-analyst"],
-      relatedUserIds: ["u-priya"],
-      relatedRoleIds: ["role-security-analyst"],
-      assignedTeamId: "t-2",
-      createdBy: "u-rohan",
-      completed: [],
-      createdAt: iso(180),
-    },
-    {
-      id: "c-6",
-      ref: "CASE-2040",
-      title: "Privileged Account Misconfiguration",
-      summary: "A service account was granted broader permissions than documented.",
-      workflowId: wf1.id,
-      stageIndex: 4,
-      status: "resolved",
-      priority: "high",
-      owner: "Ananya Sharma",
-      organizationId: "org-apex",
-      assignedUserId: "u-ananya",
-      assignedRoleId: "role-case-manager",
-      assignedRoleIds: ["role-case-manager"],
-      relatedUserIds: ["u-ananya"],
-      relatedRoleIds: ["role-case-manager"],
-      assignedTeamId: "t-1",
-      createdBy: "u-ananya",
-      completed: ["n-1", "n-2", "n-3", "n-4", "n-5", "n-6", "n-7", "n-8", "n-9"],
-      createdAt: iso(10000),
-    },
-  ];
-
-  const comments: Comment[] = [
-    {
-      id: "cm-1",
-      caseId: "c-1",
-      author: "Ananya Sharma",
-      body: "Finance confirmed the invoice discrepancy. Vendor was overcharging for Q3 services.",
-      parentId: null,
-      createdAt: iso(3000),
-      isEdited: false,
-    },
-    {
-      id: "cm-2",
-      caseId: "c-1",
-      author: "Neha Kulkarni",
-      body: "Good catch. Let's escalate this to the vendor relationship team after sign-off.",
-      parentId: "cm-1",
-      createdAt: iso(2880),
-      isEdited: false,
-    },
-    {
-      id: "cm-3",
-      caseId: "c-1",
-      author: "Ananya Sharma",
-      body: "Evidence package is ready for review. Includes email trail and ledger screenshots.",
-      parentId: null,
-      createdAt: iso(1200),
-      isEdited: false,
-    },
-    {
-      id: "cm-4",
-      caseId: "c-2",
-      author: "Priya Nair",
-      body: "IP addresses trace to a known botnet range. Isolating the affected nodes now.",
-      parentId: null,
-      createdAt: iso(2400),
-      isEdited: false,
-    },
-    {
-      id: "cm-5",
-      caseId: "c-2",
-      author: "Rohan Mehta",
-      body: "I can help with the forensic analysis. Sending you the log extraction tool.",
-      parentId: "cm-4",
-      createdAt: iso(2100),
-      isEdited: false,
-    },
-    {
-      id: "cm-6",
-      caseId: "c-3",
-      author: "Arjun Deshmukh",
-      body: "Blocked on finance sign-off. The ledger entry has a discrepancy of $89.50 that needs clarification first.",
-      parentId: null,
-      createdAt: iso(600),
-      isEdited: false,
-    },
-    {
-      id: "cm-7",
-      caseId: "c-5",
-      author: "Priya Nair",
-      body: "Initial triage: all three emails share the same sender domain. Likely a coordinated campaign.",
-      parentId: null,
-      createdAt: iso(90),
-      isEdited: false,
-    },
-  ];
-
-  const auditEvents: AuditEvent[] = [
-    {
-      id: "ae-1",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Case created",
-      resourceType: "case",
-      resourceId: "c-1",
-      details: "Case opened with priority HIGH",
-      timestamp: iso(4320),
-    },
-    {
-      id: "ae-2",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Task completed",
-      resourceType: "task",
-      resourceId: "n-1",
-      details: "Log incident details",
-      timestamp: iso(4200),
-    },
-    {
-      id: "ae-3",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Task completed",
-      resourceType: "task",
-      resourceId: "n-2",
-      details: "Tag severity level",
-      timestamp: iso(4150),
-    },
-    {
-      id: "ae-4",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Stage advanced",
-      resourceType: "stage",
-      resourceId: "st-2",
-      details: "Moved to: Assigned to Investigator",
-      timestamp: iso(4000),
-    },
-    {
-      id: "ae-5",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Task completed",
-      resourceType: "task",
-      resourceId: "n-3",
-      details: "Select lead investigator",
-      timestamp: iso(3800),
-    },
-    {
-      id: "ae-6",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Stage advanced",
-      resourceType: "stage",
-      resourceId: "st-3",
-      details: "Moved to: Investigation",
-      timestamp: iso(3500),
-    },
-    {
-      id: "ae-7",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Task completed",
-      resourceType: "task",
-      resourceId: "n-5",
-      details: "Collect evidence logs",
-      timestamp: iso(3000),
-    },
-    {
-      id: "ae-8",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Comment added",
-      resourceType: "comment",
-      resourceId: "cm-1",
-      details: "Finance confirmed the invoice discrepancy",
-      timestamp: iso(3000),
-    },
-    {
-      id: "ae-9",
-      caseId: "c-1",
-      actor: "Neha Kulkarni",
-      action: "Comment added",
-      resourceType: "comment",
-      resourceId: "cm-2",
-      details: "Escalate to vendor relationship team",
-      timestamp: iso(2880),
-    },
-    {
-      id: "ae-10",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Approval requested",
-      resourceType: "approval",
-      resourceId: "ap-1",
-      details: "Lead sign-off requested from Neha Kulkarni",
-      timestamp: iso(2400),
-    },
-    {
-      id: "ae-11",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Status changed",
-      resourceType: "case",
-      resourceId: "c-1",
-      details: "open -> in_review",
-      timestamp: iso(2400),
-    },
-    {
-      id: "ae-12",
-      caseId: "c-1",
-      actor: "Ananya Sharma",
-      action: "Document uploaded",
-      resourceType: "document",
-      resourceId: "d-1",
-      details: "evidence_package.pdf (2.4 MB)",
-      timestamp: iso(1200),
-    },
-    {
-      id: "ae-13",
-      caseId: "c-2",
-      actor: "Priya Nair",
-      action: "Case created",
-      resourceType: "case",
-      resourceId: "c-2",
-      details: "Case opened with priority HIGH",
-      timestamp: iso(2880),
-    },
-    {
-      id: "ae-14",
-      caseId: "c-2",
-      actor: "Priya Nair",
-      action: "Task completed",
-      resourceType: "task",
-      resourceId: "n-1",
-      details: "Log incident details",
-      timestamp: iso(2800),
-    },
-    {
-      id: "ae-15",
-      caseId: "c-2",
-      actor: "Priya Nair",
-      action: "Stage advanced",
-      resourceType: "stage",
-      resourceId: "st-2",
-      details: "Moved to: Assigned to Investigator",
-      timestamp: iso(2500),
-    },
-    {
-      id: "ae-16",
-      caseId: "c-2",
-      actor: "Priya Nair",
-      action: "Comment added",
-      resourceType: "comment",
-      resourceId: "cm-4",
-      details: "IP addresses trace to botnet range",
-      timestamp: iso(2400),
-    },
-    {
-      id: "ae-17",
-      caseId: "c-3",
-      actor: "Arjun Deshmukh",
-      action: "Case created",
-      resourceType: "case",
-      resourceId: "c-3",
-      details: "Case opened with priority MEDIUM",
-      timestamp: iso(1440),
-    },
-    {
-      id: "ae-18",
-      caseId: "c-3",
-      actor: "Arjun Deshmukh",
-      action: "Task completed",
-      resourceType: "task",
-      resourceId: "n-d1",
-      details: "Capture transaction reference",
-      timestamp: iso(1300),
-    },
-    {
-      id: "ae-19",
-      caseId: "c-3",
-      actor: "Arjun Deshmukh",
-      action: "Status changed",
-      resourceType: "case",
-      resourceId: "c-3",
-      details: "open -> blocked",
-      timestamp: iso(600),
-    },
-    {
-      id: "ae-20",
-      caseId: "c-5",
-      actor: "Priya Nair",
-      action: "Case created",
-      resourceType: "case",
-      resourceId: "c-5",
-      details: "Case opened with priority HIGH",
-      timestamp: iso(180),
-    },
-    {
-      id: "ae-21",
-      caseId: "c-6",
-      actor: "Ananya Sharma",
-      action: "Case resolved",
-      resourceType: "case",
-      resourceId: "c-6",
-      details: "All stages completed. Audit trail sealed.",
-      timestamp: iso(8000),
-    },
-    {
-      id: "ae-22",
-      caseId: "c-4",
-      actor: "Rohan Mehta",
-      action: "Case created",
-      resourceType: "case",
-      resourceId: "c-4",
-      details: "Case opened with priority MEDIUM",
-      timestamp: iso(720),
-    },
-    {
-      id: "ae-23",
-      caseId: "c-4",
-      actor: "Rohan Mehta",
-      action: "Task completed",
-      resourceType: "task",
-      resourceId: "n-a1",
-      details: "Define audit scope",
-      timestamp: iso(600),
-    },
-  ];
-
-  const documents: DocumentRecord[] = [
-    {
-      id: "d-1",
-      caseId: "c-1",
-      organizationId: "org-apex",
-      createdBy: "u-ananya",
-      filename: "Privileged_Access_Request.pdf",
-      mimeType: "application/pdf",
-      sizeBytes: 2412544,
-      uploadedBy: "Ananya Sharma",
-      createdAt: iso(1200),
-      scanStatus: "clean",
-    },
-    {
-      id: "d-2",
-      caseId: "c-1",
-      organizationId: "org-apex",
-      createdBy: "u-ananya",
-      filename: "Compliance_Assessment.csv",
-      mimeType: "text/csv",
-      sizeBytes: 184320,
-      uploadedBy: "Ananya Sharma",
-      createdAt: iso(1100),
-      scanStatus: "clean",
-    },
-    {
-      id: "d-3",
-      caseId: "c-2",
-      organizationId: "org-apex",
-      createdBy: "u-priya",
-      filename: "Security_Incident_Evidence.csv",
-      mimeType: "text/csv",
-      sizeBytes: 5120000,
-      uploadedBy: "Priya Nair",
-      createdAt: iso(2400),
-      scanStatus: "clean",
-    },
-    {
-      id: "d-4",
-      caseId: "c-2",
-      organizationId: "org-apex",
-      createdBy: "u-priya",
-      filename: "Investigation_Summary.pdf",
-      mimeType: "application/pdf",
-      sizeBytes: 45056,
-      uploadedBy: "Priya Nair",
-      createdAt: iso(200),
-      scanStatus: "pending",
-    },
-    {
-      id: "d-5",
-      caseId: "c-3",
-      organizationId: "org-apex",
-      createdBy: "u-arjun",
-      filename: "Access_Review_Report_Q4.pdf",
-      mimeType: "application/pdf",
-      sizeBytes: 88064,
-      uploadedBy: "Arjun Deshmukh",
-      createdAt: iso(1300),
-      scanStatus: "clean",
-    },
-    {
-      id: "d-6",
-      caseId: "c-4",
-      filename: "Access_Provisioning_Template.pdf",
-      mimeType: "application/pdf",
-      sizeBytes: 312448,
-      uploadedBy: "Rohan Mehta",
-      createdAt: iso(600),
-      scanStatus: "clean",
-    },
-  ];
-
-  const notifications: Notification[] = [
-    {
-      id: "nt-1",
-      type: "approval_requested",
-      title: "Approval needed: Lead sign-off",
-      body: "Ananya Sharma requested your sign-off on CASE-2041 (Suspicious Privileged Access Activity).",
-      relatedResourceId: "c-1",
-      isRead: false,
-      createdAt: iso(2400),
-    },
-    {
-      id: "nt-2",
-      type: "case_assigned",
-      title: "New case assigned",
-      body: "You have been assigned to CASE-2045 (Phishing report — finance department).",
-      relatedResourceId: "c-5",
-      isRead: false,
-      createdAt: iso(180),
-    },
-    {
-      id: "nt-3",
-      type: "mention",
-      title: "You were mentioned",
-      body: "Neha Kulkarni mentioned you in a comment on CASE-2041.",
-      relatedResourceId: "c-1",
-      isRead: false,
-      createdAt: iso(2880),
-    },
-    {
-      id: "nt-4",
-      type: "case_resolved",
-      title: "Case resolved",
-      body: "CASE-2040 (Insider trading allegation — Q2) has been resolved.",
-      relatedResourceId: "c-6",
-      isRead: true,
-      createdAt: iso(8000),
-    },
-  ];
-
-  const approvals: ApprovalRequest[] = [
-    {
-      id: "ap-1",
-      caseId: "c-1",
-      organizationId: "org-apex",
-      requestedByUserId: "u-ananya",
-      approverUserId: "u-neha",
-      approvalRoleId: "role-approval-manager",
-      createdBy: "u-ananya",
-      assignedUserId: "u-neha",
-      assignedRoleIds: ["role-approval-manager"],
-      relatedUserIds: ["u-ananya", "u-neha"],
-      requestedBy: "Ananya Sharma",
-      approver: "Neha Kulkarni",
-      status: "pending",
-      reason: "Lead investigator sign-off required before manager review.",
-      decisionNotes: null,
-      createdAt: iso(2400),
-      decidedAt: null,
-      expiresAt: iso(-2880),
-    },
-    {
-      id: "ap-2",
-      caseId: "c-3",
-      organizationId: "org-apex",
-      requestedByUserId: "u-arjun",
-      approverUserId: "u-neha",
-      approvalRoleId: "role-approval-manager",
-      createdBy: "u-arjun",
-      assignedUserId: "u-neha",
-      assignedRoleIds: ["role-approval-manager"],
-      relatedUserIds: ["u-arjun", "u-neha"],
-      requestedBy: "Arjun Deshmukh",
-      approver: "Neha Kulkarni",
-      status: "pending",
-      reason: "Finance sign-off needed to unblock duplicate charge refund.",
-      decisionNotes: null,
-      createdAt: iso(600),
-      decidedAt: null,
-      expiresAt: iso(-4320),
-    },
-    {
-      id: "ap-3",
-      caseId: "c-6",
-      organizationId: "org-apex",
-      requestedByUserId: "u-ananya",
-      approverUserId: "u-neha",
-      approvalRoleId: "role-approval-manager",
-      createdBy: "u-ananya",
-      assignedUserId: "u-neha",
-      assignedRoleIds: ["role-approval-manager"],
-      relatedUserIds: ["u-ananya", "u-neha"],
-      requestedBy: "Ananya Sharma",
-      approver: "Neha Kulkarni",
-      status: "approved",
-      reason: "All evidence reviewed and findings confirmed.",
-      decisionNotes: "Approved — no further action required.",
-      createdAt: iso(9000),
-      decidedAt: iso(8500),
-      expiresAt: null,
-    },
-  ];
-
-  const tasks: TaskRecord[] = [
-    {
-      id: "task-1",
-      caseId: "c-1",
-      organizationId: "org-apex",
-      assigneeUserId: "u-ananya",
-      assignedRoleId: "role-security-analyst",
-      createdBy: "u-ananya",
-      assignedRoleIds: ["role-security-analyst"],
-      relatedUserIds: ["u-ananya", "u-priya"],
-      title: "Collect supporting evidence",
-      description: "Export authentication logs and the approved access justification.",
-      status: "in_progress",
-      priority: "high",
-      assignee: "Ananya Sharma",
-      assigneeTeamId: "t-1",
-      dueDate: iso(-1440),
-      requiredForStage: true,
-      dependsOnTaskId: null,
-      completedAt: null,
-      createdAt: iso(4200),
-    },
-    {
-      id: "task-2",
-      caseId: "c-1",
-      organizationId: "org-apex",
-      assigneeUserId: "u-neha",
-      assignedRoleId: "role-approval-manager",
-      createdBy: "u-ananya",
-      assignedRoleIds: ["role-approval-manager"],
-      relatedUserIds: ["u-neha"],
-      title: "Obtain manager approval",
-      description: "Record the reviewer findings and required manager sign-off.",
-      status: "pending",
-      priority: "high",
-      assignee: "Neha Kulkarni",
-      assigneeTeamId: "t-3",
-      dueDate: iso(-2880),
-      requiredForStage: true,
-      dependsOnTaskId: "task-1",
-      completedAt: null,
-      createdAt: iso(3600),
-    },
-    {
-      id: "task-3",
-      caseId: "c-2",
-      organizationId: "org-apex",
-      assigneeUserId: "u-priya",
-      assignedRoleId: "role-security-analyst",
-      createdBy: "u-rohan",
-      assignedRoleIds: ["role-security-analyst"],
-      relatedUserIds: ["u-priya"],
-      title: "Confirm access revocation",
-      description: "Verify elevated permissions were removed across all required systems.",
-      status: "in_progress",
-      priority: "high",
-      assignee: "Priya Nair",
-      assigneeTeamId: "t-2",
-      dueDate: iso(-720),
-      requiredForStage: true,
-      dependsOnTaskId: null,
-      completedAt: null,
-      createdAt: iso(2700),
-    },
-    {
-      id: "task-4",
-      caseId: "c-3",
-      organizationId: "org-apex",
-      assigneeUserId: "u-arjun",
-      assignedRoleId: "role-case-manager",
-      createdBy: "u-arjun",
-      assignedRoleIds: ["role-case-manager"],
-      relatedUserIds: ["u-arjun"],
-      title: "Verify access justification",
-      description: "Confirm the entitlement is required for the user's approved role.",
-      status: "pending",
-      priority: "medium",
-      assignee: "Arjun Deshmukh",
-      assigneeTeamId: "t-3",
-      dueDate: iso(-1800),
-      requiredForStage: true,
-      dependsOnTaskId: null,
-      completedAt: null,
-      createdAt: iso(1300),
-    },
-    {
-      id: "task-5",
-      caseId: "c-4",
-      organizationId: "org-meridian",
-      assigneeUserId: "u-neha",
-      assignedRoleId: "role-compliance-analyst",
-      createdBy: "u-rohan",
-      assignedRoleIds: ["role-compliance-analyst"],
-      relatedUserIds: ["u-neha"],
-      title: "Validate policy compliance",
-      description: "Review quarterly certification controls and documented exceptions.",
-      status: "completed",
-      priority: "medium",
-      assignee: "Neha Kulkarni",
-      assigneeTeamId: "t-2",
-      dueDate: iso(-180),
-      requiredForStage: true,
-      dependsOnTaskId: null,
-      completedAt: iso(600),
-      createdAt: iso(720),
-    },
-  ];
-
-  const permissions: Permission[] = [
-    { id: "perm-case-read", code: "CASE_READ", description: "View cases and case lists." },
-    { id: "perm-case-create", code: "CASE_CREATE", description: "Create cases." },
-    { id: "perm-case-update", code: "CASE_UPDATE", description: "Update case fields." },
-    { id: "perm-case-approve", code: "CASE_APPROVE", description: "Approve or reject cases." },
-    { id: "perm-task", code: "TASK_MANAGE", description: "Create and manage tasks." },
-    { id: "perm-doc-upload", code: "DOCUMENT_UPLOAD", description: "Upload case documents." },
-    { id: "perm-user", code: "USER_MANAGE", description: "Create and manage users." },
-    { id: "perm-team", code: "TEAM_MANAGE", description: "Create and manage teams." },
-    { id: "perm-role", code: "ROLE_MANAGE", description: "Manage roles and assignments." },
-    { id: "perm-audit", code: "AUDIT_READ", description: "Read immutable audit records." },
-  ];
-
-  const roles: RoleRecord[] = [
-    {
-      id: "role-platform-admin",
-      name: "PLATFORM_SUPER_ADMIN",
-      description: "Platform-wide administration and oversight.",
-      isSystemRole: true,
-      permissionIds: permissions.map((permission) => permission.id),
-    },
-    {
-      id: "role-org-admin",
-      name: "ORG_ADMIN",
-      description: "Manages users, teams, roles and operations within an organization.",
-      isSystemRole: true,
-      permissionIds: permissions
-        .filter((permission) => permission.id !== "perm-role")
-        .map((permission) => permission.id),
-    },
-    {
-      id: "role-security-analyst",
-      name: "SECURITY_OPERATIONS_ANALYST",
-      description: "Investigates assigned security cases and supporting evidence.",
-      isSystemRole: true,
-      permissionIds: [
-        "perm-case-read",
-        "perm-case-update",
-        "perm-task",
-        "perm-doc-upload",
-        "perm-audit",
-      ],
-    },
-    {
-      id: "role-case-manager",
-      name: "CASE_MANAGER",
-      description: "Manages case, task, document and approval work.",
-      isSystemRole: true,
-      permissionIds: [
-        "perm-case-read",
-        "perm-case-create",
-        "perm-case-update",
-        "perm-case-approve",
-        "perm-task",
-        "perm-doc-upload",
-        "perm-audit",
-      ],
-    },
-    {
-      id: "role-workflow-manager",
-      name: "WORKFLOW_MANAGER",
-      description: "Creates and manages workflows and workflow tasks.",
-      isSystemRole: true,
-      permissionIds: ["perm-case-read", "perm-task", "perm-doc-upload", "perm-audit"],
-    },
-    {
-      id: "role-approval-manager",
-      name: "APPROVAL_MANAGER",
-      description: "Approves or rejects requests assigned to the user or approval role.",
-      isSystemRole: true,
-      permissionIds: ["perm-case-read", "perm-case-approve", "perm-doc-upload", "perm-audit"],
-    },
-    {
-      id: "role-compliance-analyst",
-      name: "COMPLIANCE_ANALYST",
-      description: "Reviews compliance cases, documents and reports.",
-      isSystemRole: true,
-      permissionIds: [
-        "perm-case-read",
-        "perm-case-update",
-        "perm-task",
-        "perm-doc-upload",
-        "perm-audit",
-      ],
-    },
-    {
-      id: "role-auditor",
-      name: "AUDITOR",
-      description: "Read-only access to permitted operational and audit records.",
-      isSystemRole: true,
-      permissionIds: ["perm-case-read", "perm-audit"],
-    },
-    {
-      id: "role-standard-user",
-      name: "STANDARD_USER",
-      description: "Access limited to self-service and explicitly related records.",
-      isSystemRole: false,
-      permissionIds: ["perm-case-read", "perm-doc-upload"],
-    },
-  ];
-
-  const userRoleAssignments: UserRoleAssignment[] = [
-    { userId: "u-ananya", roleId: "role-platform-admin", assignedAt: iso(525600) },
-    { userId: "u-rohan", roleId: "role-org-admin", assignedAt: iso(350000) },
-    { userId: "u-priya", roleId: "role-security-analyst", assignedAt: iso(300000) },
-    { userId: "u-arjun", roleId: "role-case-manager", assignedAt: iso(280000) },
-    { userId: "u-neha", roleId: "role-approval-manager", assignedAt: iso(260000) },
-    { userId: "u-karan", roleId: "role-auditor", assignedAt: iso(240000) },
-    { userId: "u-ishita", roleId: "role-standard-user", assignedAt: iso(220000) },
-  ];
-
-  const serviceStatuses: ServiceStatus[] = [
-    {
-      name: "Authentication",
-      status: "operational",
-      detail: "JWKS and Redis session layer available",
-    },
-    { name: "Organization", status: "operational", detail: "Tenant data available" },
-    { name: "User & Team", status: "operational", detail: "Profiles and memberships available" },
-    { name: "RBAC", status: "degraded", detail: "Permission cache active" },
-    { name: "Document", status: "operational", detail: "Upload and version relay available" },
-    { name: "Audit", status: "degraded", detail: "Audit retrieval authorization pending" },
-  ];
-
+function mapWorkflowEntity(item: BackendEntity, organizationId?: string): Workflow {
+  const stages = Array.isArray(item.stages) ? (item.stages as BackendEntity[]) : [];
   return {
-    organizations,
-    selectedOrganizationId: organizations[0]?.id ?? "",
-    workflows: [wf1, wf2, wf3],
-    cases,
-    comments,
-    auditEvents,
-    documents,
-    attachmentRelationships: [],
-    notifications,
-    users,
-    teams,
-    approvals,
-    tasks,
-    permissions,
-    roles,
-    userRoleAssignments,
-    serviceStatuses,
-    toast: null,
-    busyAction: null,
+    id: String(item.id),
+    name: String(item.name || ""),
+    description: String(item.description || ""),
+    ...(organizationId ? { organizationId } : {}),
+    ...(typeof item.createdBy === "string" ? { createdBy: item.createdBy } : {}),
+    status: item.status === "active" || item.status === "archived" ? item.status : "draft",
+    createdAt: String(item.createdAt || ""),
+    stages: stages.map((stage) => ({
+      id: String(stage.id),
+      name: String(stage.name || ""),
+      description: String(stage.description || ""),
+      nodes: (Array.isArray(stage.nodes) ? (stage.nodes as BackendEntity[]) : []).map((node) => ({
+        id: String(node.id),
+        kind: node.kind === "approval" ? "approval" : "task",
+        title: String(node.title || ""),
+        parentId: typeof node.parentId === "string" ? node.parentId : null,
+        ...(node.config && typeof node.config === "object"
+          ? { config: node.config as Record<string, unknown> }
+          : {}),
+      })),
+    })),
   };
 }
+
+async function persistWorkflowStages(
+  workflowId: string,
+  currentStages: WorkflowStage[],
+  desiredStages: WorkflowStage[],
+  accessToken: string,
+): Promise<Record<string, string>> {
+  const workflowPath = `/api/v1/workflows/${encodeURIComponent(workflowId)}`;
+  const stageIdMap = new Map<string, string>();
+  const persistedNodeIds: Record<string, string> = {};
+  const knownStageIds = new Set(currentStages.map((stage) => stage.id));
+
+  for (const stage of desiredStages) {
+    if (knownStageIds.has(stage.id)) {
+      stageIdMap.set(stage.id, stage.id);
+      const current = currentStages.find((item) => item.id === stage.id)!;
+      if (current.name !== stage.name || current.description !== stage.description) {
+        await apiRequest(
+          "workflows",
+          `${workflowPath}/stages/${encodeURIComponent(stage.id)}`,
+          accessToken,
+          {
+            method: "PATCH",
+            body: { name: stage.name, description: stage.description },
+          },
+        );
+      }
+      continue;
+    }
+
+    const response = await apiRequest<BackendEntity>(
+      "workflows",
+      `${workflowPath}/stages`,
+      accessToken,
+      {
+        method: "POST",
+        body: { name: stage.name, description: stage.description },
+      },
+    );
+    const stages = Array.isArray(response.stages) ? (response.stages as BackendEntity[]) : [];
+    const stageId = stages.find((item) => !knownStageIds.has(String(item.id)))?.id;
+    if (typeof stageId !== "string") {
+      throw new Error("Workflow service did not return the created stage identifier.");
+    }
+    stageIdMap.set(stage.id, stageId);
+    knownStageIds.add(stageId);
+  }
+
+  for (const stage of desiredStages) {
+    const stageId = stageIdMap.get(stage.id);
+    if (!stageId) throw new Error("A workflow stage could not be resolved after creation.");
+    const currentStage = currentStages.find((item) => item.id === stageId);
+    const currentNodes = currentStage?.nodes ?? [];
+    const desiredIds = new Set(stage.nodes.map((node) => node.id));
+    const nodeIdMap = new Map<string, string>(
+      currentNodes.filter((node) => desiredIds.has(node.id)).map((node) => [node.id, node.id]),
+    );
+    const pending = stage.nodes.filter((node) => !nodeIdMap.has(node.id));
+    const knownNodeIds = new Set(currentNodes.map((node) => node.id));
+
+    while (pending.length > 0) {
+      let inserted = 0;
+      for (let index = pending.length - 1; index >= 0; index -= 1) {
+        const node = pending[index]!;
+        const parentId = node.parentId === null ? null : nodeIdMap.get(node.parentId);
+        if (node.parentId !== null && !parentId) continue;
+
+        const response = await apiRequest<BackendEntity>(
+          "workflows",
+          `${workflowPath}/stages/${encodeURIComponent(stageId)}/nodes`,
+          accessToken,
+          {
+            method: "POST",
+            body: {
+              kind: node.kind,
+              title: node.title,
+              parentId,
+              ...(node.config ? { config: node.config } : {}),
+            },
+          },
+        );
+        const returnedStages = Array.isArray(response.stages)
+          ? (response.stages as BackendEntity[])
+          : [];
+        const returnedStage = returnedStages.find((item) => item.id === stageId);
+        const returnedNodes =
+          returnedStage && Array.isArray(returnedStage.nodes)
+            ? (returnedStage.nodes as BackendEntity[])
+            : [];
+        const createdNodeId = returnedNodes.find((item) => !knownNodeIds.has(String(item.id)))?.id;
+        if (typeof createdNodeId !== "string") {
+          throw new Error("Workflow service did not return the created node identifier.");
+        }
+        nodeIdMap.set(node.id, createdNodeId);
+        knownNodeIds.add(createdNodeId);
+        pending.splice(index, 1);
+        inserted += 1;
+      }
+      if (inserted === 0) {
+        throw new Error("The requested node hierarchy contains an unresolved or cyclic parent.");
+      }
+    }
+
+    for (const node of stage.nodes) {
+      const existing = currentNodes.find((item) => item.id === node.id);
+      if (!existing) continue;
+      if (existing.kind !== node.kind) {
+        throw new Error("A node's type cannot be changed; delete and recreate the node instead.");
+      }
+      const parentId = node.parentId === null ? null : nodeIdMap.get(node.parentId);
+      if (node.parentId !== null && !parentId) {
+        throw new Error("A node parent could not be resolved.");
+      }
+      const config = node.config ?? existing.config ?? {};
+      if (
+        existing.title !== node.title ||
+        existing.parentId !== parentId ||
+        JSON.stringify(existing.config ?? {}) !== JSON.stringify(config)
+      ) {
+        await apiRequest(
+          "workflows",
+          `${workflowPath}/stages/${encodeURIComponent(stageId)}/nodes/${encodeURIComponent(existing.id)}`,
+          accessToken,
+          { method: "PATCH", body: { title: node.title, parentId, config } },
+        );
+      }
+      persistedNodeIds[`${stage.id}:${node.id}`] = nodeIdMap.get(node.id)!;
+    }
+
+    const removed = new Set(
+      currentNodes.filter((node) => !desiredIds.has(node.id)).map((node) => node.id),
+    );
+    const removedRoots = currentNodes.filter(
+      (node) => removed.has(node.id) && (!node.parentId || !removed.has(node.parentId)),
+    );
+    for (const node of removedRoots) {
+      await apiRequest(
+        "workflows",
+        `${workflowPath}/stages/${encodeURIComponent(stageId)}/nodes/${encodeURIComponent(node.id)}`,
+        accessToken,
+        { method: "DELETE" },
+      );
+    }
+
+    const orderedNodeIds = stage.nodes.map((node) => nodeIdMap.get(node.id)!);
+    if (orderedNodeIds.length > 0) {
+      await apiRequest(
+        "workflows",
+        `${workflowPath}/stages/${encodeURIComponent(stageId)}/nodes/order`,
+        accessToken,
+        { method: "PUT", body: { ids: orderedNodeIds } },
+      );
+    }
+  }
+
+  const desiredStageIds = desiredStages.map((stage) => stageIdMap.get(stage.id)!);
+  const removedStages = currentStages.filter((stage) => !desiredStageIds.includes(stage.id));
+  for (const stage of removedStages) {
+    await apiRequest(
+      "workflows",
+      `${workflowPath}/stages/${encodeURIComponent(stage.id)}`,
+      accessToken,
+      { method: "DELETE" },
+    );
+  }
+  if (desiredStageIds.length > 0) {
+    await apiRequest("workflows", `${workflowPath}/stages/order`, accessToken, {
+      method: "PUT",
+      body: { ids: desiredStageIds },
+    });
+  }
+  return persistedNodeIds;
+}
+
+export const uid = () => Math.random().toString(36).slice(2, 10);
 
 // ---------------------------------------------------------------------------
 // Store API
@@ -1381,12 +540,12 @@ function seed(): StoreShape {
 
 interface StoreApi extends StoreShape {
   ready: boolean;
-  resetDemo: () => void;
-  selectOrganization: (id: string) => void;
-  updateOrganizationStatus: (id: string, status: Organization["status"]) => void;
+  loadErrors: string[];
+  reload: () => Promise<void>;
+  updateOrganizationStatus: (id: string, status: Organization["status"]) => Promise<void>;
+  updateOrganization: (id: string, patch: Pick<Organization, "name" | "slug">) => Promise<void>;
   notify: (title: string, description?: string, tone?: PrototypeToast["tone"]) => void;
   clearToast: () => void;
-  simulateAction: <T>(operation: () => T, title: string, description?: string) => Promise<T>;
   createWorkflow: (
     input: Pick<Workflow, "name" | "description" | "status"> &
       Partial<
@@ -1400,9 +559,12 @@ interface StoreApi extends StoreShape {
           | "relatedRoleIds"
         >
       >,
-  ) => Workflow;
-  updateWorkflow: (id: string, patch: Partial<Workflow>) => void;
-  deleteWorkflow: (id: string) => void;
+  ) => Promise<Workflow>;
+  updateWorkflow: (
+    id: string,
+    patch: Partial<Workflow>,
+  ) => Promise<Record<string, string> | undefined>;
+  deleteWorkflow: (id: string) => Promise<void>;
   createCase: (
     input: Pick<CaseRecord, "title" | "summary" | "workflowId" | "priority" | "owner"> &
       Partial<
@@ -1417,65 +579,80 @@ interface StoreApi extends StoreShape {
           | "relatedUserIds"
           | "relatedRoleIds"
         >
-      >,
-  ) => CaseRecord;
-  updateCase: (id: string, patch: Partial<CaseRecord>) => void;
-  deleteCase: (id: string) => void;
-  toggleNode: (caseId: string, nodeId: string) => void;
-  addComment: (caseId: string, author: string, body: string, parentId?: string | null) => void;
-  addAuditEvent: (
+      > & {
+        approvalReasons?: Record<string, string>;
+        idempotencyKey?: string;
+      },
+  ) => Promise<CaseRecord>;
+  updateCase: (
+    id: string,
+    patch: Partial<CaseRecord> & {
+      stageConviction?: string;
+      stageIdempotencyKey?: string;
+    },
+  ) => Promise<void>;
+  deleteCase: (id: string) => Promise<void>;
+  toggleNode: (caseId: string, nodeId: string) => Promise<void>;
+  addComment: (
     caseId: string,
-    actor: string,
-    action: string,
-    resourceType: AuditEvent["resourceType"],
-    details: string,
-  ) => void;
-  addDocument: (
-    caseId: string,
-    filename: string,
-    mimeType: string,
-    sizeBytes: number,
-    uploadedBy: string,
-    fileId: string,
-  ) => DocumentRecord;
-  markNotificationRead: (id: string) => void;
-  markAllNotificationsRead: () => void;
-  approveRequest: (id: string, notes: string) => void;
-  rejectRequest: (id: string, notes: string) => void;
-  createTask: (input: Omit<TaskRecord, "id" | "createdAt" | "completedAt">) => TaskRecord;
-  updateTask: (id: string, patch: Partial<TaskRecord>) => void;
-  deleteTask: (id: string) => void;
-  completeTask: (id: string) => void;
-  createRole: (input: Omit<RoleRecord, "id" | "isSystemRole">) => RoleRecord;
-  updateRole: (id: string, patch: Partial<RoleRecord>) => void;
-  deleteRole: (id: string) => void;
-  assignRole: (userId: string, roleId: string) => void;
-  revokeRole: (userId: string, roleId: string) => void;
-  updateUserStatus: (id: string, status: User["status"]) => void;
-  createUser: (input: Pick<User, "name" | "email" | "role" | "status" | "teamId">) => User;
-  createOrganization: (input: Pick<Organization, "name" | "slug">) => Organization;
-  createTeam: (name: string, description: string) => Team;
-  updateTeam: (id: string, patch: Partial<Team>) => void;
-  deleteTeam: (id: string) => void;
-  addTeamMember: (teamId: string, userId: string) => void;
-  removeTeamMember: (teamId: string, userId: string) => void;
-  recordAuditEvent: (input: Omit<AuditEvent, "id" | "timestamp">) => AuditEvent;
-  uploadDocument: (
-    input: Omit<DocumentRecord, "id" | "createdAt" | "scanStatus">,
-  ) => DocumentRecord;
-  addAttachment: (
-    fileId: string,
-    entityType: AttachmentRelationship["entityType"],
-    entityId: string,
-    description?: string,
-  ) => AttachmentRelationship;
-  removeAttachment: (relationshipId: string) => void;
-  deleteDocument: (documentId: string) => void;
+    author: string,
+    body: string,
+    parentId?: string | null,
+  ) => Promise<void>;
+  approveRequest: (id: string, notes: string) => Promise<void>;
+  rejectRequest: (id: string, notes: string) => Promise<void>;
+  createApproval: (input: {
+    caseId: string;
+    workflowInstanceId: string;
+    stageId: string;
+    title: string;
+    approver: { type: "user" | "role"; id: string };
+    reason: string;
+    expiresAt: string | null;
+  }) => Promise<void>;
+  createTask: (
+    input: Omit<TaskRecord, "id" | "createdAt" | "completedAt" | "dependsOnTaskId"> & {
+      dependsOnTaskIds?: string[];
+      dependsOnTaskId?: string | null;
+    },
+  ) => Promise<TaskRecord>;
+  updateTask: (id: string, patch: Partial<TaskRecord>) => Promise<void>;
+  deleteTask: (id: string) => Promise<void>;
+  completeTask: (id: string) => Promise<void>;
+  createRole: (input: Omit<RoleRecord, "id" | "isSystemRole">) => Promise<RoleRecord>;
+  updateRole: (id: string, patch: Partial<RoleRecord>) => Promise<void>;
+  deleteRole: (id: string) => Promise<void>;
+  assignRole: (userId: string, roleId: string) => Promise<void>;
+  revokeRole: (userId: string, roleId: string) => Promise<void>;
+  updateUserStatus: (id: string, status: User["status"]) => Promise<void>;
+  updateUser: (id: string, patch: Pick<User, "name" | "email">) => Promise<void>;
+  createUser: (input: {
+    name: string;
+    email: string;
+    roleId: string;
+    status: User["status"];
+    teamId: string | null;
+    idempotencyKey: string;
+  }) => Promise<User>;
+  createOrganization: (
+    input: Pick<Organization, "name" | "slug"> & {
+      initialAdministratorEmail: string;
+      idempotencyKey: string;
+    },
+  ) => Promise<Organization>;
+  createTeam: (name: string, description: string, idempotencyKey: string) => Promise<Team>;
+  updateTeam: (id: string, patch: Partial<Team>) => Promise<void>;
+  deleteTeam: (id: string) => Promise<void>;
+  addTeamMember: (teamId: string, userId: string) => Promise<void>;
+  removeTeamMember: (teamId: string, userId: string) => Promise<void>;
+  removeAttachment: (relationshipId: string) => Promise<void>;
+  deleteDocument: (documentId: string) => Promise<void>;
 }
 
 const Ctx = createContext<StoreApi | null>(null);
 
 export function ResolveProvider({ children }: { children: ReactNode }) {
+  const { accessToken, status: authStatus, user: authenticatedUser } = useAuth();
   const [state, setState] = useState<StoreShape>({
     organizations: [],
     selectedOrganizationId: "",
@@ -1485,7 +662,6 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     auditEvents: [],
     documents: [],
     attachmentRelationships: [],
-    notifications: [],
     users: [],
     teams: [],
     approvals: [],
@@ -1493,159 +669,527 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     permissions: [],
     roles: [],
     userRoleAssignments: [],
-    serviceStatuses: [],
     toast: null,
     busyAction: null,
   });
   const [ready, setReady] = useState(false);
+  const [loadErrors, setLoadErrors] = useState<string[]>([]);
+  const approvalIdempotencyKeys = useRef(new Map<string, string>());
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<StoreShape>;
-        setState({
-          organizations: parsed.organizations ?? seed().organizations,
-          selectedOrganizationId:
-            parsed.selectedOrganizationId ??
-            parsed.organizations?.[0]?.id ??
-            seed().selectedOrganizationId,
-          workflows: parsed.workflows ?? [],
-          cases: parsed.cases ?? [],
-          comments: parsed.comments ?? [],
-          auditEvents: parsed.auditEvents ?? [],
-          documents: parsed.documents ?? [],
-          attachmentRelationships: parsed.attachmentRelationships ?? [],
-          notifications: parsed.notifications ?? [],
-          users: parsed.users ?? [],
-          teams: parsed.teams ?? [],
-          approvals: parsed.approvals ?? [],
-          tasks: parsed.tasks ?? seed().tasks,
-          permissions: parsed.permissions ?? seed().permissions,
-          roles: parsed.roles ?? seed().roles,
-          userRoleAssignments: parsed.userRoleAssignments ?? seed().userRoleAssignments,
-          serviceStatuses: parsed.serviceStatuses ?? seed().serviceStatuses,
-          toast: null,
-          busyAction: null,
-        });
-      } else {
-        setState(seed());
-      }
-    } catch {
-      setState(seed());
-    }
-    setReady(true);
-  }, []);
-
-  useEffect(() => {
-    if (!ready) return;
-    localStorage.setItem(KEY, JSON.stringify(state));
-  }, [state, ready]);
-
-  useEffect(() => {
-    if (!ready) return;
-    const missing = state.documents.filter((document) => !document.fileId);
-    if (missing.length === 0) {
-      const ap1 = state.approvals.find((approval) => approval.id === "ap-1");
-      const d1 = state.documents.find((document) => document.id === "d-1");
-      if (
-        ap1 &&
-        d1?.fileId &&
-        !state.attachmentRelationships.some(
-          (relationship) =>
-            relationship.entityType === "approval" &&
-            relationship.entityId === ap1.id &&
-            relationship.fileId === d1.fileId,
-        )
-      ) {
-        setState((s) => ({
-          ...s,
-          attachmentRelationships: [
-            ...s.attachmentRelationships,
-            {
-              id: uid(),
-              fileId: d1.fileId!,
-              entityType: "approval",
-              entityId: ap1.id,
-              uploadedAt: d1.createdAt,
-              uploadedBy: d1.uploadedBy,
-              description: "Privileged access review evidence",
-            },
-          ],
-        }));
-      }
+  const reload = useCallback(async () => {
+    if (!accessToken || authStatus !== "authenticated" || !authenticatedUser) {
+      setReady(false);
+      setState((current) => ({
+        ...current,
+        organizations: [],
+        workflows: [],
+        cases: [],
+        comments: [],
+        auditEvents: [],
+        documents: [],
+        attachmentRelationships: [],
+        users: [],
+        teams: [],
+        approvals: [],
+        tasks: [],
+        permissions: [],
+        roles: [],
+        userRoleAssignments: [],
+        selectedOrganizationId: "",
+      }));
       return;
     }
 
-    void (async () => {
-      const additions: AttachmentRelationship[] = [];
-      const replacements = new Map<string, string>();
-      for (const document of missing) {
-        const isPdf = document.mimeType === "application/pdf";
-        const content = isPdf
-          ? `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Length 66 >>\nstream\nBT /F1 12 Tf 72 720 Td (Resolve demonstration document) Tj ET\nendstream\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n`
-          : `Resolve demonstration file\n\nName: ${document.filename}\nCase: ${document.caseId}\nUploaded by: ${document.uploadedBy}\n\nThis is a local demonstration attachment.`;
-        const file = new File([content], document.filename, {
-          type: document.mimeType,
-          lastModified: new Date(document.createdAt).getTime(),
-        });
-        const record = await fileStorageService.saveFile(file);
-        replacements.set(document.id, record.id);
-        additions.push({
-          id: uid(),
-          fileId: record.id,
-          entityType: "document",
-          entityId: document.id,
-          uploadedAt: document.createdAt,
-          uploadedBy: document.uploadedBy,
-        });
+    setReady(false);
+    setLoadErrors([]);
+    const errors: string[] = [];
+    const fresh: StoreShape = {
+      organizations: [],
+      selectedOrganizationId: authenticatedUser.organizationId,
+      workflows: [],
+      cases: [],
+      comments: [],
+      auditEvents: [],
+      documents: [],
+      attachmentRelationships: [],
+      users: [],
+      teams: [],
+      approvals: [],
+      tasks: [],
+      permissions: [],
+      roles: [],
+      userRoleAssignments: [],
+      toast: null,
+      busyAction: null,
+    };
+
+    const read = async <T,>(label: string, operation: () => Promise<T>): Promise<T | null> => {
+      try {
+        return await operation();
+      } catch (error) {
+        errors.push(`${label}: ${error instanceof Error ? error.message : "Request failed"}`);
+        return null;
       }
-      setState((s) => ({
-        ...s,
-        documents: s.documents.map((document) =>
-          replacements.has(document.id)
-            ? { ...document, fileId: replacements.get(document.id)! }
-            : document,
+    };
+
+    const [
+      casePage,
+      workflowPage,
+      userPage,
+      teamPage,
+      roleResponse,
+      permissionResponse,
+      docPage,
+      auditPage,
+      organization,
+      organizationPage,
+    ] = await Promise.all([
+      read("Cases", () => getAllPages<BackendEntity>("cases", "/api/v1/cases", accessToken)),
+      read("Workflows", () =>
+        getAllPages<BackendEntity>("workflows", "/api/v1/workflows", accessToken),
+      ),
+      read("Users", () => getAllPages<BackendEntity>("userTeam", "/api/v1/users", accessToken)),
+      read("Teams", () => getAllPages<BackendEntity>("userTeam", "/api/v1/teams", accessToken)),
+      read("Roles", () =>
+        apiRequest<{ roles: BackendEntity[] }>("rbac", "/api/v1/rbac/roles", accessToken),
+      ),
+      read("Permissions", () =>
+        apiRequest<{ permissions: BackendEntity[] }>(
+          "rbac",
+          "/api/v1/rbac/permissions",
+          accessToken,
         ),
-        attachmentRelationships: [...s.attachmentRelationships, ...additions],
-      }));
-    })().catch((error) => {
-      window.alert(
-        error instanceof Error ? error.message : "Unable to create demonstration files.",
+      ),
+      read("Documents", () =>
+        getAllPages<BackendEntity>("documents", "/api/v1/documents", accessToken),
+      ),
+      read("Audit", () => getAllPages<BackendEntity>("audit", "/api/v1/audit", accessToken)),
+      read("Organization", () =>
+        apiRequest<BackendEntity>(
+          "organization",
+          `/api/v1/organizations/${encodeURIComponent(authenticatedUser.organizationId)}`,
+          accessToken,
+        ),
+      ),
+      authenticatedUser.permissions.includes("ORG_LIST")
+        ? read("Organizations", () =>
+            getAllPages<BackendEntity>("organization", "/api/v1/organizations", accessToken),
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const users: User[] =
+      userPage?.content.map((item) => ({
+        id: String(item.id),
+        name: String(item.fullName || item.name || item.email),
+        email: String(item.email),
+        organizationId: String(item.organizationId),
+        role: "Unassigned" as User["role"],
+        status: item.status === "ACTIVE" ? ("active" as const) : ("disabled" as const),
+        teamId: typeof item.teamId === "string" ? item.teamId : null,
+      })) ?? [];
+    const teams: Team[] =
+      teamPage?.content.map((item) => ({
+        id: String(item.id),
+        name: String(item.name),
+        description: String(item.description || ""),
+      })) ?? [];
+    const teamMemberPages = await Promise.all(
+      teams.map((team) =>
+        read(`Members for ${team.name}`, () =>
+          getAllPages<BackendEntity>(
+            "userTeam",
+            `/api/v1/teams/${encodeURIComponent(team.id)}/members`,
+            accessToken,
+          ),
+        ),
+      ),
+    );
+    teams.forEach((team, index) => {
+      team.memberIds = (teamMemberPages[index]?.content || []).map((member) =>
+        String(member["userId"]),
       );
     });
-  }, [ready, state.documents, state.approvals, state.attachmentRelationships]);
+    const roles =
+      roleResponse?.roles.map((item) => ({
+        id: String(item.id),
+        name: String(item.name),
+        description: String(item.description || ""),
+        isSystemRole: Boolean(item.isSystemRole),
+        permissionIds: Array.isArray(item.permissionIds) ? item.permissionIds.map(String) : [],
+      })) ?? [];
+    const permissions =
+      permissionResponse?.permissions.map((item) => ({
+        id: String(item.id),
+        code: String(item.code),
+        description: String(item.description || ""),
+      })) ?? [];
+    const workflows = (
+      await Promise.all(
+        (workflowPage?.content ?? []).map(async (item) => {
+          const detail = await read(`Workflow ${String(item.name || item.id)}`, () =>
+            apiRequest<BackendEntity>(
+              "workflows",
+              `/api/v1/workflows/${encodeURIComponent(String(item.id))}`,
+              accessToken,
+            ),
+          );
+          return detail ? mapWorkflowEntity(detail, authenticatedUser.organizationId) : null;
+        }),
+      )
+    ).filter((workflow): workflow is Workflow => workflow !== null);
 
-  const resetDemo = useCallback(() => {
-    setState(seed());
-  }, []);
+    const cases: CaseRecord[] =
+      casePage?.content.map((item) => ({
+        id: String(item.id),
+        ref: String(item.ref || ""),
+        title: String(item.title || ""),
+        summary: String(item.summary || ""),
+        organizationId: String(item.organizationId || authenticatedUser.organizationId),
+        assignedRoleIds: Array.isArray(item.assignedRoleIds)
+          ? item.assignedRoleIds.map(String)
+          : [],
+        relatedUserIds: Array.isArray(item.relatedUserIds) ? item.relatedUserIds.map(String) : [],
+        relatedRoleIds: Array.isArray(item.relatedRoleIds) ? item.relatedRoleIds.map(String) : [],
+        ...(typeof item.assignedUserId === "string" ? { assignedUserId: item.assignedUserId } : {}),
+        ...(typeof item.assignedTeamId === "string" ? { assignedTeamId: item.assignedTeamId } : {}),
+        ...(typeof item.createdBy === "string" ? { createdBy: item.createdBy } : {}),
+        workflowId: typeof item.workflowId === "string" ? item.workflowId : "",
+        ...(typeof item.lifecycleState === "string" ? { lifecycleState: item.lifecycleState } : {}),
+        stageIndex: 0,
+        status: ["open", "in_review", "blocked", "resolved"].includes(String(item.status))
+          ? (item.status as CaseRecord["status"])
+          : "open",
+        priority: ["low", "medium", "high"].includes(String(item.priority))
+          ? (item.priority as CaseRecord["priority"])
+          : "medium",
+        owner: users.find((user) => user.id === item.ownerUserId)?.name || String(item.owner || ""),
+        completed: [],
+        createdAt: String(item.createdAt || ""),
+        version: Number(item.version || 1),
+      })) ?? [];
 
-  const selectOrganization = useCallback((id: string) => {
-    setState((s) => ({ ...s, selectedOrganizationId: id, toast: null }));
-  }, []);
+    const tasks: TaskRecord[] = [];
+    const approvals: ApprovalRequest[] = [];
+    const comments: Comment[] = [];
+    await Promise.all(
+      cases.map(async (caseRecord) => {
+        const [taskPage, approvalPage, commentPage, instance] = await Promise.all([
+          read(`Tasks for ${caseRecord.ref}`, () =>
+            getAllPages<BackendEntity>(
+              "workflows",
+              `/api/v1/cases/${caseRecord.id}/tasks`,
+              accessToken,
+            ),
+          ),
+          read(`Approvals for ${caseRecord.ref}`, () =>
+            getAllPages<BackendEntity>(
+              "workflows",
+              `/api/v1/cases/${caseRecord.id}/approvals`,
+              accessToken,
+            ),
+          ),
+          read(`Comments for ${caseRecord.ref}`, () =>
+            getAllPages<BackendEntity>(
+              "cases",
+              `/api/v1/cases/${caseRecord.id}/comments`,
+              accessToken,
+            ),
+          ),
+          read(`Workflow instance for ${caseRecord.ref}`, () =>
+            apiRequest<BackendEntity | null>(
+              "workflows",
+              `/api/v1/cases/${caseRecord.id}/workflow-instance`,
+              accessToken,
+            ),
+          ),
+        ]);
+        for (const item of taskPage?.content || []) {
+          const assigneeUserId =
+            typeof item.assigneeUserId === "string" ? item.assigneeUserId : null;
+          const assigneeTeamId =
+            typeof item.assigneeTeamId === "string" ? item.assigneeTeamId : null;
+          tasks.push({
+            id: String(item.id),
+            caseId: caseRecord.id,
+            ...(typeof item.templateNodeId === "string"
+              ? { templateNodeId: item.templateNodeId }
+              : {}),
+            ...(typeof item.workflowInstanceId === "string"
+              ? { workflowInstanceId: item.workflowInstanceId }
+              : {}),
+            ...(typeof item.stageId === "string" ? { stageId: item.stageId } : {}),
+            organizationId: authenticatedUser.organizationId,
+            ...(assigneeUserId ? { assigneeUserId } : {}),
+            ...(typeof item.createdBy === "string" ? { createdBy: item.createdBy } : {}),
+            title: String(item.title),
+            description: String(item.description || ""),
+            status: item.status as TaskRecord["status"],
+            priority: item.priority as TaskRecord["priority"],
+            assignee:
+              users.find((user) => user.id === assigneeUserId)?.name ||
+              teams.find((team) => team.id === assigneeTeamId)?.name ||
+              "",
+            assigneeTeamId,
+            dueDate: typeof item.dueDate === "string" ? item.dueDate : null,
+            requiredForStage: Boolean(item.requiredForStage),
+            dependsOnTaskIds: Array.isArray(item.dependsOnTaskIds)
+              ? item.dependsOnTaskIds.map(String)
+              : [],
+            dependsOnTaskId: Array.isArray(item.dependsOnTaskIds)
+              ? String(item.dependsOnTaskIds[0] || "") || null
+              : null,
+            completedAt: typeof item.completedAt === "string" ? item.completedAt : null,
+            createdAt: String(item.createdAt || ""),
+          });
+        }
+        for (const item of approvalPage?.content || []) {
+          approvals.push({
+            id: String(item.id),
+            caseId: caseRecord.id,
+            ...(typeof item.templateNodeId === "string"
+              ? { templateNodeId: item.templateNodeId }
+              : {}),
+            organizationId: authenticatedUser.organizationId,
+            ...(typeof item.requestedBy === "string"
+              ? { requestedByUserId: item.requestedBy }
+              : {}),
+            ...(item.approverType === "user" ? { approverUserId: String(item.approverId) } : {}),
+            ...(item.approverType === "role" ? { approvalRoleId: String(item.approverId) } : {}),
+            requestedBy: String(item.requestedBy || ""),
+            approver:
+              item.approverType === "user"
+                ? users.find((user) => user.id === item.approverId)?.name || ""
+                : roles.find((role) => role.id === item.approverId)?.name || "",
+            status: item.status as ApprovalRequest["status"],
+            reason: String(item.reason || ""),
+            decisionNotes: typeof item.decisionNote === "string" ? item.decisionNote : null,
+            createdAt: String(item.createdAt || ""),
+            decidedAt: typeof item.decidedAt === "string" ? item.decidedAt : null,
+            expiresAt: typeof item.expiresAt === "string" ? item.expiresAt : null,
+          });
+        }
+        for (const item of commentPage?.content || []) {
+          comments.push({
+            id: String(item.id),
+            caseId: caseRecord.id,
+            author: String(item.authorName || item.authorId || ""),
+            body: String(item.body || ""),
+            parentId: typeof item.parentId === "string" ? item.parentId : null,
+            createdAt: String(item.createdAt || ""),
+            isEdited: Boolean(item.isEdited),
+          });
+        }
+        if (instance?.currentStage && typeof instance.currentStage === "object") {
+          const current = instance.currentStage as BackendEntity;
+          caseRecord.stageIndex = Math.max(0, Number(current.order || 1) - 1);
+          if (typeof current.id === "string") caseRecord.currentStageId = current.id;
+        }
+        if (typeof instance?.id === "string") caseRecord.workflowInstanceId = instance.id;
+        const completedNodeIds = [
+          ...tasks
+            .filter((task) => task.caseId === caseRecord.id && task.status === "completed")
+            .map((task) => task.templateNodeId)
+            .filter((nodeId): nodeId is string => Boolean(nodeId)),
+          ...approvals
+            .filter(
+              (approval) => approval.caseId === caseRecord.id && approval.status === "approved",
+            )
+            .map((approval) => approval.templateNodeId)
+            .filter((nodeId): nodeId is string => Boolean(nodeId)),
+        ];
+        caseRecord.completed = completedNodeIds;
+      }),
+    );
 
-  const updateOrganizationStatus = useCallback((id: string, status: Organization["status"]) => {
-    setState((s) => {
-      const organization = s.organizations.find((item) => item.id === id);
-      return {
-        ...s,
-        organizations: s.organizations.map((item) => (item.id === id ? { ...item, status } : item)),
-        auditEvents: [
-          {
-            id: uid(),
-            caseId: "",
-            actor: "Ananya Sharma",
-            action: status === "ACTIVE" ? "Organization reactivated" : "Organization suspended",
-            resourceType: "organization",
-            resourceId: id,
-            details: `${organization?.name ?? "Organization"} status changed to ${status}.`,
-            timestamp: new Date().toISOString(),
-          },
-          ...s.auditEvents,
-        ],
-      };
+    fresh.cases = cases;
+    fresh.workflows = workflows || [];
+    fresh.users = users;
+    fresh.teams = teams;
+    fresh.roles = roles;
+    fresh.permissions = permissions;
+    fresh.tasks = tasks;
+    fresh.approvals = approvals;
+    fresh.comments = comments;
+    fresh.auditEvents = (auditPage?.content || []).map((item) => ({
+      id: String(item.id),
+      caseId: typeof item.caseId === "string" ? item.caseId : "",
+      actor: String(item.actorId || "System"),
+      action: String(item.action || ""),
+      resourceType: String(item.resourceType || "case").toLowerCase() as AuditEvent["resourceType"],
+      resourceId: String(item.resourceId || ""),
+      details: String(item.details || ""),
+      timestamp: String(item.timestamp || ""),
+    }));
+    fresh.documents = (docPage?.content || []).map((item) => ({
+      id: String(item.id),
+      caseId: typeof item.caseId === "string" ? item.caseId : "",
+      organizationId: String(item.organizationId || authenticatedUser.organizationId),
+      fileId: String(item.id),
+      filename: String(item.filename || ""),
+      mimeType: String(item.mimeType || "application/octet-stream"),
+      sizeBytes: Number(item.sizeBytes || 0),
+      uploadedBy: String(item.uploadedBy || ""),
+      createdAt: String(item.createdAt || ""),
+      scanStatus: String(
+        item.scanStatus || "pending",
+      ).toLowerCase() as DocumentRecord["scanStatus"],
+    }));
+    fresh.attachmentRelationships = (docPage?.content || []).flatMap((item) =>
+      (Array.isArray(item.associations) ? (item.associations as BackendEntity[]) : []).map(
+        (association) => ({
+          id: String(association.id),
+          fileId: String(item.id),
+          entityType: String(association.resourceType) as AttachmentRelationship["entityType"],
+          entityId: String(association.resourceId),
+          uploadedAt: String(association.createdAt || item.createdAt || ""),
+          uploadedBy: String(association.createdBy || item.uploadedBy || ""),
+          ...(association.description ? { description: String(association.description) } : {}),
+        }),
+      ),
+    );
+    fresh.organizations = organizationPage
+      ? organizationPage.content.map((item) => ({
+          id: String(item.id),
+          name: String(item.name || ""),
+          slug: String(item.slug || ""),
+          status: item.status === "SUSPENDED" ? ("SUSPENDED" as const) : ("ACTIVE" as const),
+          createdAt: String(item.createdAt || ""),
+        }))
+      : organization && typeof organization.id === "string"
+        ? [
+            {
+              id: String(organization.id),
+              name: String(organization.name || ""),
+              slug: String(organization.slug || ""),
+              status: organization.status as Organization["status"],
+              createdAt: String(organization.createdAt || ""),
+            },
+          ]
+        : [];
+    const userRoleResponses = await Promise.all(
+      users.map((user) =>
+        read(`Roles for ${user.name}`, () =>
+          apiRequest<{ roles: BackendEntity[] }>(
+            "userTeam",
+            `/api/v1/users/${encodeURIComponent(user.id)}/roles`,
+            accessToken,
+          ),
+        ),
+      ),
+    );
+    fresh.userRoleAssignments = userRoleResponses.flatMap((response, index) => {
+      const user = users[index];
+      return user
+        ? (response?.roles || []).map((item) => ({
+            userId: user.id,
+            roleId: String(item.id || item.roleId),
+            assignedAt: String(item.assignedAt || ""),
+          }))
+        : [];
     });
+    fresh.users = fresh.users.map((user) => {
+      const assignment = fresh.userRoleAssignments.find((item) => item.userId === user.id);
+      const role = roles.find((item) => item.id === assignment?.roleId);
+      const normalized = role?.name.toLowerCase() || "";
+      const displayRole: User["role"] = normalized.includes("admin")
+        ? "Administrator"
+        : normalized.includes("manager")
+          ? "Manager"
+          : normalized.includes("analyst")
+            ? "Investigator"
+            : assignment
+              ? "Reviewer"
+              : "Unassigned";
+      return { ...user, role: displayRole };
+    });
+
+    setState(fresh);
+    setLoadErrors(errors);
+    setReady(true);
+  }, [accessToken, authStatus, authenticatedUser]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const recordMutationError = useCallback((label: string, error: unknown) => {
+    const message = error instanceof Error ? error.message : "The request failed.";
+    setLoadErrors((current) =>
+      [...current.filter((item) => !item.startsWith(`${label}:`)), `${label}: ${message}`].slice(
+        -10,
+      ),
+    );
+    setState((current) => ({
+      ...current,
+      busyAction: null,
+      toast: { id: uid(), title: `${label} failed`, description: message, tone: "danger" },
+    }));
   }, []);
+
+  const runBackendMutation = useCallback(
+    async <T,>(label: string, operation: () => Promise<T>): Promise<T> => {
+      setState((current) => ({ ...current, busyAction: label }));
+      try {
+        const result = await operation();
+        await reload();
+        setState((current) => ({
+          ...current,
+          busyAction: null,
+          toast: { id: uid(), title: label, description: "Saved to the service.", tone: "success" },
+        }));
+        return result;
+      } catch (error) {
+        await reload();
+        recordMutationError(label, error);
+        throw error;
+      } finally {
+        setState((current) => ({ ...current, busyAction: null }));
+      }
+    },
+    [recordMutationError, reload],
+  );
+
+  const getApprovalIdempotencyKey = useCallback(
+    (approvalId: string, decision: string, note: string) => {
+      const operation = `${approvalId}:${decision}:${note}`;
+      let key = approvalIdempotencyKeys.current.get(operation);
+      if (!key) {
+        key = newIdempotencyKey();
+        approvalIdempotencyKeys.current.set(operation, key);
+      }
+      return key;
+    },
+    [],
+  );
+
+  const updateOrganizationStatus = useCallback(
+    (id: string, status: Organization["status"]) =>
+      runBackendMutation(
+        status === "ACTIVE" ? "Organization reactivated" : "Organization suspended",
+        () =>
+          apiRequest<void>(
+            "organization",
+            `/api/v1/organizations/${encodeURIComponent(id)}/status`,
+            accessToken ?? "",
+            { method: "PATCH", body: { status } },
+          ),
+      ),
+    [accessToken, runBackendMutation],
+  );
+
+  const updateOrganization: StoreApi["updateOrganization"] = useCallback(
+    (id, patch) =>
+      runBackendMutation("Organization profile updated", () =>
+        apiRequest(
+          "organization",
+          `/api/v1/organizations/${encodeURIComponent(id)}`,
+          accessToken ?? "",
+          { method: "PATCH", body: patch },
+        ),
+      ),
+    [accessToken, runBackendMutation],
+  );
 
   const notify = useCallback(
     (title: string, description?: string, tone: PrototypeToast["tone"] = "success") => {
@@ -1661,604 +1205,837 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     setState((s) => ({ ...s, toast: null }));
   }, []);
 
-  const simulateAction = useCallback(
-    async <T,>(operation: () => T, title: string, description?: string) => {
-      setState((s) => ({ ...s, busyAction: title }));
-      await new Promise((resolve) => window.setTimeout(resolve, 550));
-      const result = operation();
-      setState((s) => ({
-        ...s,
-        busyAction: null,
-        toast: { id: uid(), title, description: description ?? "", tone: "success" },
-      }));
-      return result;
-    },
-    [],
+  const createWorkflow: StoreApi["createWorkflow"] = useCallback(
+    async (input) =>
+      runBackendMutation("Workflow created", async () => {
+        if (input.status === "archived") {
+          throw new Error("A workflow must be created as a draft before it can be archived.");
+        }
+        let response = await apiRequest<BackendEntity>(
+          "workflows",
+          "/api/v1/workflows",
+          accessToken ?? "",
+          {
+            method: "POST",
+            body: { name: input.name, description: input.description },
+          },
+        );
+        if (input.status === "active") {
+          response = await apiRequest<BackendEntity>(
+            "workflows",
+            `/api/v1/workflows/${encodeURIComponent(String(response.id))}/activate`,
+            accessToken ?? "",
+            { method: "POST" },
+          );
+        }
+        return mapWorkflowEntity(response, input.organizationId);
+      }),
+    [accessToken, runBackendMutation],
   );
 
-  const createWorkflow: StoreApi["createWorkflow"] = useCallback((input) => {
-    const wf: Workflow = { id: uid(), ...input, stages: [], createdAt: new Date().toISOString() };
-    setState((s) => ({
-      ...s,
-      workflows: [wf, ...s.workflows],
-      auditEvents: [
-        {
-          id: uid(),
-          caseId: "",
-          actor: "Ananya Sharma",
-          action: "Workflow created",
-          resourceType: "stage",
-          resourceId: wf.id,
-          details: `${wf.name} was created.`,
-          timestamp: new Date().toISOString(),
-        },
-        ...s.auditEvents,
-      ],
-    }));
-    return wf;
-  }, []);
+  const updateWorkflow: StoreApi["updateWorkflow"] = useCallback(
+    async (id, patch) =>
+      runBackendMutation("Workflow updated", async () => {
+        const current = state.workflows.find((workflow) => workflow.id === id);
+        if (!current) throw new Error("Workflow is no longer available. Reload and try again.");
+        const workflowPath = `/api/v1/workflows/${encodeURIComponent(id)}`;
+        let persistedNodeIds: Record<string, string> | undefined;
+        if (patch.name !== undefined || patch.description !== undefined) {
+          await apiRequest("workflows", workflowPath, accessToken ?? "", {
+            method: "PATCH",
+            body: {
+              ...(patch.name !== undefined ? { name: patch.name } : {}),
+              ...(patch.description !== undefined ? { description: patch.description } : {}),
+            },
+          });
+        }
+        if (patch.stages) {
+          persistedNodeIds = await persistWorkflowStages(
+            id,
+            current.stages,
+            patch.stages,
+            accessToken ?? "",
+          );
+        }
+        if (patch.status === "active" && current.status !== "active") {
+          await apiRequest("workflows", `${workflowPath}/activate`, accessToken ?? "", {
+            method: "POST",
+          });
+        } else if (patch.status === "archived" && current.status !== "archived") {
+          await apiRequest("workflows", workflowPath, accessToken ?? "", { method: "DELETE" });
+        } else if (patch.status === "draft" && current.status !== "draft") {
+          throw new Error(
+            "The workflow service does not support reverting an active workflow to draft.",
+          );
+        }
+        return persistedNodeIds;
+      }),
+    [accessToken, runBackendMutation, state.workflows],
+  );
 
-  const updateWorkflow: StoreApi["updateWorkflow"] = useCallback((id, patch) => {
-    setState((s) => ({
-      ...s,
-      workflows: s.workflows.map((w) => (w.id === id ? { ...w, ...patch } : w)),
-    }));
-  }, []);
+  const deleteWorkflow: StoreApi["deleteWorkflow"] = useCallback(
+    async (id) =>
+      runBackendMutation("Workflow archived", () =>
+        apiRequest("workflows", `/api/v1/workflows/${encodeURIComponent(id)}`, accessToken ?? "", {
+          method: "DELETE",
+        }),
+      ),
+    [accessToken, runBackendMutation],
+  );
 
-  const deleteWorkflow: StoreApi["deleteWorkflow"] = useCallback((id) => {
-    setState((s) => {
-      const deletedWorkflow = s.workflows.find((workflow) => workflow.id === id);
-      const workflowNodeIds = new Set(
-        deletedWorkflow?.stages.flatMap((stage) => stage.nodes.map((node) => node.id)) ?? [],
-      );
-      return {
-        ...s,
-        workflows: s.workflows.filter((workflow) => workflow.id !== id),
-        attachmentRelationships: s.attachmentRelationships.filter(
-          (relationship) =>
-            !(
-              relationship.entityType === "workflow_task" &&
-              workflowNodeIds.has(relationship.entityId)
-            ) && !(relationship.entityType === "workflow" && relationship.entityId === id),
-        ),
-      };
-    });
-  }, []);
-
-  const createCase: StoreApi["createCase"] = useCallback((input) => {
-    const rec: CaseRecord = {
-      id: uid(),
-      ref: `CASE-${Date.now().toString().slice(-6)}`,
-      stageIndex: 0,
-      status: "open",
-      completed: [],
-      createdAt: new Date().toISOString(),
-      ...input,
-    };
-    setState((s) => ({
-      ...s,
-      cases: [rec, ...s.cases],
-      auditEvents: [
-        {
-          id: uid(),
-          caseId: rec.id,
-          actor: "Ananya Sharma",
-          action: "Case created",
-          resourceType: "case",
-          resourceId: rec.id,
-          details: `${rec.ref} · ${rec.title}`,
-          timestamp: new Date().toISOString(),
-        },
-        ...s.auditEvents,
-      ],
-    }));
-    return rec;
-  }, []);
-
-  const updateCase: StoreApi["updateCase"] = useCallback((id, patch) => {
-    setState((s) => {
-      const current = s.cases.find((item) => item.id === id);
-      if (!current) return s;
-      const action =
-        patch.status && patch.status !== current.status
-          ? "Case status changed"
-          : patch.owner && patch.owner !== current.owner
-            ? "Case reassigned"
-            : "Case updated";
-      const details =
-        patch.status && patch.status !== current.status
-          ? `${current.status} → ${patch.status}`
-          : patch.owner && patch.owner !== current.owner
-            ? `Owner changed to ${patch.owner}`
-            : "Case fields were updated";
-      return {
-        ...s,
-        cases: s.cases.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-        auditEvents: [
+  const createCase: StoreApi["createCase"] = useCallback(
+    async (input) =>
+      runBackendMutation("Case created", async () => {
+        const owner = state.users.find(
+          (user) =>
+            user.id === input.owner || user.name.toLowerCase() === input.owner.trim().toLowerCase(),
+        );
+        const body = {
+          title: input.title,
+          summary: input.summary,
+          workflowId: input.workflowId || null,
+          priority: input.priority,
+          ...(owner ? { ownerUserId: owner.id } : {}),
+        };
+        const caseIdempotencyKey = input.idempotencyKey || newIdempotencyKey();
+        const response = await apiRequest<BackendEntity>(
+          "cases",
+          "/api/v1/cases",
+          accessToken ?? "",
           {
-            id: uid(),
-            caseId: id,
-            actor: "Ananya Sharma",
-            action,
-            resourceType: "case",
-            resourceId: id,
-            details,
-            timestamp: new Date().toISOString(),
+            method: "POST",
+            headers: { "Idempotency-Key": caseIdempotencyKey },
+            body,
           },
-          ...s.auditEvents,
-        ],
-      };
-    });
-  }, []);
-
-  const deleteCase: StoreApi["deleteCase"] = useCallback((id) => {
-    setState((s) => ({
-      ...s,
-      cases: s.cases.filter((c) => c.id !== id),
-      tasks: s.tasks.filter((task) => task.caseId !== id),
-      documents: s.documents.filter((document) => document.caseId !== id),
-      attachmentRelationships: s.attachmentRelationships.filter(
-        (relationship) =>
-          !(relationship.entityType === "case" && relationship.entityId === id) &&
-          !(
-            relationship.entityType === "document" &&
-            s.documents.find((document) => document.id === relationship.entityId)?.caseId === id
-          ) &&
-          !(
-            relationship.entityType === "case_task" &&
-            s.tasks.some((task) => task.caseId === id && task.id === relationship.entityId)
-          ),
-      ),
-    }));
-  }, []);
-
-  const toggleNode: StoreApi["toggleNode"] = useCallback((caseId, nodeId) => {
-    setState((s) => ({
-      ...s,
-      cases: s.cases.map((c) =>
-        c.id === caseId
-          ? {
-              ...c,
-              completed: c.completed.includes(nodeId)
-                ? c.completed.filter((n) => n !== nodeId)
-                : [...c.completed, nodeId],
+        );
+        if (input.workflowId) {
+          const instancePath = `/api/v1/cases/${encodeURIComponent(String(response.id))}/workflow-instance`;
+          const workflowInstanceKey = `${caseIdempotencyKey}:workflow-instance`.slice(0, 255);
+          try {
+            await apiRequest("workflows", instancePath, accessToken ?? "", {
+              method: "POST",
+              headers: { "Idempotency-Key": workflowInstanceKey },
+              body: {
+                workflowId: input.workflowId,
+                approvalReasons: input.approvalReasons ?? {},
+              },
+            });
+          } catch (creationError) {
+            let existingInstance: BackendEntity | null = null;
+            try {
+              existingInstance = await apiRequest<BackendEntity>(
+                "workflows",
+                instancePath,
+                accessToken ?? "",
+              );
+            } catch (reconciliationError) {
+              if (
+                !(reconciliationError instanceof BackendApiError) ||
+                reconciliationError.status !== 404
+              ) {
+                throw new Error(
+                  `The case was created, but its workflow instance could not be confirmed. ${creationError instanceof Error ? creationError.message : "Workflow creation failed."} Reconciliation failed: ${reconciliationError instanceof Error ? reconciliationError.message : "Request failed."}`,
+                );
+              }
             }
-          : c,
-      ),
-    }));
-  }, []);
+            if (
+              !existingInstance ||
+              String(existingInstance.workflowId).toLowerCase() !== input.workflowId.toLowerCase()
+            ) {
+              throw creationError;
+            }
+          }
+        }
+        return {
+          id: String(response.id),
+          ref: String(response.ref || ""),
+          title: String(response.title || input.title),
+          summary: String(response.summary || input.summary),
+          organizationId: String(response.organizationId || input.organizationId || ""),
+          ...(typeof response.createdBy === "string" ? { createdBy: response.createdBy } : {}),
+          workflowId: typeof response.workflowId === "string" ? response.workflowId : "",
+          stageIndex: 0,
+          ...(typeof response.lifecycleState === "string"
+            ? { lifecycleState: response.lifecycleState }
+            : {}),
+          status: response.status as CaseRecord["status"],
+          priority: String(
+            response.priority || input.priority,
+          ).toLowerCase() as CaseRecord["priority"],
+          owner: owner?.name || "",
+          completed: [],
+          createdAt: String(response.createdAt || ""),
+          version: Number(response.version || 1),
+        };
+      }),
+    [accessToken, runBackendMutation, state.users],
+  );
+
+  const updateCase: StoreApi["updateCase"] = useCallback(
+    (id, patch) =>
+      runBackendMutation("Case updated", async () => {
+        const current = state.cases.find((item) => item.id === id);
+        if (!current) throw new Error("Case is no longer available. Reload and try again.");
+        if (patch.stageIndex !== undefined) {
+          if (patch.stageIndex <= current.stageIndex) {
+            throw new Error("Workflow stages cannot be moved backward from the case screen.");
+          }
+          if (!patch.stageConviction?.trim()) {
+            throw new Error("A conviction note is required to advance the workflow stage.");
+          }
+          await apiRequest(
+            "cases",
+            `/api/v1/cases/${encodeURIComponent(id)}/workflow-instance/stage-advance`,
+            accessToken ?? "",
+            {
+              method: "POST",
+              headers: {
+                "If-Match": String(current.version ?? 1),
+                "Idempotency-Key": patch.stageIdempotencyKey || newIdempotencyKey(),
+              },
+              body: { convictionNote: patch.stageConviction.trim() },
+            },
+          );
+          return;
+        }
+
+        let version = current.version ?? 1;
+        const fields = {
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
+          ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+          ...(patch.workflowId !== undefined ? { workflowId: patch.workflowId } : {}),
+        };
+        if (Object.keys(fields).length > 0) {
+          const response = await apiRequest<BackendEntity>(
+            "cases",
+            `/api/v1/cases/${encodeURIComponent(id)}`,
+            accessToken ?? "",
+            { method: "PATCH", headers: { "If-Match": String(version) }, body: fields },
+          );
+          version = Number(response.version || version);
+        }
+        if (patch.owner !== undefined && patch.owner !== current.owner) {
+          const owner = state.users.find(
+            (user) =>
+              user.id === patch.owner ||
+              user.name.toLowerCase() === patch.owner?.trim().toLowerCase(),
+          );
+          if (!owner) throw new Error("Select an existing user to assign as the case owner.");
+          const response = await apiRequest<BackendEntity>(
+            "cases",
+            `/api/v1/cases/${encodeURIComponent(id)}/assignments`,
+            accessToken ?? "",
+            {
+              method: "PUT",
+              headers: { "If-Match": String(version) },
+              body: { ownerUserId: owner.id },
+            },
+          );
+          version = Number(response.version || version);
+        }
+        if (patch.status !== undefined && patch.status !== current.status) {
+          if (patch.status === "blocked") {
+            const reason = window.prompt("Why is this case blocked?");
+            if (!reason?.trim())
+              throw new Error("Blocking the case was cancelled; a reason is required.");
+            await apiRequest(
+              "cases",
+              `/api/v1/cases/${encodeURIComponent(id)}/block`,
+              accessToken ?? "",
+              {
+                method: "POST",
+                headers: { "If-Match": String(version) },
+                body: { reason: reason.trim() },
+              },
+            );
+          } else if (current.status === "blocked") {
+            await apiRequest(
+              "cases",
+              `/api/v1/cases/${encodeURIComponent(id)}/block`,
+              accessToken ?? "",
+              { method: "DELETE", headers: { "If-Match": String(version) } },
+            );
+          } else {
+            const lifecycleTarget =
+              patch.status === "in_review"
+                ? "REVIEW"
+                : patch.status === "resolved"
+                  ? "RESOLVED"
+                  : ["REJECTED", "APPROVED", "RESOLVED"].includes(current.lifecycleState || "")
+                    ? "REOPENED"
+                    : null;
+            if (!lifecycleTarget) {
+              throw new Error(
+                "The requested status change is not a valid case lifecycle transition.",
+              );
+            }
+            await apiRequest(
+              "cases",
+              `/api/v1/cases/${encodeURIComponent(id)}/transitions`,
+              accessToken ?? "",
+              {
+                method: "POST",
+                headers: { "If-Match": String(version) },
+                body: { targetLifecycleState: lifecycleTarget },
+              },
+            );
+          }
+        }
+      }),
+    [accessToken, runBackendMutation, state.cases, state.users],
+  );
+
+  const deleteCase: StoreApi["deleteCase"] = useCallback(
+    (id) => {
+      const current = state.cases.find((item) => item.id === id);
+      if (!current) return Promise.reject(new Error("Case is no longer available."));
+      return runBackendMutation("Case archived", () =>
+        apiRequest("cases", `/api/v1/cases/${encodeURIComponent(id)}`, accessToken ?? "", {
+          method: "DELETE",
+          headers: { "If-Match": String(current.version ?? 1) },
+        }),
+      );
+    },
+    [accessToken, runBackendMutation, state.cases],
+  );
+
+  const toggleNode: StoreApi["toggleNode"] = useCallback(
+    (caseId, nodeId) =>
+      runBackendMutation("Task completion", async () => {
+        const task = state.tasks.find(
+          (item) => item.caseId === caseId && item.templateNodeId === nodeId,
+        );
+        if (!task) throw new Error("No runtime task is linked to this workflow node.");
+        if (task.status === "completed") {
+          throw new Error("Completed runtime tasks cannot be reopened from the workflow view.");
+        }
+        await apiRequest(
+          "workflows",
+          `/api/v1/tasks/${encodeURIComponent(task.id)}/complete`,
+          accessToken ?? "",
+          { method: "POST" },
+        );
+      }),
+    [accessToken, runBackendMutation, state.tasks],
+  );
 
   const addComment: StoreApi["addComment"] = useCallback(
-    (caseId, author, body, parentId = null) => {
-      const c: Comment = {
-        id: uid(),
-        caseId,
-        author,
-        body,
-        parentId,
-        createdAt: new Date().toISOString(),
-        isEdited: false,
-      };
-      setState((s) => ({ ...s, comments: [...s.comments, c] }));
-    },
-    [],
-  );
-
-  const addAuditEvent: StoreApi["addAuditEvent"] = useCallback(
-    (caseId, actor, action, resourceType, details) => {
-      const ae: AuditEvent = {
-        id: uid(),
-        caseId,
-        actor,
-        action,
-        resourceType,
-        resourceId: caseId,
-        details,
-        timestamp: new Date().toISOString(),
-      };
-      setState((s) => ({ ...s, auditEvents: [...s.auditEvents, ae] }));
-    },
-    [],
-  );
-
-  const addDocument: StoreApi["addDocument"] = useCallback(
-    (caseId, filename, mimeType, sizeBytes, uploadedBy, fileId) => {
-      const d: DocumentRecord = {
-        id: uid(),
-        caseId,
-        filename,
-        mimeType,
-        sizeBytes,
-        uploadedBy,
-        fileId,
-        createdAt: new Date().toISOString(),
-        scanStatus: "pending",
-      };
-      const relationship: AttachmentRelationship = {
-        id: uid(),
-        fileId,
-        entityType: "document",
-        entityId: d.id,
-        uploadedAt: d.createdAt,
-        uploadedBy,
-      };
-      setState((s) => ({
-        ...s,
-        documents: [...s.documents, d],
-        attachmentRelationships: [...s.attachmentRelationships, relationship],
-      }));
-      return d;
-    },
-    [],
-  );
-
-  const markNotificationRead: StoreApi["markNotificationRead"] = useCallback((id) => {
-    setState((s) => ({
-      ...s,
-      notifications: s.notifications.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
-    }));
-  }, []);
-
-  const markAllNotificationsRead: StoreApi["markAllNotificationsRead"] = useCallback(() => {
-    setState((s) => ({
-      ...s,
-      notifications: s.notifications.map((n) => ({ ...n, isRead: true })),
-    }));
-  }, []);
-
-  const approveRequest: StoreApi["approveRequest"] = useCallback((id, notes) => {
-    setState((s) => ({
-      ...s,
-      approvals: s.approvals.map((a) =>
-        a.id === id
-          ? { ...a, status: "approved", decisionNotes: notes, decidedAt: new Date().toISOString() }
-          : a,
-      ),
-    }));
-  }, []);
-
-  const rejectRequest: StoreApi["rejectRequest"] = useCallback((id, notes) => {
-    setState((s) => ({
-      ...s,
-      approvals: s.approvals.map((a) =>
-        a.id === id
-          ? { ...a, status: "rejected", decisionNotes: notes, decidedAt: new Date().toISOString() }
-          : a,
-      ),
-    }));
-  }, []);
-
-  const createTask: StoreApi["createTask"] = useCallback((input) => {
-    const task: TaskRecord = {
-      id: uid(),
-      createdAt: new Date().toISOString(),
-      completedAt: null,
-      ...input,
-    };
-    setState((s) => ({ ...s, tasks: [task, ...s.tasks] }));
-    return task;
-  }, []);
-
-  const updateTask: StoreApi["updateTask"] = useCallback((id, patch) => {
-    setState((s) => ({
-      ...s,
-      tasks: s.tasks.map((task) => (task.id === id ? { ...task, ...patch } : task)),
-    }));
-  }, []);
-
-  const deleteTask: StoreApi["deleteTask"] = useCallback((id) => {
-    setState((s) => ({
-      ...s,
-      tasks: s.tasks.filter((task) => task.id !== id),
-      attachmentRelationships: s.attachmentRelationships.filter(
-        (relationship) =>
-          !(relationship.entityType === "case_task" && relationship.entityId === id),
-      ),
-    }));
-  }, []);
-
-  const completeTask: StoreApi["completeTask"] = useCallback((id) => {
-    setState((s) => ({
-      ...s,
-      tasks: s.tasks.map((task) =>
-        task.id === id
-          ? { ...task, status: "completed", completedAt: new Date().toISOString() }
-          : task,
-      ),
-    }));
-  }, []);
-
-  const createRole: StoreApi["createRole"] = useCallback((input) => {
-    const role: RoleRecord = { id: uid(), isSystemRole: false, ...input };
-    setState((s) => ({ ...s, roles: [role, ...s.roles] }));
-    return role;
-  }, []);
-
-  const updateRole: StoreApi["updateRole"] = useCallback((id, patch) => {
-    setState((s) => ({
-      ...s,
-      roles: s.roles.map((role) =>
-        role.id === id && !role.isSystemRole ? { ...role, ...patch } : role,
-      ),
-    }));
-  }, []);
-
-  const deleteRole: StoreApi["deleteRole"] = useCallback((id) => {
-    setState((s) => ({
-      ...s,
-      roles: s.roles.filter((role) => role.id !== id || role.isSystemRole),
-      userRoleAssignments: s.userRoleAssignments.filter((assignment) => assignment.roleId !== id),
-    }));
-  }, []);
-
-  const assignRole: StoreApi["assignRole"] = useCallback((userId, roleId) => {
-    setState((s) => {
-      if (
-        s.userRoleAssignments.some(
-          (assignment) => assignment.userId === userId && assignment.roleId === roleId,
-        )
-      )
-        return s;
-      const role = s.roles.find((item) => item.id === roleId);
-      const user = s.users.find((item) => item.id === userId);
-      return {
-        ...s,
-        userRoleAssignments: [
-          ...s.userRoleAssignments,
-          { userId, roleId, assignedAt: new Date().toISOString() },
-        ],
-        auditEvents: [
-          {
-            id: uid(),
-            caseId: "",
-            actor: "Ananya Sharma",
-            action: "Role assigned",
-            resourceType: "role",
-            resourceId: roleId,
-            details: `${role?.name ?? "Role"} assigned to ${user?.name ?? "user"}.`,
-            timestamp: new Date().toISOString(),
-          },
-          ...s.auditEvents,
-        ],
-      };
-    });
-  }, []);
-
-  const revokeRole: StoreApi["revokeRole"] = useCallback((userId, roleId) => {
-    setState((s) => ({
-      ...s,
-      userRoleAssignments: s.userRoleAssignments.filter(
-        (assignment) => !(assignment.userId === userId && assignment.roleId === roleId),
-      ),
-    }));
-  }, []);
-
-  const updateUserStatus: StoreApi["updateUserStatus"] = useCallback((id, status) => {
-    setState((s) => ({
-      ...s,
-      users: s.users.map((user) => (user.id === id ? { ...user, status } : user)),
-    }));
-  }, []);
-
-  const createUser: StoreApi["createUser"] = useCallback((input) => {
-    const user: User = { id: uid(), ...input };
-    setState((s) => ({
-      ...s,
-      users: [user, ...s.users],
-      auditEvents: [
-        {
-          id: uid(),
-          caseId: "",
-          actor: "Ananya Sharma",
-          action: "User provisioned",
-          resourceType: "user",
-          resourceId: user.id,
-          details: `${user.name} was created and set to ${user.status}.`,
-          timestamp: new Date().toISOString(),
-        },
-        ...s.auditEvents,
-      ],
-    }));
-    return user;
-  }, []);
-
-  const createOrganization: StoreApi["createOrganization"] = useCallback((input) => {
-    const organization: Organization = {
-      id: uid(),
-      ...input,
-      status: "ACTIVE",
-      createdAt: new Date().toISOString(),
-    };
-    setState((s) => ({
-      ...s,
-      organizations: [organization, ...s.organizations],
-      selectedOrganizationId: organization.id,
-      auditEvents: [
-        {
-          id: uid(),
-          caseId: "",
-          actor: "Ananya Sharma",
-          action: "Organization created",
-          resourceType: "organization",
-          resourceId: organization.id,
-          details: `${organization.name} (${organization.slug}) was provisioned.`,
-          timestamp: new Date().toISOString(),
-        },
-        ...s.auditEvents,
-      ],
-    }));
-    return organization;
-  }, []);
-
-  const recordAuditEvent: StoreApi["recordAuditEvent"] = useCallback((input) => {
-    const event: AuditEvent = { id: uid(), timestamp: new Date().toISOString(), ...input };
-    setState((s) => ({ ...s, auditEvents: [event, ...s.auditEvents] }));
-    return event;
-  }, []);
-
-  const uploadDocument: StoreApi["uploadDocument"] = useCallback((input) => {
-    const document: DocumentRecord = {
-      id: uid(),
-      createdAt: new Date().toISOString(),
-      scanStatus: "pending",
-      ...input,
-    };
-    setState((s) => ({
-      ...s,
-      documents: [document, ...s.documents],
-      attachmentRelationships: document.fileId
-        ? [
-            ...s.attachmentRelationships,
-            {
-              id: uid(),
-              fileId: document.fileId,
-              entityType: "document" as const,
-              entityId: document.id,
-              uploadedAt: document.createdAt,
-              uploadedBy: document.uploadedBy,
-            },
-          ]
-        : s.attachmentRelationships,
-    }));
-    return document;
-  }, []);
-
-  const addAttachment: StoreApi["addAttachment"] = useCallback(
-    (fileId, entityType, entityId, description) => {
-      const relationship: AttachmentRelationship = {
-        id: uid(),
-        fileId,
-        entityType,
-        entityId,
-        uploadedAt: new Date().toISOString(),
-        uploadedBy: "Ananya Sharma",
-        ...(description ? { description } : {}),
-      };
-      setState((s) => ({
-        ...s,
-        attachmentRelationships: [...s.attachmentRelationships, relationship],
-      }));
-      return relationship;
-    },
-    [],
-  );
-
-  const removeAttachment: StoreApi["removeAttachment"] = useCallback(async (relationshipId) => {
-    let removedFileId: string | undefined;
-    setState((s) => {
-      const relationship = s.attachmentRelationships.find((item) => item.id === relationshipId);
-      removedFileId = relationship?.fileId;
-      return {
-        ...s,
-        attachmentRelationships: s.attachmentRelationships.filter(
-          (item) => item.id !== relationshipId,
+    (caseId, _author, body, parentId = null) =>
+      runBackendMutation("Comment added", () =>
+        apiRequest(
+          "cases",
+          `/api/v1/cases/${encodeURIComponent(caseId)}/comments`,
+          accessToken ?? "",
+          { method: "POST", body: { body, parentId } },
         ),
-      };
-    });
-    if (removedFileId) {
-      // State updates are queued; read the next relationship set asynchronously.
-      await Promise.resolve();
-      setState((s) => {
-        void fileStorageService
-          .deleteFileIfOrphaned(removedFileId!, s.attachmentRelationships)
-          .catch(() => undefined);
-        return s;
-      });
-    }
-  }, []);
-
-  const deleteDocument: StoreApi["deleteDocument"] = useCallback(async (documentId) => {
-    let removedFileId: string | undefined;
-    setState((s) => {
-      const document = s.documents.find((item) => item.id === documentId);
-      removedFileId = document?.fileId;
-      const remainingRelationships = s.attachmentRelationships.filter(
-        (relationship) =>
-          !(relationship.entityType === "document" && relationship.entityId === documentId),
-      );
-      void (async () => {
-        await Promise.resolve();
-        if (removedFileId) {
-          await fileStorageService
-            .deleteFileIfOrphaned(removedFileId, remainingRelationships)
-            .catch(() => undefined);
-        }
-      })();
-      return {
-        ...s,
-        documents: s.documents.filter((item) => item.id !== documentId),
-        attachmentRelationships: remainingRelationships,
-      };
-    });
-  }, []);
-
-  const createTeam: StoreApi["createTeam"] = useCallback((name, description) => {
-    const team: Team = { id: uid(), name, description };
-    setState((s) => ({ ...s, teams: [team, ...s.teams] }));
-    return team;
-  }, []);
-
-  const updateTeam: StoreApi["updateTeam"] = useCallback((id, patch) => {
-    setState((s) => ({
-      ...s,
-      teams: s.teams.map((team) => (team.id === id ? { ...team, ...patch } : team)),
-    }));
-  }, []);
-
-  const deleteTeam: StoreApi["deleteTeam"] = useCallback((id) => {
-    setState((s) => ({
-      ...s,
-      teams: s.teams.filter((team) => team.id !== id),
-      users: s.users.map((user) => (user.teamId === id ? { ...user, teamId: null } : user)),
-      tasks: s.tasks.map((task) =>
-        task.assigneeTeamId === id ? { ...task, assigneeTeamId: null } : task,
       ),
-    }));
-  }, []);
+    [accessToken, runBackendMutation],
+  );
 
-  const addTeamMember: StoreApi["addTeamMember"] = useCallback((teamId, userId) => {
-    setState((s) => {
-      const team = s.teams.find((item) => item.id === teamId);
-      const user = s.users.find((item) => item.id === userId);
-      return {
-        ...s,
-        users: s.users.map((item) => (item.id === userId ? { ...item, teamId } : item)),
-        auditEvents: [
+  const approveRequest: StoreApi["approveRequest"] = useCallback(
+    (id, notes) =>
+      runBackendMutation("Approval approved", () =>
+        apiRequest(
+          "workflows",
+          `/api/v1/approvals/${encodeURIComponent(id)}/approve`,
+          accessToken ?? "",
           {
-            id: uid(),
-            caseId: "",
-            actor: "Ananya Sharma",
-            action: "Team membership changed",
-            resourceType: "team",
-            resourceId: teamId,
-            details: `${user?.name ?? "User"} added to ${team?.name ?? "team"}.`,
-            timestamp: new Date().toISOString(),
+            method: "POST",
+            headers: {
+              "Idempotency-Key": getApprovalIdempotencyKey(id, "approved", notes),
+            },
+            body: { decisionNote: notes },
           },
-          ...s.auditEvents,
-        ],
-      };
-    });
-  }, []);
-
-  const removeTeamMember: StoreApi["removeTeamMember"] = useCallback((teamId, userId) => {
-    setState((s) => ({
-      ...s,
-      users: s.users.map((user) =>
-        user.id === userId && user.teamId === teamId ? { ...user, teamId: null } : user,
+        ),
       ),
-    }));
-  }, []);
+    [accessToken, getApprovalIdempotencyKey, runBackendMutation],
+  );
+
+  const rejectRequest: StoreApi["rejectRequest"] = useCallback(
+    (id, notes) =>
+      runBackendMutation("Approval rejected", () =>
+        apiRequest(
+          "workflows",
+          `/api/v1/approvals/${encodeURIComponent(id)}/reject`,
+          accessToken ?? "",
+          {
+            method: "POST",
+            headers: {
+              "Idempotency-Key": getApprovalIdempotencyKey(id, "rejected", notes),
+            },
+            body: { decisionNote: notes },
+          },
+        ),
+      ),
+    [accessToken, getApprovalIdempotencyKey, runBackendMutation],
+  );
+
+  const createApproval: StoreApi["createApproval"] = useCallback(
+    async (input) => {
+      await runBackendMutation("Approval requested", () =>
+        apiRequest(
+          "workflows",
+          `/api/v1/cases/${encodeURIComponent(input.caseId)}/approvals`,
+          accessToken ?? "",
+          {
+            method: "POST",
+            body: {
+              workflowInstanceId: input.workflowInstanceId,
+              stageId: input.stageId,
+              title: input.title,
+              approver: input.approver,
+              reason: input.reason,
+              expiresAt: input.expiresAt,
+            },
+          },
+        ),
+      );
+    },
+    [accessToken, runBackendMutation],
+  );
+
+  const createTask: StoreApi["createTask"] = useCallback(
+    async (input) =>
+      runBackendMutation("Task created", async () => {
+        const caseRecord = state.cases.find((item) => item.id === input.caseId);
+        const stage = caseRecord
+          ? state.workflows.find((workflow) => workflow.id === caseRecord.workflowId)?.stages[
+              caseRecord.stageIndex
+            ]
+          : undefined;
+        if (input.requiredForStage && (!caseRecord?.workflowInstanceId || !stage?.id)) {
+          throw new Error(
+            "A required-for-stage task needs an active workflow instance and current stage.",
+          );
+        }
+        const response = await apiRequest<BackendEntity>(
+          "workflows",
+          `/api/v1/cases/${encodeURIComponent(input.caseId)}/tasks`,
+          accessToken ?? "",
+          {
+            method: "POST",
+            body: {
+              caseId: input.caseId,
+              title: input.title,
+              description: input.description,
+              priority: input.priority,
+              assigneeUserId: input.assigneeUserId ?? null,
+              assigneeTeamId: input.assigneeTeamId ?? null,
+              dueDate: input.dueDate,
+              requiredForStage: input.requiredForStage,
+              dependsOnTaskIds:
+                input.dependsOnTaskIds ??
+                (input.dependsOnTaskId ? [input.dependsOnTaskId] : []),
+              ...(input.requiredForStage
+                ? { workflowInstanceId: caseRecord!.workflowInstanceId, stageId: stage!.id }
+                : {}),
+            },
+          },
+        );
+        return {
+          id: String(response.id),
+          caseId: input.caseId,
+          title: String(response.title || input.title),
+          description: String(response.description || input.description),
+          status: response.status as TaskRecord["status"],
+          priority: response.priority as TaskRecord["priority"],
+          assignee: input.assignee,
+          assigneeTeamId:
+            typeof response.assigneeTeamId === "string" ? response.assigneeTeamId : null,
+          dueDate: typeof response.dueDate === "string" ? response.dueDate : null,
+          requiredForStage: Boolean(response.requiredForStage),
+          dependsOnTaskIds:
+            Array.isArray(response.dependsOnTaskIds)
+              ? response.dependsOnTaskIds.map(String)
+              : input.dependsOnTaskIds ?? (input.dependsOnTaskId ? [input.dependsOnTaskId] : []),
+          dependsOnTaskId:
+            (input.dependsOnTaskIds ?? (input.dependsOnTaskId ? [input.dependsOnTaskId] : []))[0] ??
+            null,
+          completedAt: null,
+          createdAt: String(response.createdAt || ""),
+        };
+      }),
+    [accessToken, runBackendMutation, state.cases, state.workflows],
+  );
+
+  const updateTask: StoreApi["updateTask"] = useCallback(
+    (id, patch) =>
+      runBackendMutation("Task updated", async () => {
+        if (patch.status === "completed") {
+          await apiRequest(
+            "workflows",
+            `/api/v1/tasks/${encodeURIComponent(id)}/complete`,
+            accessToken ?? "",
+            { method: "POST" },
+          );
+          return;
+        }
+        if (patch.status === "cancelled") {
+          throw new Error(
+            "The runtime task API does not support setting cancelled status directly.",
+          );
+        }
+        const body = {
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.description !== undefined ? { description: patch.description } : {}),
+          ...(patch.status !== undefined ? { status: patch.status } : {}),
+          ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+          ...(patch.assigneeUserId !== undefined ? { assigneeUserId: patch.assigneeUserId } : {}),
+          ...(patch.assigneeTeamId !== undefined ? { assigneeTeamId: patch.assigneeTeamId } : {}),
+          ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate } : {}),
+          ...(patch.requiredForStage !== undefined
+            ? { requiredForStage: patch.requiredForStage }
+            : {}),
+          ...(patch.dependsOnTaskIds !== undefined || patch.dependsOnTaskId !== undefined
+            ? {
+                dependsOnTaskIds:
+                  patch.dependsOnTaskIds ??
+                  (patch.dependsOnTaskId ? [patch.dependsOnTaskId] : []),
+              }
+            : {}),
+        };
+        if (Object.keys(body).length === 0) return;
+        await apiRequest(
+          "workflows",
+          `/api/v1/tasks/${encodeURIComponent(id)}`,
+          accessToken ?? "",
+          { method: "PATCH", body },
+        );
+      }),
+    [accessToken, runBackendMutation],
+  );
+
+  const deleteTask: StoreApi["deleteTask"] = useCallback(
+    (id) =>
+      runBackendMutation("Task deleted", () =>
+        apiRequest("workflows", `/api/v1/tasks/${encodeURIComponent(id)}`, accessToken ?? "", {
+          method: "DELETE",
+        }),
+      ),
+    [accessToken, runBackendMutation],
+  );
+
+  const completeTask: StoreApi["completeTask"] = useCallback(
+    (id) =>
+      runBackendMutation("Task completed", () =>
+        apiRequest(
+          "workflows",
+          `/api/v1/tasks/${encodeURIComponent(id)}/complete`,
+          accessToken ?? "",
+          { method: "POST" },
+        ),
+      ),
+    [accessToken, runBackendMutation],
+  );
+
+  const createRole: StoreApi["createRole"] = useCallback(
+    (input) =>
+      runBackendMutation("Role created", async () => {
+        const role = await apiRequest<BackendEntity>(
+          "rbac",
+          "/api/v1/rbac/roles",
+          accessToken ?? "",
+          {
+            method: "POST",
+            body: {
+              name: input.name,
+              description: input.description,
+              permissionIds: input.permissionIds,
+            },
+          },
+        );
+        return {
+          id: String(role.id),
+          name: String(role.name),
+          description: String(role.description || ""),
+          isSystemRole: Boolean(role.isSystemRole),
+          permissionIds: Array.isArray(role.permissionIds) ? role.permissionIds.map(String) : [],
+        };
+      }),
+    [accessToken, runBackendMutation],
+  );
+
+  const updateRole: StoreApi["updateRole"] = useCallback(
+    (id, patch) =>
+      runBackendMutation("Role updated", () =>
+        apiRequest("rbac", `/api/v1/rbac/roles/${encodeURIComponent(id)}`, accessToken ?? "", {
+          method: "PATCH",
+          body: {
+            ...(patch.name !== undefined ? { name: patch.name } : {}),
+            ...(patch.description !== undefined ? { description: patch.description } : {}),
+            ...(patch.permissionIds !== undefined ? { permissionIds: patch.permissionIds } : {}),
+          },
+        }),
+      ),
+    [accessToken, runBackendMutation],
+  );
+
+  const deleteRole: StoreApi["deleteRole"] = useCallback(
+    (id) =>
+      runBackendMutation("Role deleted", () =>
+        apiRequest("rbac", `/api/v1/rbac/roles/${encodeURIComponent(id)}`, accessToken ?? "", {
+          method: "DELETE",
+        }),
+      ),
+    [accessToken, runBackendMutation],
+  );
+
+  const assignRole: StoreApi["assignRole"] = useCallback(
+    (userId, roleId) =>
+      runBackendMutation("Role assigned", async () => {
+        const existing = await apiRequest<{ roles: BackendEntity[] }>(
+          "userTeam",
+          `/api/v1/users/${encodeURIComponent(userId)}/roles`,
+          accessToken ?? "",
+        );
+        if (existing.roles.some((role) => String(role.id || role.roleId) === roleId)) return;
+        await apiRequest(
+          "userTeam",
+          `/api/v1/users/${encodeURIComponent(userId)}/roles`,
+          accessToken ?? "",
+          { method: "POST", body: { roleId, isPrimary: true } },
+        );
+      }),
+    [accessToken, runBackendMutation],
+  );
+
+  const revokeRole: StoreApi["revokeRole"] = useCallback(
+    (userId, roleId) =>
+      runBackendMutation("Role revoked", () =>
+        apiRequest(
+          "userTeam",
+          `/api/v1/users/${encodeURIComponent(userId)}/roles/${encodeURIComponent(roleId)}`,
+          accessToken ?? "",
+          { method: "DELETE" },
+        ),
+      ),
+    [accessToken, runBackendMutation],
+  );
+
+  const updateUserStatus: StoreApi["updateUserStatus"] = useCallback(
+    (id, status) =>
+      runBackendMutation("User status updated", () =>
+        apiRequest("userTeam", `/api/v1/users/${encodeURIComponent(id)}`, accessToken ?? "", {
+          method: "PATCH",
+          body: { status: status === "active" ? "ACTIVE" : "INACTIVE" },
+        }),
+      ),
+    [accessToken, runBackendMutation],
+  );
+
+  const updateUser: StoreApi["updateUser"] = useCallback(
+    (id, patch) =>
+      runBackendMutation("User profile updated", () =>
+        apiRequest("userTeam", `/api/v1/users/${encodeURIComponent(id)}`, accessToken ?? "", {
+          method: "PATCH",
+          body: { fullName: patch.name, email: patch.email },
+        }),
+      ),
+    [accessToken, runBackendMutation],
+  );
+
+  const createUser: StoreApi["createUser"] = useCallback(
+    (input) =>
+      runBackendMutation("User created and invitation sent", async () => {
+        const existingUsers = await getPage<BackendEntity>(
+          "userTeam",
+          "/api/v1/users",
+          accessToken ?? "",
+          { email: input.email, page: 0, size: 1 },
+        );
+        const response =
+          existingUsers.content[0] ??
+          (await apiRequest<BackendEntity>("userTeam", "/api/v1/users", accessToken ?? "", {
+            method: "POST",
+            headers: { "Idempotency-Key": input.idempotencyKey },
+            body: {
+              email: input.email,
+              fullName: input.name,
+              status: input.status === "active" ? "ACTIVE" : "INACTIVE",
+              teamId: input.teamId,
+            },
+          }));
+        const userId = String(response.id);
+        const userRoles = await apiRequest<{ roles: BackendEntity[] }>(
+          "userTeam",
+          `/api/v1/users/${encodeURIComponent(userId)}/roles`,
+          accessToken ?? "",
+        );
+        if (!userRoles.roles.some((role) => String(role.id || role.roleId) === input.roleId)) {
+          await apiRequest(
+            "userTeam",
+            `/api/v1/users/${encodeURIComponent(userId)}/roles`,
+            accessToken ?? "",
+            { method: "POST", body: { roleId: input.roleId, isPrimary: true } },
+          );
+        }
+        await apiRequest(
+          "userTeam",
+          `/api/v1/users/${encodeURIComponent(userId)}/invitations`,
+          accessToken ?? "",
+          { method: "POST" },
+        );
+        return {
+          id: userId,
+          name: String(response.fullName || input.name),
+          email: String(response.email || input.email),
+          organizationId: String(response.organizationId || ""),
+          role: "Unassigned",
+          status: response.status === "ACTIVE" ? "active" : "disabled",
+          teamId: typeof response.teamId === "string" ? response.teamId : null,
+        };
+      }),
+    [accessToken, runBackendMutation],
+  );
+
+  const createOrganization: StoreApi["createOrganization"] = useCallback(
+    async (input) => {
+      const organization = await runBackendMutation("Organization created", async () => {
+        const response = await apiRequest<BackendEntity>(
+          "organization",
+          "/api/v1/organizations",
+          accessToken ?? "",
+          {
+            method: "POST",
+            headers: { "Idempotency-Key": input.idempotencyKey },
+            body: {
+              name: input.name,
+              slug: input.slug,
+              initialAdministratorEmail: input.initialAdministratorEmail,
+            },
+          },
+        );
+        return {
+          id: String(response.id),
+          name: String(response.name || input.name),
+          slug: String(response.slug || input.slug),
+          status: response.status === "SUSPENDED" ? ("SUSPENDED" as const) : ("ACTIVE" as const),
+          createdAt: String(response.createdAt || ""),
+        };
+      });
+      setState((current) => ({
+        ...current,
+        organizations: [
+          organization,
+          ...current.organizations.filter((item) => item.id !== organization.id),
+        ],
+      }));
+      return organization;
+    },
+    [accessToken, runBackendMutation],
+  );
+
+  const removeAttachment: StoreApi["removeAttachment"] = useCallback(
+    (relationshipId) => {
+      const relationship = state.attachmentRelationships.find((item) => item.id === relationshipId);
+      if (!relationship)
+        return Promise.reject(new Error("Document association is no longer available."));
+      return runBackendMutation("Document unlinked", () =>
+        unlinkDocumentAssociation(relationship.fileId, relationship.id, accessToken ?? ""),
+      );
+    },
+    [accessToken, runBackendMutation, state.attachmentRelationships],
+  );
+
+  const deleteDocument: StoreApi["deleteDocument"] = useCallback(
+    (documentId) =>
+      runBackendMutation("Document archived", () => archiveDocument(documentId, accessToken ?? "")),
+    [accessToken, runBackendMutation],
+  );
+
+  const createTeam: StoreApi["createTeam"] = useCallback(
+    (name, description, idempotencyKey) =>
+      runBackendMutation("Team created", async () => {
+        const team = await apiRequest<BackendEntity>(
+          "userTeam",
+          "/api/v1/teams",
+          accessToken ?? "",
+          {
+            method: "POST",
+            headers: { "Idempotency-Key": idempotencyKey },
+            body: { name, description },
+          },
+        );
+        return {
+          id: String(team.id),
+          name: String(team.name || name),
+          description: String(team.description || description),
+        };
+      }),
+    [accessToken, runBackendMutation],
+  );
+
+  const updateTeam: StoreApi["updateTeam"] = useCallback(
+    (id, patch) =>
+      runBackendMutation("Team updated", () =>
+        apiRequest("userTeam", `/api/v1/teams/${encodeURIComponent(id)}`, accessToken ?? "", {
+          method: "PATCH",
+          body: {
+            ...(patch.name !== undefined ? { name: patch.name } : {}),
+            ...(patch.description !== undefined ? { description: patch.description } : {}),
+          },
+        }),
+      ),
+    [accessToken, runBackendMutation],
+  );
+
+  const deleteTeam: StoreApi["deleteTeam"] = useCallback(
+    (id) =>
+      runBackendMutation("Team archived", () =>
+        apiRequest("userTeam", `/api/v1/teams/${encodeURIComponent(id)}`, accessToken ?? "", {
+          method: "DELETE",
+        }),
+      ),
+    [accessToken, runBackendMutation],
+  );
+
+  const addTeamMember: StoreApi["addTeamMember"] = useCallback(
+    (teamId, userId) =>
+      runBackendMutation("Team member added", async () => {
+        const existing = await getAllPages<BackendEntity>(
+          "userTeam",
+          `/api/v1/teams/${encodeURIComponent(teamId)}/members`,
+          accessToken ?? "",
+        );
+        if (existing.content.some((member) => String(member["userId"]) === userId)) return;
+        await apiRequest(
+          "userTeam",
+          `/api/v1/teams/${encodeURIComponent(teamId)}/members`,
+          accessToken ?? "",
+          {
+            method: "POST",
+            headers: { "Idempotency-Key": newIdempotencyKey() },
+            body: { userId },
+          },
+        );
+      }),
+    [accessToken, runBackendMutation],
+  );
+
+  const removeTeamMember: StoreApi["removeTeamMember"] = useCallback(
+    (teamId, userId) =>
+      runBackendMutation("Team member removed", () =>
+        apiRequest(
+          "userTeam",
+          `/api/v1/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`,
+          accessToken ?? "",
+          { method: "DELETE" },
+        ),
+      ),
+    [accessToken, runBackendMutation],
+  );
 
   const value = useMemo<StoreApi>(
     () => ({
       ...state,
       ready,
-      resetDemo,
-      selectOrganization,
+      loadErrors,
+      reload,
       updateOrganizationStatus,
+      updateOrganization,
       notify,
       clearToast,
-      simulateAction,
       createWorkflow,
       updateWorkflow,
       deleteWorkflow,
@@ -2267,12 +2044,9 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       deleteCase,
       toggleNode,
       addComment,
-      addAuditEvent,
-      addDocument,
-      markNotificationRead,
-      markAllNotificationsRead,
       approveRequest,
       rejectRequest,
+      createApproval,
       createTask,
       updateTask,
       deleteTask,
@@ -2283,11 +2057,9 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       assignRole,
       revokeRole,
       updateUserStatus,
+      updateUser,
       createUser,
       createOrganization,
-      recordAuditEvent,
-      uploadDocument,
-      addAttachment,
       removeAttachment,
       deleteDocument,
       createTeam,
@@ -2299,12 +2071,12 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     [
       state,
       ready,
-      resetDemo,
-      selectOrganization,
+      loadErrors,
+      reload,
       updateOrganizationStatus,
+      updateOrganization,
       notify,
       clearToast,
-      simulateAction,
       createWorkflow,
       updateWorkflow,
       deleteWorkflow,
@@ -2313,12 +2085,9 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       deleteCase,
       toggleNode,
       addComment,
-      addAuditEvent,
-      addDocument,
-      markNotificationRead,
-      markAllNotificationsRead,
       approveRequest,
       rejectRequest,
+      createApproval,
       createTask,
       updateTask,
       deleteTask,
@@ -2329,11 +2098,9 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       assignRole,
       revokeRole,
       updateUserStatus,
+      updateUser,
       createUser,
       createOrganization,
-      recordAuditEvent,
-      uploadDocument,
-      addAttachment,
       removeAttachment,
       deleteDocument,
       createTeam,

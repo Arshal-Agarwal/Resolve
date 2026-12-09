@@ -1,6 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateCaseId, validateStageAdvance } = require("../src/runtime/progression.validation");
+const {
+    validateCaseId,
+    validateStageAdvance,
+    validateLifecycleEligibility
+} = require("../src/runtime/progression.validation");
 
 const caseId = "11111111-1111-4111-8111-111111111111";
 const workflowId = "22222222-2222-4222-8222-222222222222";
@@ -45,4 +49,35 @@ test("internal stage-advance requests require a matching case and idempotency ke
     await assert.rejects(runMiddleware(validateStageAdvance, request({
         get() { return undefined; }
     })), { code: "IDEMPOTENCY_KEY_REQUIRED" });
+});
+
+test("internal lifecycle eligibility requests require matching tenant, workflow, case and gated target", async () => {
+    const req = request({
+        body: {
+            caseId,
+            organizationId: "55555555-5555-4555-8555-555555555555",
+            workflowId,
+            targetLifecycleState: "APPROVED"
+        }
+    });
+    await runMiddleware(validateCaseId, req);
+    await runMiddleware(validateLifecycleEligibility, req);
+    assert.equal(req.validatedBody.targetLifecycleState, "APPROVED");
+
+    await assert.rejects(runMiddleware(validateLifecycleEligibility, request({
+        body: {
+            caseId: workflowId,
+            organizationId: "55555555-5555-4555-8555-555555555555",
+            workflowId,
+            targetLifecycleState: "APPROVED"
+        }
+    })), { code: "WORKFLOW_ADVANCE_VALIDATION_ERROR" });
+    await assert.rejects(runMiddleware(validateLifecycleEligibility, request({
+        body: {
+            caseId,
+            organizationId: "55555555-5555-4555-8555-555555555555",
+            workflowId,
+            targetLifecycleState: "OPEN"
+        }
+    })), { code: "WORKFLOW_ADVANCE_VALIDATION_ERROR" });
 });

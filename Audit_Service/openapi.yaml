@@ -1,0 +1,228 @@
+openapi: 3.0.3
+info:
+  title: Resolve Audit Service
+  version: 1.0.0
+  description: Tenant-scoped immutable audit search and case activity timeline.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+paths:
+  /health/live:
+    get:
+      security: []
+      responses:
+        "200":
+          description: Service liveness
+  /health/ready:
+    get:
+      security: []
+      responses:
+        "200":
+          description: Service dependencies are ready
+        "503":
+          description: A readiness dependency is unavailable
+  /api/v1/audit:
+    get:
+      summary: Search tenant audit records
+      parameters:
+        - $ref: "#/components/parameters/search"
+        - $ref: "#/components/parameters/details"
+        - $ref: "#/components/parameters/resourceId"
+        - $ref: "#/components/parameters/actorId"
+        - $ref: "#/components/parameters/eventType"
+        - $ref: "#/components/parameters/resourceType"
+        - $ref: "#/components/parameters/from"
+        - $ref: "#/components/parameters/to"
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+        - $ref: "#/components/parameters/sort"
+      responses:
+        "200":
+          description: Matching tenant audit page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
+        "400":
+          description: Invalid query parameters
+        "401":
+          description: Authentication is required
+        "403":
+          description: Caller does not have AUDIT_READ
+        "503":
+          description: Audit authorization is unavailable
+  /api/v1/audit/cases/{caseId}/timeline:
+    get:
+      summary: Read a case audit timeline
+      parameters:
+        - in: path
+          name: caseId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: "#/components/parameters/search"
+        - $ref: "#/components/parameters/details"
+        - $ref: "#/components/parameters/resourceId"
+        - $ref: "#/components/parameters/actorId"
+        - $ref: "#/components/parameters/eventType"
+        - $ref: "#/components/parameters/resourceType"
+        - $ref: "#/components/parameters/from"
+        - $ref: "#/components/parameters/to"
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/size"
+        - $ref: "#/components/parameters/sort"
+      responses:
+        "200":
+          description: Matching case timeline page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditPage"
+        "400":
+          description: Invalid case ID or query parameters
+        "401":
+          description: Authentication is required
+        "403":
+          description: Caller does not have AUDIT_READ
+        "503":
+          description: Audit authorization is unavailable
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    search:
+      in: query
+      name: search
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+    details:
+      in: query
+      name: details
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+    resourceId:
+      in: query
+      name: resourceId
+      schema:
+        type: string
+        format: uuid
+    actorId:
+      in: query
+      name: actorId
+      schema:
+        type: string
+        format: uuid
+    eventType:
+      in: query
+      name: eventType
+      schema:
+        type: string
+        description: One of the event types declared by the Audit Service event contract.
+    resourceType:
+      in: query
+      name: resourceType
+      schema:
+        type: string
+        enum: [ORGANIZATION, USER, TEAM, CASE, TASK, DOCUMENT, APPROVAL]
+    from:
+      in: query
+      name: from
+      schema:
+        type: string
+        format: date-time
+    to:
+      in: query
+      name: to
+      schema:
+        type: string
+        format: date-time
+    page:
+      in: query
+      name: page
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    size:
+      in: query
+      name: size
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    sort:
+      in: query
+      name: sort
+      schema:
+        type: string
+        enum:
+          - timestamp,asc
+          - timestamp,desc
+          - createdAt,asc
+          - createdAt,desc
+          - action,asc
+          - action,desc
+          - resourceType,asc
+          - resourceType,desc
+          - actorId,asc
+          - actorId,desc
+        default: timestamp,desc
+  schemas:
+    AuditPage:
+      type: object
+      required: [content, page, size, totalElements, totalPages]
+      properties:
+        content:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditRecord"
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+    AuditRecord:
+      type: object
+      required:
+        - id
+        - eventId
+        - tenantId
+        - action
+        - eventVersion
+        - resourceType
+        - resourceId
+        - details
+        - timestamp
+        - createdAt
+      properties:
+        id: { type: string, format: uuid }
+        eventId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        actorId: { type: string, format: uuid, nullable: true }
+        action: { type: string }
+        eventVersion: { type: integer, minimum: 1 }
+        resourceType:
+          type: string
+          enum: [ORGANIZATION, USER, TEAM, CASE, TASK, DOCUMENT, APPROVAL]
+        resourceId: { type: string, format: uuid }
+        caseId: { type: string, format: uuid, nullable: true }
+        details: { type: string }
+        timestamp: { type: string, format: date-time }
+        oldValue: { nullable: true }
+        newValue: { nullable: true }
+        requestId: { type: string, nullable: true }
+        traceId: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }

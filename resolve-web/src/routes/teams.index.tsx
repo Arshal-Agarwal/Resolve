@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import {
   DangerButton,
@@ -12,6 +12,7 @@ import {
   TextInput,
 } from "@/components/bits";
 import { useResolve, type Team } from "@/lib/resolve-store";
+import { newIdempotencyKey } from "@/services/backendApi";
 
 export const Route = createFileRoute("/teams/")({ component: TeamsPage });
 
@@ -24,7 +25,6 @@ export default function TeamsPage() {
     deleteTeam,
     addTeamMember,
     removeTeamMember,
-    simulateAction,
     ready,
   } = useResolve();
   const [createOpen, setCreateOpen] = useState(false);
@@ -33,9 +33,19 @@ export default function TeamsPage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [memberId, setMemberId] = useState("");
+  const createIdempotencyKey = useRef(newIdempotencyKey());
 
   const selectedTeam = teams.find((team) => team.id === selectedTeamId) ?? teams[0];
-  const memberCount = (teamId: string) => users.filter((user) => user.teamId === teamId).length;
+  const isTeamMember = (teamId: string, userId: string) => {
+    const team = teams.find((item) => item.id === teamId);
+    return team?.memberIds
+      ? team.memberIds.includes(userId)
+      : users.some((user) => user.id === userId && user.teamId === teamId);
+  };
+  const memberCount = (teamId: string) => {
+    const team = teams.find((item) => item.id === teamId);
+    return team?.memberIds?.length ?? users.filter((user) => user.teamId === teamId).length;
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -52,17 +62,17 @@ export default function TeamsPage() {
   const save = () => {
     if (!name.trim()) return;
     if (editing)
-      void simulateAction(
-        () => updateTeam(editing.id, { name: name.trim(), description: description.trim() }),
-        "Team updated",
-        `${name.trim()} was saved.`,
-      ).then(() => setCreateOpen(false));
+      void updateTeam(editing.id, { name: name.trim(), description: description.trim() })
+        .then(() => setCreateOpen(false))
+        .catch(() => undefined);
     else
-      void simulateAction(
-        () => createTeam(name.trim(), description.trim()),
-        "Team created",
-        `${name.trim()} is ready for members.`,
-      ).then(() => setCreateOpen(false));
+      void createTeam(name.trim(), description.trim(), createIdempotencyKey.current)
+        .then((team) => {
+          setSelectedTeamId(team.id);
+          setCreateOpen(false);
+          createIdempotencyKey.current = newIdempotencyKey();
+        })
+        .catch(() => undefined);
   };
 
   if (!ready) return null;
@@ -112,13 +122,7 @@ export default function TeamsPage() {
                     Edit
                   </button>
                   <DangerButton
-                    onClick={() =>
-                      void simulateAction(
-                        () => deleteTeam(selectedTeam.id),
-                        "Team deleted",
-                        `${selectedTeam.name} was deleted.`,
-                      )
-                    }
+                    onClick={() => void deleteTeam(selectedTeam.id).catch(() => undefined)}
                   >
                     Delete
                   </DangerButton>
@@ -130,7 +134,7 @@ export default function TeamsPage() {
                 </p>
                 <div className="mt-2 space-y-2">
                   {users
-                    .filter((user) => user.teamId === selectedTeam.id)
+                    .filter((user) => isTeamMember(selectedTeam.id, user.id))
                     .map((user) => (
                       <div
                         key={user.id}
@@ -142,11 +146,7 @@ export default function TeamsPage() {
                         </div>
                         <button
                           onClick={() =>
-                            void simulateAction(
-                              () => removeTeamMember(selectedTeam.id, user.id),
-                              "Member removed",
-                              `${user.name} was removed from ${selectedTeam.name}.`,
-                            )
+                            void removeTeamMember(selectedTeam.id, user.id).catch(() => undefined)
                           }
                           className="ml-auto text-xs text-danger"
                         >
@@ -159,7 +159,7 @@ export default function TeamsPage() {
                   <Select value={memberId} onChange={(event) => setMemberId(event.target.value)}>
                     <option value="">Select a user</option>
                     {users
-                      .filter((user) => user.teamId !== selectedTeam.id)
+                      .filter((user) => !isTeamMember(selectedTeam.id, user.id))
                       .map((user) => (
                         <option key={user.id} value={user.id}>
                           {user.name}
@@ -169,11 +169,9 @@ export default function TeamsPage() {
                   <PrimaryButton
                     disabled={!memberId}
                     onClick={() => {
-                      void simulateAction(
-                        () => addTeamMember(selectedTeam.id, memberId),
-                        "Member added",
-                        `A user was added to ${selectedTeam.name}.`,
-                      ).then(() => setMemberId(""));
+                      void addTeamMember(selectedTeam.id, memberId)
+                        .then(() => setMemberId(""))
+                        .catch(() => undefined);
                     }}
                   >
                     Add
@@ -192,14 +190,20 @@ export default function TeamsPage() {
         <Field label="Name">
           <TextInput
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              createIdempotencyKey.current = newIdempotencyKey();
+              setName(event.target.value);
+            }}
             placeholder="Operations Review"
           />
         </Field>
         <Field label="Description">
           <TextArea
             value={description}
-            onChange={(event) => setDescription(event.target.value)}
+            onChange={(event) => {
+              createIdempotencyKey.current = newIdempotencyKey();
+              setDescription(event.target.value);
+            }}
             placeholder="Purpose of this team"
           />
         </Field>

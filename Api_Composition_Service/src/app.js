@@ -13,7 +13,8 @@ function createApp({ config, authenticate, authorization, searchService, dashboa
         if (origin && allowedOrigins.has(origin)) {
             res.setHeader("Access-Control-Allow-Origin", origin);
             res.setHeader("Vary", "Origin");
-            res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-Id");
+            res.setHeader("Access-Control-Allow-Credentials", "true");
+            res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Idempotency-Key, X-Request-Id, X-Resolve-Client");
             res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
         }
         if (req.method === "OPTIONS") {
