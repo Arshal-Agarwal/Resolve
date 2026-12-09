@@ -382,7 +382,7 @@ services:
       JWT_ISSUER: resolve-authentication-service
       INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
       INTERNAL_JWT_ISSUER: resolve-internal-services
-      INTERNAL_ALLOWED_SERVICES: authentication-service,organization-service,case-management-service
+      INTERNAL_ALLOWED_SERVICES: authentication-service,organization-service,case-management-service,workflow-service
       ORGANIZATION_SERVICE_URL: http://organization-service:3000
       RBAC_SERVICE_URL: http://rbac-service:4300
       AUTH_SERVICE_URL: http://auth-service:4001
@@ -500,8 +500,15 @@ services:
       JWT_ISSUER: resolve-authentication-service
       REDIS_URL: redis://redis:6379
       RBAC_SERVICE_URL: http://rbac-service:4300
+      USER_TEAM_SERVICE_URL: http://user-team-service:8080
+      CASE_MANAGEMENT_SERVICE_URL: http://case-management-service:3002
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      INTERNAL_JWT_SECRET: ${INTERNAL_JWT_SECRET:?Set INTERNAL_JWT_SECRET in .env}
+      INTERNAL_JWT_ISSUER: ${INTERNAL_JWT_ISSUER:-resolve-internal-services}
       AUTH_SERVICE_TIMEOUT_MS: ${WORKFLOW_AUTH_SERVICE_TIMEOUT_MS:-3000}
       RBAC_SERVICE_TIMEOUT_MS: ${WORKFLOW_RBAC_SERVICE_TIMEOUT_MS:-3000}
+      USER_TEAM_SERVICE_TIMEOUT_MS: ${WORKFLOW_USER_TEAM_SERVICE_TIMEOUT_MS:-3000}
+      CASE_SERVICE_TIMEOUT_MS: ${WORKFLOW_CASE_SERVICE_TIMEOUT_MS:-3000}
     ports:
       - "127.0.0.1:3004:3004"
     depends_on:
@@ -514,6 +521,10 @@ services:
       auth-service:
         condition: service_healthy
       rbac-service:
+        condition: service_healthy
+      user-team-service:
+        condition: service_healthy
+      case-management-service:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3004/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]

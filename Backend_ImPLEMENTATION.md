@@ -28,7 +28,7 @@ The authoritative behavior is in `resolve-web/src/routes`, `src/lib/resolve-stor
 | `/app` dashboard | Tenant context; case status/priority counts; active workflows, users, approvals and documents; recent cases/activity; health cards | Case, Workflow, Notification and aggregate read APIs missing; current service-status values are seeded |
 | `/cases`, `/cases/$id` | Search/filter cases; create/edit/archive; owner/assignment; status and priority; workflow/stage progress; required checklist/gates; stage conviction; comments; case audit timeline; approvals; direct, task and workflow-related files | No Case Management service; no comment API; workflow runtime/approval APIs missing |
 | `/workflows`, `/workflows/$id` | Draft/active/archived definitions; stages, order, descriptions, nested task/approval nodes; rename/edit/delete; workflow and node attachments; case counts | Definition API implemented in Workflow Service; runtime instances, attachments and case counts remain outstanding |
-| `/tasks` | Cross-case task create/edit/delete/complete; status, priority, assignee/team, due date, dependencies, required-for-stage; task files | No task/work-execution API |
+| `/tasks` | Cross-case task create/edit/delete/complete; status, priority, assignee/team, due date, dependencies, required-for-stage; task files | Workflow Service runtime tasks and case-linked instances implemented; global task collection currently requires a case filter for visibility |
 | `/approvals` and case Approvals tab | Pending/history filters, requester/approver/reason/expiry, decision notes, approve/reject, supporting files | No approval lifecycle API |
 | `/organization` | Create organization, select tenant, suspend/reactivate; tenant users, role counts and teams | Organization API exists; UI also expects assembled User/Team/RBAC data |
 | `/users`, `/teams`, `/rbac/roles` | User create/status/role/team; team CRUD and membership; custom role permission sets and user role assignment/revocation | Partial services exist; user invitation/status/description/role setup and permission vocabularies need alignment |
@@ -163,7 +163,7 @@ GET            /api/v1/cases/{caseId}/workflow-instance
 POST           /api/v1/cases/{caseId}/workflow-instance/stage-advance
 ```
 
-Tasks must include tenant/case/workflow-instance references, title/description, user/team/role assignment, status, priority, due date, `requiredForStage`, dependency, completion time and creator. Reject cross-tenant/cross-case dependencies and cycles; block completion when dependencies are incomplete if required by the agreed rules. Keep independent case tasks used in `/tasks` distinct from workflow-definition template nodes; link runtime tasks back to template node IDs so the case checklist and workflow builder do not diverge.
+Tasks include tenant/case/workflow-instance references, title/description, user/team assignment, status, priority, due date, `requiredForStage`, dependencies, completion time and creator. Cross-tenant/cross-case dependencies and cycles are rejected; completion is blocked while dependencies remain incomplete. Independent case tasks remain distinct from workflow-definition nodes; generated runtime tasks link to a template node and version while snapshotting its fields. Runtime instances pin their active definition version. Stage advancement and approval gates remain Task 13/14 work.
 
 **Approval API:**
 

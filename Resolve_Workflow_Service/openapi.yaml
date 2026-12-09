@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Resolve Workflow Service
   version: 1.0.0
-  description: Tenant-scoped workflow definitions, ordered stages, nested node templates, and immutable active versions.
+  description: Tenant-scoped workflow definitions, immutable active versions, case-linked workflow instances, and runtime task execution.
 servers:
   - url: /
 security:
@@ -22,6 +22,176 @@ paths:
           description: Database and authorization-store readiness
         "503":
           description: A readiness dependency is unavailable
+  /api/v1/tasks:
+    get:
+      summary: List tasks for a case
+      description: caseId is required so parent-case visibility is checked before task totals or rows are returned.
+      parameters:
+        - in: query
+          name: caseId
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: page
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - in: query
+          name: size
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [pending, in_progress, completed, cancelled]
+      responses:
+        "200":
+          description: Paginated case task list
+        "404":
+          description: Case not found or inaccessible
+    post:
+      summary: Create an independent case task or stage task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/taskCreate"
+      responses:
+        "201":
+          description: Runtime task created
+        "400":
+          description: Invalid assignment, dependency, or stage relationship
+  /api/v1/tasks/{taskId}:
+    parameters:
+      - in: path
+        name: taskId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get a runtime task
+      responses:
+        "200":
+          description: Runtime task
+        "404":
+          description: Task not found or inaccessible
+    patch:
+      summary: Update task details, assignment, status, or dependencies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/taskPatch"
+      responses:
+        "200":
+          description: Updated task
+        "409":
+          description: Task is terminal or dependencies conflict
+    delete:
+      summary: Cancel a pending or in-progress task
+      description: Completed tasks and tasks with dependents cannot be deleted.
+      responses:
+        "200":
+          description: Cancelled task
+        "409":
+          description: Task cannot be cancelled
+  /api/v1/tasks/{taskId}/complete:
+    parameters:
+      - in: path
+        name: taskId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Complete a task after its dependencies
+      responses:
+        "200":
+          description: Completed task with completion timestamp
+        "409":
+          description: Incomplete dependencies or terminal task
+  /api/v1/cases/{caseId}/tasks:
+    parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: List tasks for a case
+      responses:
+        "200":
+          description: Paginated case task list
+    post:
+      summary: Create a task on a case
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/caseTaskCreate"
+      responses:
+        "201":
+          description: Runtime task created
+  /api/v1/cases/{caseId}/workflow-instance:
+    parameters:
+      - in: path
+        name: caseId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get the case's workflow instance and current required-task gate
+      responses:
+        "200":
+          description: Workflow instance
+        "404":
+          description: Case or workflow instance not found
+    post:
+      summary: Start an active workflow version for a case
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workflowId]
+              properties:
+                workflowId:
+                  type: string
+                  format: uuid
+      responses:
+        "201":
+          description: Created, version-pinned workflow instance
+        "409":
+          description: Workflow inactive, changed, or already started for this case
+  /api/v1/workflow-instances/{instanceId}:
+    parameters:
+      - in: path
+        name: instanceId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      summary: Get a version-pinned workflow instance
+      responses:
+        "200":
+          description: Workflow instance and required-task gate
+        "404":
+          description: Workflow instance not found or inaccessible
   /api/v1/workflows:
     get:
       summary: List tenant workflows
@@ -335,3 +505,87 @@ components:
           nullable: true
         config:
           type: object
+    taskCreate:
+      allOf:
+        - $ref: "#/components/schemas/caseTaskCreate"
+        - type: object
+          required: [caseId]
+          properties:
+            caseId:
+              type: string
+              format: uuid
+    caseTaskCreate:
+      type: object
+      required: [title]
+      properties:
+        caseId:
+          type: string
+          format: uuid
+          description: Required on /tasks; inferred from the path on case-nested routes.
+        title:
+          type: string
+          maxLength: 255
+        description:
+          type: string
+        priority:
+          type: string
+          enum: [low, medium, high]
+        assigneeUserId:
+          type: string
+          format: uuid
+          nullable: true
+        assigneeTeamId:
+          type: string
+          format: uuid
+          nullable: true
+        dueDate:
+          type: string
+          format: date-time
+          nullable: true
+        requiredForStage:
+          type: boolean
+        workflowInstanceId:
+          type: string
+          format: uuid
+        stageId:
+          type: string
+          format: uuid
+        dependsOnTaskIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+    taskPatch:
+      type: object
+      minProperties: 1
+      properties:
+        title:
+          type: string
+          maxLength: 255
+        description:
+          type: string
+        status:
+          type: string
+          enum: [pending, in_progress]
+        priority:
+          type: string
+          enum: [low, medium, high]
+        assigneeUserId:
+          type: string
+          format: uuid
+          nullable: true
+        assigneeTeamId:
+          type: string
+          format: uuid
+          nullable: true
+        dueDate:
+          type: string
+          format: date-time
+          nullable: true
+        requiredForStage:
+          type: boolean
+        dependsOnTaskIds:
+          type: array
+          items:
+            type: string
+            format: uuid

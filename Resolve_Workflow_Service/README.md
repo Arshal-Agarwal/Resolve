@@ -7,8 +7,10 @@ deletes cases or shared files.
 
 ## Run locally
 
-Set `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_ISSUER`, `REDIS_URL`, and
-`RBAC_SERVICE_URL`, then run:
+Set `DATABASE_URL`, `JWT_JWKS_URL`, `JWT_ISSUER`, `REDIS_URL`,
+`RBAC_SERVICE_URL`, `USER_TEAM_SERVICE_URL`, `CASE_MANAGEMENT_SERVICE_URL`,
+`INTERNAL_SERVICE_TOKEN`, `INTERNAL_JWT_SECRET`, and `INTERNAL_JWT_ISSUER`,
+then run:
 
 ```powershell
 npm ci
@@ -36,9 +38,22 @@ its uniquely tenant-scoped test records in that database.
 - Activating a draft stores immutable version 1. Every subsequent edit to an
   active workflow stores a new immutable snapshot; existing version snapshots
   cannot be updated or deleted in PostgreSQL.
-- Consumers pin an instance to `(workflowId, version)`. Runtime instances and
-  task execution are intentionally outside this definition-service task.
+- Starting an active workflow for a case creates one instance pinned to
+  `(workflowId, version)` and instantiates task-kind nodes from that snapshot.
+  Existing instances and runtime tasks never change when a template is edited.
+- Independent case tasks have no workflow template reference. Tasks may also
+  be attached to a stage of an existing instance and marked
+  `requiredForStage`; instance reads report the current stage's required-task
+  gate.
+- Dependencies are same-case, acyclic, and must be completed before a task
+  can be completed. `DELETE /tasks/{taskId}` cancels a pending/in-progress task;
+  completed tasks and tasks with dependents cannot be deleted.
+- Task lists require `caseId` so case visibility is verified before totals or
+  rows are returned. User/team assignments are resolved as active members of
+  the verified tenant.
 
 Protected read routes require `WORKFLOW_READ`; create requires
 `WORKFLOW_CREATE`; definition edits require `WORKFLOW_UPDATE`; activation and
-archive require `WORKFLOW_MANAGE`.
+archive require `WORKFLOW_MANAGE`. Task APIs require `TASK_READ`,
+`TASK_CREATE`, `TASK_UPDATE`, `TASK_ASSIGN`, or `TASK_DELETE` as applicable,
+plus parent-case visibility and update access.

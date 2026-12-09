@@ -41,7 +41,28 @@ describe('internal case assignment target lookup', () => {
     });
   });
 
-  test('refuses target lookup from any service other than Case Management', async () => {
+  test('allows Workflow Service to validate runtime task assignments', async () => {
+    const organizationId = '11111111-1111-4111-8111-111111111111';
+    const userIds = ['22222222-2222-4222-8222-222222222222'];
+    usersRepository.findAssignmentTargets.mockResolvedValue([
+      { id: userIds[0], organizationId, status: 'ACTIVE' },
+    ]);
+    teamsRepository.findAssignmentTargets.mockResolvedValue([]);
+    const response = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    };
+
+    await resolveAssignmentTargets({
+      serviceName: 'workflow-service',
+      validatedBody: { organizationId, userIds, teamIds: [] },
+    }, response);
+
+    expect(usersRepository.findAssignmentTargets).toHaveBeenCalledWith(organizationId, userIds);
+    expect(response.status).toHaveBeenCalledWith(200);
+  });
+
+  test('refuses target lookup from services without assignment authority', async () => {
     await expect(resolveAssignmentTargets({
       serviceName: 'authentication-service',
       validatedBody: { organizationId: '11111111-1111-4111-8111-111111111111', userIds: [], teamIds: [] },

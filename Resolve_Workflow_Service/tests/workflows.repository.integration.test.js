@@ -8,14 +8,19 @@ if (databaseUrl) {
     process.env.JWT_ISSUER = process.env.JWT_ISSUER || "resolve-authentication-service";
     process.env.REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
     process.env.RBAC_SERVICE_URL = process.env.RBAC_SERVICE_URL || "http://localhost:4300";
+    process.env.USER_TEAM_SERVICE_URL = process.env.USER_TEAM_SERVICE_URL || "http://localhost:8080";
+    process.env.CASE_MANAGEMENT_SERVICE_URL = process.env.CASE_MANAGEMENT_SERVICE_URL || "http://localhost:3002";
+    process.env.INTERNAL_SERVICE_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || "test-internal-service-token-32-chars";
+    process.env.INTERNAL_JWT_SECRET = process.env.INTERNAL_JWT_SECRET || "test-internal-jwt-secret-32-characters";
 }
 
-test("workflow definitions, ordering, nested nodes and immutable versions persist", {
+test("workflow definitions and immutable runtime task instances persist independently", {
     skip: !databaseUrl && "Set WORKFLOW_TEST_DATABASE_URL to a disposable PostgreSQL database"
 }, async (t) => {
     const { pool } = require("../src/db/pool");
     const { runMigrations } = require("../src/db/migrate");
     const repository = require("../src/workflows/workflows.repository");
+    const runtimeRepository = require("../src/runtime/runtime.repository");
     const { randomUUID } = require("node:crypto");
     t.after(() => pool.end());
 
@@ -118,4 +123,154 @@ test("workflow definitions, ordering, nested nodes and immutable versions persis
     assert.equal((await repository.archiveWorkflow({
         tenantId, workflowId: draftToArchive.id, actorId
     })).status, "archived");
+
+    const runtimeWorkflow = await repository.createWorkflow({
+        tenantId, actorId, name: "Runtime workflow", description: ""
+    });
+    const runtimeStageResult = await repository.addStage({
+        tenantId, workflowId: runtimeWorkflow.id, actorId,
+        stage: { name: "Work", description: "" }
+    });
+    const runtimeStage = runtimeStageResult.stages[0];
+    const assignedUserId = randomUUID();
+    const taskTemplateResult = await repository.addNode({
+        tenantId, workflowId: runtimeWorkflow.id, actorId
+    }, runtimeStage.id, {
+        kind: "task",
+        title: "Template task",
+        parentId: null,
+        config: {
+            required: true,
+            priority: "high",
+            assigneeRule: { type: "user", id: assignedUserId },
+            dueDateRule: { durationDays: 2 }
+        }
+    });
+    const templateNodeId = taskTemplateResult.stages[0].nodes[0].id;
+    await repository.activateWorkflow({ tenantId, workflowId: runtimeWorkflow.id, actorId });
+
+    const caseId = randomUUID();
+    const instance = await runtimeRepository.createWorkflowInstance({
+        tenantId,
+        caseId,
+        workflowId: runtimeWorkflow.id,
+        workflowVersion: 1,
+        actorId
+    });
+    assert.equal(instance.workflowVersion, 1);
+    assert.equal(instance.stageGate.requiredTasksComplete, false);
+    const runtimeTasks = await runtimeRepository.listTasks({
+        tenantId, caseId, page: 0, size: 20
+    });
+    assert.equal(runtimeTasks.content.length, 1);
+    const templateTask = runtimeTasks.content[0];
+    assert.equal(templateTask.templateNodeId, templateNodeId);
+    assert.equal(templateTask.title, "Template task");
+    assert.equal(templateTask.assigneeUserId, assignedUserId);
+    assert.ok(templateTask.dueDate instanceof Date);
+
+    const requiredManualTask = await runtimeRepository.createTask({
+        tenantId, caseId, actorId,
+        input: {
+            title: "Manual stage task",
+            description: "",
+            priority: "medium",
+            assigneeUserId: null,
+            assigneeTeamId: null,
+            dueDate: null,
+            requiredForStage: true,
+            workflowInstanceId: instance.id,
+            stageId: runtimeStage.id,
+            dependsOnTaskIds: []
+        }
+    });
+    const afterManualTask = await runtimeRepository.getWorkflowInstance(tenantId, instance.id);
+    assert.equal(afterManualTask.stageGate.incompleteRequiredTaskIds.length, 2);
+    await runtimeRepository.completeTask({ tenantId, taskId: templateTask.id });
+    assert.equal((await runtimeRepository.getWorkflowInstance(tenantId, instance.id))
+        .stageGate.requiredTasksComplete, false);
+    await runtimeRepository.completeTask({ tenantId, taskId: requiredManualTask.id });
+    assert.equal((await runtimeRepository.getWorkflowInstance(tenantId, instance.id))
+        .stageGate.requiredTasksComplete, true);
+
+    await repository.updateNode({
+        tenantId, workflowId: runtimeWorkflow.id, actorId
+    }, runtimeStage.id, templateNodeId, { title: "Changed template task" });
+    const unchangedInstance = await runtimeRepository.getWorkflowInstance(tenantId, instance.id);
+    const unchangedTask = await runtimeRepository.getTask(tenantId, templateTask.id);
+    assert.equal(unchangedInstance.workflowVersion, 1);
+    assert.equal(unchangedTask.title, "Template task");
+    await assert.rejects(
+        pool.query("UPDATE runtime_tasks SET template_snapshot = '{}'::jsonb WHERE id = $1", [templateTask.id]),
+        /runtime task origin snapshots are immutable/
+    );
+    await assert.rejects(
+        pool.query("UPDATE workflow_instances SET workflow_version = 2 WHERE id = $1", [instance.id]),
+        /workflow instance definition and case links are immutable/
+    );
+    const nextCaseInstance = await runtimeRepository.createWorkflowInstance({
+        tenantId,
+        caseId: randomUUID(),
+        workflowId: runtimeWorkflow.id,
+        workflowVersion: 2,
+        actorId
+    });
+    const nextCaseTasks = await runtimeRepository.listTasks({
+        tenantId, caseId: nextCaseInstance.caseId, page: 0, size: 20
+    });
+    assert.equal(nextCaseTasks.content[0].title, "Changed template task");
+
+    const independentTask = async (targetCaseId, extra = {}) => runtimeRepository.createTask({
+        tenantId, caseId: targetCaseId, actorId,
+        input: {
+            title: "Independent task",
+            description: "",
+            priority: "medium",
+            assigneeUserId: null,
+            assigneeTeamId: null,
+            dueDate: null,
+            requiredForStage: false,
+            dependsOnTaskIds: [],
+            ...extra
+        }
+    });
+    const prerequisite = await independentTask(caseId);
+    const dependent = await independentTask(caseId, { dependsOnTaskIds: [prerequisite.id] });
+    await assert.rejects(runtimeRepository.completeTask({
+        tenantId, taskId: dependent.id
+    }), { code: "TASK_DEPENDENCIES_INCOMPLETE" });
+    const updatedTask = await runtimeRepository.updateTask({
+        tenantId, taskId: prerequisite.id,
+        changes: { status: "in_progress", priority: "high", assigneeUserId: assignedUserId }
+    });
+    assert.equal(updatedTask.assigneeUserId, assignedUserId);
+    assert.equal(updatedTask.status, "in_progress");
+    const completedPrerequisite = await runtimeRepository.completeTask({
+        tenantId, taskId: prerequisite.id
+    });
+    assert.ok(completedPrerequisite.completedAt instanceof Date);
+    const completedDependent = await runtimeRepository.completeTask({ tenantId, taskId: dependent.id });
+    assert.ok(completedDependent.completedAt instanceof Date);
+
+    const otherCaseId = randomUUID();
+    const otherCaseTask = await independentTask(otherCaseId);
+    await assert.rejects(independentTask(caseId, {
+        dependsOnTaskIds: [otherCaseTask.id]
+    }), { code: "TASK_DEPENDENCY_INVALID" });
+
+    const cycleA = await independentTask(caseId);
+    const cycleB = await independentTask(caseId);
+    await runtimeRepository.updateTask({
+        tenantId, taskId: cycleA.id,
+        changes: { dependsOnTaskIds: [cycleB.id] }
+    });
+    await assert.rejects(runtimeRepository.updateTask({
+        tenantId, taskId: cycleB.id,
+        changes: { dependsOnTaskIds: [cycleA.id] }
+    }), { code: "TASK_DEPENDENCY_CYCLE" });
+
+    const deletedTask = await independentTask(caseId);
+    assert.equal((await runtimeRepository.deleteTask({
+        tenantId, taskId: deletedTask.id
+    })).status, "cancelled");
 });

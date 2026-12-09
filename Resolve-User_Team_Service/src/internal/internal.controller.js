@@ -38,8 +38,8 @@ async function getInternalUser(req, res) {
   return res.status(200).json(user);
 }
 async function resolveAssignmentTargets(req, res) {
-  if (req.serviceName !== 'case-management-service') {
-    throw new HttpError(403, 'INTERNAL_AUTH_FORBIDDEN', 'Only Case Management may resolve case assignment targets');
+  if (!['case-management-service', 'workflow-service'].includes(req.serviceName)) {
+    throw new HttpError(403, 'INTERNAL_AUTH_FORBIDDEN', 'Only Case Management or Workflow Service may resolve case assignment targets');
   }
   const { organizationId, userIds, teamIds } = req.validatedBody;
   const [users, teams] = await Promise.all([

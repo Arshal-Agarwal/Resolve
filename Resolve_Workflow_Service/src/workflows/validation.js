@@ -7,10 +7,11 @@ const taskConfigSchema = z.object({
     description: z.string().max(10000).optional().default(""),
     required: z.boolean().optional().default(false),
     priority: z.enum(["low", "medium", "high"]).optional().default("medium"),
-    assigneeRule: z.object({
-        type: z.enum(["user", "team", "role"]),
-        id: z.string().trim().min(1).max(100)
-    }).strict().optional(),
+    assigneeRule: z.discriminatedUnion("type", [
+        z.object({ type: z.literal("user"), id: uuid }).strict(),
+        z.object({ type: z.literal("team"), id: uuid }).strict(),
+        z.object({ type: z.literal("role"), id: z.string().trim().min(1).max(100) }).strict()
+    ]).optional(),
     dueDateRule: z.object({
         durationDays: z.number().int().min(1).max(3650)
     }).strict().optional()
