@@ -73,6 +73,16 @@ The browser API client sends `X-Resolve-Client: web`; all configured service COR
 - Kafka 4.4.0 ran in KRaft mode; no ZooKeeper dependency was used.
 - Docker, container builds and Compose are out of scope.
 
+## One-command orchestrator
+
+`package.json` at the repository root provides `npm run dev`, `dev:check`, `dev:status`, `dev:stop`, `dev:restart`, and `dev:test:process`. Machine-specific executable/data locations belong in ignored `scripts/dev/config.local.json`; see `scripts/dev/config.local.example.json`. The orchestrator reads service `.env` files without printing secret values, and redacts recognized secrets from captured process logs. It stores logs and the ownership manifest in ignored `logs/dev/`.
+
+The process manifest records whether each ready dependency/service is managed by this supervisor or reused from the environment. The stop command only stops manifest entries it owns. A listener on a documented port that fails that component's readiness probe is reported as a conflict and is left running. Case Management, Workflow, User-Team and Notification retain their existing versioned migration-on-start behavior; the orchestrator does not invoke a separate migration/reset command. Database/Kafka data directories must already exist; missing data is never initialized by the orchestrator.
+
+Latest startup check (2026-12-10): MySQL 8, PostgreSQL 17, Redis, Kafka, SeaweedFS, ClamAV, Mailpit, all application APIs and the frontend started on the documented ports. All application readiness endpoints returned ready. Case migration 005 applied to the configured `resolve_case` database; no database reset was performed. See `RESOLVE_FINAL_ACCEPTANCE_REPORT.md` for the remaining functional acceptance work.
+
+Audit case timeline access also requires CASE_SERVICE_URL=http://127.0.0.1:3003 and the same private INTERNAL_SERVICE_TOKEN used by Case Management and Workflow. Audit forwards the user's verified access token to Case Management for record-level CASE_READ authorization; missing dependencies fail closed.
+
 ## Safe configuration checks
 
 Check presence and shape without printing values:

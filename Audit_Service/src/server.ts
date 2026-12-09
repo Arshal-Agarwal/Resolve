@@ -36,6 +36,7 @@ const ingestionService = createAuditIngestionService(auditRepository);
 const kafkaConnection = createKafkaConnection(config, ingestionService, logger);
 const authorization = createRbacAuditAuthorizationService({
   baseUrl: config.RBAC_SERVICE_URL,
+  caseServiceUrl: config.CASE_SERVICE_URL,
   internalServiceToken: config.INTERNAL_SERVICE_TOKEN,
   timeoutMs: config.RBAC_TIMEOUT_MS,
 });

@@ -59,8 +59,7 @@ const STATUS_TABS = ["all", "open", "in_review", "blocked", "resolved"] as const
 type StatusTab = (typeof STATUS_TABS)[number];
 
 function CasesPage() {
-  const { workflows, cases, createCase, updateCase, deleteCase, ready } =
-    useResolve();
+  const { workflows, cases, createCase, updateCase, deleteCase, ready } = useResolve();
   const { currentUser, hasPermission, canAccessCase, canPerformAction } = useAuthorization();
   const { upload } = useFileAttachments();
   const navigate = useNavigate();
@@ -147,10 +146,7 @@ function CasesPage() {
       window.alert("You do not have permission to manage cases.");
       return;
     }
-    if (
-      !editing &&
-      approvalNodes.some((node) => !approvalReasons[node.id]?.trim())
-    ) {
+    if (!editing && approvalNodes.some((node) => !approvalReasons[node.id]?.trim())) {
       window.alert("Enter a reason for each required workflow approval.");
       return;
     }
@@ -187,6 +183,12 @@ function CasesPage() {
         assignedRoleIds: [],
         relatedUserIds: currentUser ? [currentUser.id] : [],
       });
+      if (
+        newCase.workflowProvisioningState === "PENDING" ||
+        newCase.workflowProvisioningState === "PROCESSING"
+      ) {
+        window.alert("Case saved. Workflow setup is pending and will retry automatically.");
+      }
       for (const file of selectedFiles) {
         await upload(file, "case", newCase.id);
       }

@@ -26,6 +26,7 @@ router.get("/", authenticate, authorize("CASE_READ"), validateListQuery, asyncHa
 router.get("/:caseId/history", authenticate, authorize("CASE_READ"), validateCaseIdParam, validateHistoryQuery, asyncHandler(controller.listCaseHistory));
 router.get("/:caseId/status-history", authenticate, validateCaseIdParam, validateHistoryQuery, asyncHandler(controller.listStatusHistory));
 router.get("/:caseId/assignment-history", authenticate, validateCaseIdParam, validateHistoryQuery, asyncHandler(controller.listAssignmentHistory));
+router.get("/:caseId/workflow-instance/provisioning", authenticate, validateCaseIdParam, asyncHandler(controller.getWorkflowInstanceProvisioning));
 router.get("/:caseId/comments", authenticate, validateCaseIdParam, validateCommentsQuery, asyncHandler(controller.listComments));
 router.post("/:caseId/comments", authenticate, validateCaseIdParam, validateComment, asyncHandler(controller.addComment));
 router.put("/:caseId/assignments", authenticate, validateCaseIdParam, validateAssignment, asyncHandler(controller.updateAssignments));
@@ -38,6 +39,13 @@ router.patch("/:caseId", authenticate, authorize("CASE_UPDATE"), validateCaseIdP
 router.delete("/:caseId", authenticate, authorize("CASE_ARCHIVE"), validateCaseIdParam, asyncHandler(controller.archiveCase));
 
 const internalRouter = express.Router();
+internalRouter.get(
+    "/cases/:caseId/read-access",
+    authenticateAccessToken,
+    internalAuth,
+    validateCaseIdParam,
+    asyncHandler(controller.checkCaseReadAccess)
+);
 internalRouter.get(
     "/cases/:caseId/authorization-context",
     authenticateAccessToken,

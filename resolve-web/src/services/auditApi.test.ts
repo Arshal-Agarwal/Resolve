@@ -34,9 +34,7 @@ describe("searchAudit", () => {
 
     const [url, options] = fetchMock.mock.calls[0] as [string, RequestInit];
     const parsedUrl = new URL(url);
-    expect(parsedUrl.searchParams.get("actorId")).toBe(
-      "00000000-0000-4000-8000-000000000001",
-    );
+    expect(parsedUrl.searchParams.get("actorId")).toBe("00000000-0000-4000-8000-000000000001");
     expect(parsedUrl.searchParams.get("from")).toBe("2026-03-01T00:00:00.000Z");
     expect(parsedUrl.searchParams.get("to")).toBe("2026-03-31T23:59:59.999Z");
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer access-token");

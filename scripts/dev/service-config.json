@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "host": "127.0.0.1",
+  "frontendUrl": "http://localhost:5173",
+  "logDirectory": "logs/dev",
+  "lockFile": "logs/dev/manager.lock",
+  "manifestFile": "logs/dev/processes.json",
+  "stopRequestFile": "logs/dev/stop.request",
+  "infrastructure": [
+    { "id": "mysql", "name": "MySQL", "port": 3307, "probe": "mysql", "timeoutSeconds": 120 },
+    { "id": "postgres", "name": "PostgreSQL", "port": 5433, "probe": "postgres", "timeoutSeconds": 90 },
+    { "id": "redis", "name": "Redis", "port": 6379, "probe": "redis", "timeoutSeconds": 45 },
+    { "id": "kafka", "name": "Kafka", "port": 9092, "probe": "kafka", "timeoutSeconds": 180 },
+    { "id": "seaweed-master", "name": "SeaweedFS Master", "port": 9333, "probe": "seaweed-master", "timeoutSeconds": 90 },
+    { "id": "seaweed-volume", "name": "SeaweedFS Volume", "port": 8083, "probe": "tcp", "timeoutSeconds": 90 },
+    { "id": "seaweed-filer", "name": "SeaweedFS Filer", "port": 8888, "probe": "seaweed-filer", "timeoutSeconds": 90 },
+    { "id": "seaweed-s3", "name": "SeaweedFS S3", "port": 8334, "probe": "seaweed-s3", "timeoutSeconds": 90 },
+    { "id": "clamav", "name": "ClamAV", "port": 3310, "probe": "clamav", "timeoutSeconds": 120 },
+    { "id": "mailpit", "name": "Mailpit", "port": 8025, "smtpPort": 1025, "probe": "mailpit", "timeoutSeconds": 60 }
+  ],
+  "services": [
+    { "id": "authentication", "name": "Authentication", "directory": "resolve-authentication-service", "script": "dev", "port": 4001, "healthPath": "/health/ready", "timeoutSeconds": 90, "requiredEnv": ["REDIS_URL", "JWT_ISSUER", "JWT_PRIVATE_KEY_PATH", "JWT_PUBLIC_KEY_PATH", "INTERNAL_SERVICE_TOKEN", "INTERNAL_JWT_SECRET", "USER_TEAM_SERVICE_URL", "ORGANIZATION_SERVICE_URL", "RBAC_SERVICE_URL"] },
+    { "id": "rbac", "name": "RBAC", "directory": "resolve-rbac-service", "script": "dev", "port": 4300, "healthPath": "/health/ready", "timeoutSeconds": 120, "requiredEnv": ["DATABASE_URL", "AUTHENTICATION_SERVICE_URL", "AUTH_ISSUER", "KAFKA_BOOTSTRAP_SERVERS", "INTERNAL_SERVICE_TOKEN", "INTERNAL_JWT_SECRET"] },
+    { "id": "organization", "name": "Organization", "directory": "Organization-Service", "script": "dev", "port": 3000, "healthPath": "/health/ready", "timeoutSeconds": 120, "requiredEnv": ["DATABASE_URL", "REDIS_URL", "INTERNAL_AUTH_SECRET", "USER_TEAM_SERVICE_URL", "AUTHENTICATION_SERVICE_URL", "RBAC_SERVICE_URL", "KAFKA_BOOTSTRAP_SERVERS"] },
+    { "id": "user-team", "name": "User-Team", "directory": "Resolve-User_Team_Service", "script": "dev", "port": 8080, "healthPath": "/health/ready", "timeoutSeconds": 120, "requiredEnv": ["DATABASE_URL", "REDIS_URL", "RBAC_SERVICE_URL", "AUTH_SERVICE_URL", "INTERNAL_JWT_SECRET", "ORGANIZATION_SERVICE_URL", "ORGANIZATION_SERVICE_TOKEN", "KAFKA_BOOTSTRAP_SERVERS"] },
+    { "id": "case", "name": "Case Management", "directory": "Resolve_Case_Management_Service", "script": "dev", "port": 3003, "healthPath": "/health/ready", "timeoutSeconds": 150, "requiredEnv": ["DATABASE_URL", "JWT_JWKS_URL", "JWT_ISSUER", "REDIS_URL", "INTERNAL_SERVICE_TOKEN", "INTERNAL_JWT_SECRET", "RBAC_SERVICE_URL", "USER_TEAM_SERVICE_URL", "WORKFLOW_SERVICE_URL"] },
+    { "id": "workflow", "name": "Workflow", "directory": "Resolve_Workflow_Service", "script": "dev", "port": 3004, "healthPath": "/health/ready", "timeoutSeconds": 150, "requiredEnv": ["DATABASE_URL", "JWT_JWKS_URL", "JWT_ISSUER", "REDIS_URL", "RBAC_SERVICE_URL", "USER_TEAM_SERVICE_URL", "CASE_MANAGEMENT_SERVICE_URL", "INTERNAL_SERVICE_TOKEN", "INTERNAL_JWT_SECRET", "KAFKA_BOOTSTRAP_SERVERS"] },
+    { "id": "document", "name": "Document", "directory": "Resolve_Document_Service", "script": "start", "port": 3001, "healthPath": "/health/ready", "timeoutSeconds": 150, "requiredEnv": ["DATABASE_URL", "S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY", "S3_BUCKET", "JWT_JWKS_URL", "REDIS_URL", "INTERNAL_SERVICE_TOKEN", "CLAMAV_HOST", "CLAMAV_PORT"] },
+    { "id": "audit", "name": "Audit", "directory": "Audit_Service", "script": "dev", "port": 3002, "healthPath": "/health/ready", "timeoutSeconds": 150, "requiredEnv": ["DATABASE_URL", "JWT_ISSUER", "JWT_JWKS_URL", "INTERNAL_SERVICE_TOKEN", "KAFKA_BOOTSTRAP_SERVERS"] },
+    { "id": "notification", "name": "Notification", "directory": "Notification_Service", "script": "start", "port": 3007, "healthPath": "/health/ready", "timeoutSeconds": 150, "requiredEnv": ["DATABASE_URL", "REDIS_URL", "JWT_JWKS_URL", "JWT_ISSUER", "RBAC_SERVICE_URL", "USER_TEAM_SERVICE_URL", "INTERNAL_SERVICE_TOKEN", "KAFKA_BOOTSTRAP_SERVERS"] },
+    { "id": "composition", "name": "API Composition", "directory": "Api_Composition_Service", "script": "start", "port": 3008, "healthPath": "/health/ready", "timeoutSeconds": 120, "requiredEnv": ["JWT_JWKS_URL", "JWT_ISSUER", "REDIS_URL", "INTERNAL_SERVICE_TOKEN", "AUTH_SERVICE_URL", "ORGANIZATION_SERVICE_URL", "RBAC_SERVICE_URL", "USER_TEAM_SERVICE_URL", "CASE_MANAGEMENT_SERVICE_URL", "WORKFLOW_SERVICE_URL", "DOCUMENT_SERVICE_URL", "AUDIT_SERVICE_URL", "NOTIFICATION_SERVICE_URL"] },
+    { "id": "frontend", "name": "Resolve Web", "directory": "resolve-web", "script": "dev -- --host 127.0.0.1 --port 5173", "port": 5173, "healthPath": "/", "timeoutSeconds": 90, "requiredEnv": [] }
+  ]
+}

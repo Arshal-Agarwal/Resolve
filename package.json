@@ -1,0 +1,14 @@
+{
+  "name": "resolve-local-development",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Native Windows development orchestrator for Resolve microservices",
+  "scripts": {
+    "dev": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/start.ps1",
+    "dev:check": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/check-prerequisites.ps1",
+    "dev:status": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/status.ps1",
+    "dev:stop": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop.ps1",
+    "dev:restart": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/restart.ps1",
+    "dev:test:process": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/tests/process-manager.tests.ps1"
+  }
+}

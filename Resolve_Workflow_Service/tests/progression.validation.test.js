@@ -81,3 +81,27 @@ test("internal lifecycle eligibility requests require matching tenant, workflow,
         }
     })), { code: "WORKFLOW_ADVANCE_VALIDATION_ERROR" });
 });
+
+test("internal workflow provisioning requires matching case and idempotency key", async () => {
+    const validation = require("../src/runtime/progression.validation");
+    const req = {
+        params: { caseId: "11111111-1111-4111-8111-111111111111" },
+        body: {
+            caseId: "11111111-1111-4111-8111-111111111111",
+            organizationId: "22222222-2222-4222-8222-222222222222",
+            workflowId: "33333333-3333-4333-8333-333333333333",
+            requestedBy: "44444444-4444-4444-8444-444444444444",
+            approvalReasons: {}
+        },
+        get() { return "case-workflow-instance:key"; }
+    };
+    let error;
+    validation.validateWorkflowInstanceProvision(req, {}, (value) => { error = value; });
+    assert.equal(error, undefined);
+    assert.equal(req.idempotencyKey, "case-workflow-instance:key");
+    assert.deepEqual(req.validatedBody.approvalReasons, {});
+
+    req.body.caseId = "55555555-5555-4555-8555-555555555555";
+    validation.validateWorkflowInstanceProvision(req, {}, (value) => { error = value; });
+    assert.equal(error.status, 400);
+});

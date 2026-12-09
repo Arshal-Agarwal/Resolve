@@ -61,6 +61,23 @@ export function createAuditRouter(dependencies: {
     authenticate(dependencies.verifier),
     requireAuditReadAccess(dependencies.authorization),
     validateCaseId(),
+    async (_request, response, next) => {
+      const auth = response.locals.auth;
+      const caseId = response.locals.caseId;
+      if (!auth || typeof caseId !== 'string') {
+        next(new AppError(500, 'INTERNAL_SERVER_ERROR', 'Audit case authorization context is unavailable'));
+        return;
+      }
+      try {
+        if (!(await dependencies.authorization.canReadCase(auth, caseId))) {
+          next(new AppError(404, 'AUDIT_CASE_NOT_FOUND', 'Case not found'));
+          return;
+        }
+        next();
+      } catch (error) {
+        next(error);
+      }
+    },
     validateAuditQuery(),
     controller,
   );

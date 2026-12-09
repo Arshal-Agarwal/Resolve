@@ -225,7 +225,9 @@ function WorkflowsPage() {
                 void deleteWorkflow(confirm.id)
                   .then(() => setConfirm(null))
                   .catch((error: unknown) =>
-                    window.alert(error instanceof Error ? error.message : "Unable to archive workflow."),
+                    window.alert(
+                      error instanceof Error ? error.message : "Unable to archive workflow.",
+                    ),
                   );
               } else if (confirm) {
                 window.alert("You do not have permission to delete this workflow.");

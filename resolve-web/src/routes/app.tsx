@@ -97,7 +97,9 @@ function DashboardPage() {
   if (status === "checking" || loading) {
     return (
       <Shell breadcrumb={<Crumb parts={["Workspace", "Dashboard"]} />}>
-        <div className="px-6 py-6 text-sm text-muted" role="status">Loading dashboard...</div>
+        <div className="px-6 py-6 text-sm text-muted" role="status">
+          Loading dashboard...
+        </div>
       </Shell>
     );
   }
@@ -130,7 +132,8 @@ function DashboardPage() {
   const highP = cases?.byPriority.high ?? null;
   const medP = cases?.byPriority.medium ?? null;
   const lowP = cases?.byPriority.low ?? null;
-  const unavailableSources = summary?.sources.filter((source) => source.status !== "available") ?? [];
+  const unavailableSources =
+    summary?.sources.filter((source) => source.status !== "available") ?? [];
   const unhealthyServices =
     summary?.services.services.filter((service) => service.status !== "operational") ?? [];
 
@@ -149,15 +152,23 @@ function DashboardPage() {
         </div>
 
         {error && (
-          <div className="mt-4 rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
+          <div
+            className="mt-4 rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger"
+            role="alert"
+          >
             {error}
           </div>
         )}
-        {summary && (!summary.complete || unavailableSources.length > 0 || unhealthyServices.length > 0) && (
-          <div className="mt-4 rounded-lg border border-warn/30 bg-warn/5 px-4 py-3 text-sm text-warn" role="status">
-            Some dashboard information is unavailable or restricted. Counts are not shown as zero when a source cannot be reached.
-          </div>
-        )}
+        {summary &&
+          (!summary.complete || unavailableSources.length > 0 || unhealthyServices.length > 0) && (
+            <div
+              className="mt-4 rounded-lg border border-warn/30 bg-warn/5 px-4 py-3 text-sm text-warn"
+              role="status"
+            >
+              Some dashboard information is unavailable or restricted. Counts are not shown as zero
+              when a source cannot be reached.
+            </div>
+          )}
 
         {/* Stat cards */}
         <div
@@ -232,20 +243,24 @@ function DashboardPage() {
               <span className="size-1.5 rounded-full bg-primary animate-pulse" /> Cases by Status
             </div>
             <div className="space-y-3">
-              {cases ? statusData.map((s) => (
-                <div key={s.label}>
-                  <div className="flex items-center justify-between text-xs mb-1">
-                    <span className="font-medium">{s.label}</span>
-                    <span className="font-mono text-muted">{s.count}</span>
+              {cases ? (
+                statusData.map((s) => (
+                  <div key={s.label}>
+                    <div className="flex items-center justify-between text-xs mb-1">
+                      <span className="font-medium">{s.label}</span>
+                      <span className="font-mono text-muted">{s.count}</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-foreground/5 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${s.color} transition-all`}
+                        style={{ width: `${(s.count / totalStatus) * 100}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-2 rounded-full bg-foreground/5 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${s.color} transition-all`}
-                      style={{ width: `${(s.count / totalStatus) * 100}%` }}
-                    />
-                  </div>
-                </div>
-              )) : <p className="text-sm text-muted">Case status data is unavailable.</p>}
+                ))
+              ) : (
+                <p className="text-sm text-muted">Case status data is unavailable.</p>
+              )}
             </div>
           </div>
 
@@ -423,7 +438,9 @@ function DashboardPage() {
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium truncate">{c.title}</p>
                       <p className="text-[11px] text-muted">
-                        {c.workflowId ? `Workflow ${c.workflowId.slice(0, 8)}` : "No linked workflow"}
+                        {c.workflowId
+                          ? `Workflow ${c.workflowId.slice(0, 8)}`
+                          : "No linked workflow"}
                       </p>
                     </div>
                     <StatusBadge status={c.status} />

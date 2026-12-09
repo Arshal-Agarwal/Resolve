@@ -20,5 +20,12 @@ router.post(
     validation.validateLifecycleEligibility,
     asyncHandler(controller.checkLifecycleEligibility)
 );
+router.post(
+    "/cases/:caseId/workflow-instance",
+    authenticateCaseManagement,
+    validation.validateCaseId,
+    validation.validateWorkflowInstanceProvision,
+    asyncHandler(require("./runtime.controller").provisionWorkflowInstance)
+);
 
 module.exports = { router };

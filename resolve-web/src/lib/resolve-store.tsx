@@ -11,13 +11,7 @@ import {
 import type { AttachmentRelationship } from "@/types/file.types";
 import { archiveDocument, unlinkDocumentAssociation } from "@/services/documentsApi";
 import { useAuth } from "@/lib/auth-context";
-import {
-  apiRequest,
-  BackendApiError,
-  getAllPages,
-  getPage,
-  newIdempotencyKey,
-} from "@/services/backendApi";
+import { apiRequest, getAllPages, getPage, newIdempotencyKey } from "@/services/backendApi";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -72,6 +66,7 @@ export interface CaseRecord {
   createdBy?: string;
   workflowId: string;
   workflowInstanceId?: string;
+  workflowProvisioningState?: "NOT_REQUIRED" | "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
   currentStageId?: string;
   stageIndex: number;
   status: CaseStatus;
@@ -1294,6 +1289,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           title: input.title,
           summary: input.summary,
           workflowId: input.workflowId || null,
+          workflowApprovalReasons: input.approvalReasons ?? {},
           priority: input.priority,
           ...(owner ? { ownerUserId: owner.id } : {}),
         };
@@ -1308,9 +1304,13 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
             body,
           },
         );
+        let workflowProvisioningState: CaseRecord["workflowProvisioningState"] = input.workflowId
+          ? "COMPLETED"
+          : "NOT_REQUIRED";
         if (input.workflowId) {
           const instancePath = `/api/v1/cases/${encodeURIComponent(String(response.id))}/workflow-instance`;
-          const workflowInstanceKey = `${caseIdempotencyKey}:workflow-instance`.slice(0, 255);
+          const workflowInstanceKey =
+            "case-workflow-instance:" + response.organizationId + ":" + response.id;
           try {
             await apiRequest("workflows", instancePath, accessToken ?? "", {
               method: "POST",
@@ -1328,21 +1328,40 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
                 instancePath,
                 accessToken ?? "",
               );
-            } catch (reconciliationError) {
-              if (
-                !(reconciliationError instanceof BackendApiError) ||
-                reconciliationError.status !== 404
-              ) {
-                throw new Error(
-                  `The case was created, but its workflow instance could not be confirmed. ${creationError instanceof Error ? creationError.message : "Workflow creation failed."} Reconciliation failed: ${reconciliationError instanceof Error ? reconciliationError.message : "Request failed."}`,
-                );
-              }
+            } catch {
+              existingInstance = null;
             }
             if (
-              !existingInstance ||
+              existingInstance &&
               String(existingInstance.workflowId).toLowerCase() !== input.workflowId.toLowerCase()
             ) {
               throw creationError;
+            }
+            if (!existingInstance) {
+              let provisioning: BackendEntity | null = null;
+              try {
+                provisioning = await apiRequest<BackendEntity>(
+                  "cases",
+                  `/api/v1/cases/${encodeURIComponent(String(response.id))}/workflow-instance/provisioning`,
+                  accessToken ?? "",
+                );
+              } catch {
+                throw creationError;
+              }
+              const stateValue = String(provisioning["state"] || "").toUpperCase();
+              if (stateValue === "PENDING" || stateValue === "PROCESSING") {
+                workflowProvisioningState = stateValue;
+              } else if (stateValue === "COMPLETED") {
+                workflowProvisioningState = "COMPLETED";
+              } else {
+                throw new Error(
+                  stateValue === "FAILED"
+                    ? `The case was saved, but workflow setup failed: ${String(provisioning["last_error"] || "Workflow rejected the configuration.")}`
+                    : creationError instanceof Error
+                      ? creationError.message
+                      : "Workflow creation failed.",
+                );
+              }
             }
           }
         }
@@ -1354,6 +1373,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           organizationId: String(response.organizationId || input.organizationId || ""),
           ...(typeof response.createdBy === "string" ? { createdBy: response.createdBy } : {}),
           workflowId: typeof response.workflowId === "string" ? response.workflowId : "",
+          workflowProvisioningState,
           stageIndex: 0,
           ...(typeof response.lifecycleState === "string"
             ? { lifecycleState: response.lifecycleState }
@@ -1625,8 +1645,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
               dueDate: input.dueDate,
               requiredForStage: input.requiredForStage,
               dependsOnTaskIds:
-                input.dependsOnTaskIds ??
-                (input.dependsOnTaskId ? [input.dependsOnTaskId] : []),
+                input.dependsOnTaskIds ?? (input.dependsOnTaskId ? [input.dependsOnTaskId] : []),
               ...(input.requiredForStage
                 ? { workflowInstanceId: caseRecord!.workflowInstanceId, stageId: stage!.id }
                 : {}),
@@ -1645,10 +1664,9 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
             typeof response.assigneeTeamId === "string" ? response.assigneeTeamId : null,
           dueDate: typeof response.dueDate === "string" ? response.dueDate : null,
           requiredForStage: Boolean(response.requiredForStage),
-          dependsOnTaskIds:
-            Array.isArray(response.dependsOnTaskIds)
-              ? response.dependsOnTaskIds.map(String)
-              : input.dependsOnTaskIds ?? (input.dependsOnTaskId ? [input.dependsOnTaskId] : []),
+          dependsOnTaskIds: Array.isArray(response.dependsOnTaskIds)
+            ? response.dependsOnTaskIds.map(String)
+            : (input.dependsOnTaskIds ?? (input.dependsOnTaskId ? [input.dependsOnTaskId] : [])),
           dependsOnTaskId:
             (input.dependsOnTaskIds ?? (input.dependsOnTaskId ? [input.dependsOnTaskId] : []))[0] ??
             null,
@@ -1690,8 +1708,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           ...(patch.dependsOnTaskIds !== undefined || patch.dependsOnTaskId !== undefined
             ? {
                 dependsOnTaskIds:
-                  patch.dependsOnTaskIds ??
-                  (patch.dependsOnTaskId ? [patch.dependsOnTaskId] : []),
+                  patch.dependsOnTaskIds ?? (patch.dependsOnTaskId ? [patch.dependsOnTaskId] : []),
               }
             : {}),
         };

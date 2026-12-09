@@ -44,11 +44,7 @@ function queryString(query: AuditQuery) {
   return params.toString();
 }
 
-export function searchAudit(
-  query: AuditQuery,
-  accessToken: string,
-  signal?: AbortSignal,
-) {
+export function searchAudit(query: AuditQuery, accessToken: string, signal?: AbortSignal) {
   return apiRequest<AuditPageDto>(
     "audit",
     `/api/v1/audit?${queryString(query)}`,

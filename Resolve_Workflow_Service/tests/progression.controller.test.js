@@ -54,3 +54,62 @@ test("lifecycle eligibility endpoint delegates the verified internal request to 
     assert.equal(res.statusCode, 200);
     assert.deepEqual(res.body, { eligible: true });
 });
+
+test("Case Management can provision a workflow instance with the stored operation identity", async () => {
+    let received;
+    const controller = createProgressionController({
+        repository: {
+            async createWorkflowInstance(input) {
+                received = input;
+                return { workflowInstanceId: "44444444-4444-4444-8444-444444444444" };
+            }
+        },
+        definitionRepository: {
+            async getWorkflow() {
+                return { id: "33333333-3333-4333-8333-333333333333", version: 2, status: "active" };
+            },
+            async getVersion() {
+                return { stages: [{ nodes: [] }] };
+            }
+        },
+        getAssignmentTargets: () => ({ userIds: [], teamIds: [], roleReferences: [] }),
+        validateAssignmentTargets: async () => undefined,
+        resolveRoles: async () => []
+    });
+    const req = {
+        validatedBody: {
+            caseId: "11111111-1111-4111-8111-111111111111",
+            organizationId: "22222222-2222-4222-8222-222222222222",
+            workflowId: "33333333-3333-4333-8333-333333333333",
+            requestedBy: "55555555-5555-4555-8555-555555555555",
+            approvalReasons: {},
+            requestId: "request-1",
+            traceId: "trace-1"
+        },
+        idempotencyKey: "case-workflow-instance:tenant:case",
+        requestId: "request-1",
+        traceId: "trace-1"
+    };
+    const res = {
+        statusCode: undefined,
+        body: undefined,
+        status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; }
+    };
+
+    await controller.provisionWorkflowInstance(req, res);
+
+    assert.deepEqual(received, {
+        tenantId: req.validatedBody.organizationId,
+        caseId: req.validatedBody.caseId,
+        workflowId: req.validatedBody.workflowId,
+        workflowVersion: 2,
+        actorId: req.validatedBody.requestedBy,
+        approvalReasons: {},
+        approvalRoleIds: {},
+        idempotencyKey: req.idempotencyKey,
+        requestId: req.requestId,
+        traceId: req.traceId
+    });
+    assert.equal(res.statusCode, 201);
+});

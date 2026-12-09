@@ -287,7 +287,9 @@ export default function UsersPage() {
                       }
                       setSelected(null);
                     } catch (error) {
-                      window.alert(error instanceof Error ? error.message : "Unable to update user.");
+                      window.alert(
+                        error instanceof Error ? error.message : "Unable to update user.",
+                      );
                     }
                   })();
                 }}

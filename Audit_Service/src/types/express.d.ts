@@ -6,6 +6,7 @@ declare global {
     interface Locals {
       auth?: AuthContext;
       auditQuery?: AuditQuery;
+      caseId?: string;
     }
   }
 }

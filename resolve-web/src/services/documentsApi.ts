@@ -138,11 +138,15 @@ export async function downloadDocumentVersion(
     { headers: { Authorization: `Bearer ${accessToken}` }, credentials: "include" },
   );
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as
-      | { message?: string; error?: { message?: string }; code?: string }
-      | null;
+    const body = (await response.json().catch(() => null)) as {
+      message?: string;
+      error?: { message?: string };
+      code?: string;
+    } | null;
     throw new BackendApiError(
-      body?.message || body?.error?.message || `Document version request failed (${response.status}).`,
+      body?.message ||
+        body?.error?.message ||
+        `Document version request failed (${response.status}).`,
       response.status,
       body?.code,
     );
@@ -180,9 +184,11 @@ export async function createDocumentObjectUrl(
     { headers: { Authorization: `Bearer ${accessToken}` }, credentials: "include" },
   );
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as
-      | { message?: string; error?: { message?: string }; code?: string }
-      | null;
+    const body = (await response.json().catch(() => null)) as {
+      message?: string;
+      error?: { message?: string };
+      code?: string;
+    } | null;
     throw new BackendApiError(
       body?.message || body?.error?.message || `Document request failed (${response.status}).`,
       response.status,

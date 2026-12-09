@@ -55,6 +55,21 @@ test("canonical idempotency serialization ignores JSON object key order", () => 
     );
 });
 
+test("internal case read authorization returns concealed denial for an unknown case", async () => {
+    const controller = createCasesController({
+        casesRepository: { async findCase() { return null; } },
+        service: {},
+        authorizeRecord: async () => { throw new Error("must not authorize missing case"); },
+        getExpectedCaseVersion: () => 1
+    });
+    const res = response();
+
+    await controller.checkCaseReadAccess(request(), res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { allowed: false });
+});
+
 test("create sends canonical request fingerprint and returns case ETag", async () => {
     let received;
     const controller = createCasesController({

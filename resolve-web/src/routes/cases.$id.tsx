@@ -283,9 +283,7 @@ function AuditTab({ caseId }: { caseId: string }) {
       controller.signal,
     )
       .then((response) => {
-        const pageEvents = response.content.map((record) =>
-          mapAuditRecord(record, users),
-        );
+        const pageEvents = response.content.map((record) => mapAuditRecord(record, users));
         setEvents((current) => (page === 0 ? pageEvents : [...current, ...pageEvents]));
         setTotalPages(response.totalPages);
       })
@@ -347,10 +345,7 @@ function AuditTab({ caseId }: { caseId: string }) {
         )}
         {events.length > 0 && page + 1 < totalPages && (
           <div className="mt-5 flex justify-center">
-            <PrimaryButton
-              disabled={loading}
-              onClick={() => setPage((current) => current + 1)}
-            >
+            <PrimaryButton disabled={loading} onClick={() => setPage((current) => current + 1)}>
               {loading ? "Loading..." : "Load more activity"}
             </PrimaryButton>
           </div>
@@ -381,9 +376,7 @@ function mapAuditRecord(
     resourceType: record.resourceType,
     resourceId: record.resourceId,
     details:
-      typeof record.details === "string"
-        ? record.details
-        : JSON.stringify(record.details ?? ""),
+      typeof record.details === "string" ? record.details : JSON.stringify(record.details ?? ""),
     timestamp: record.timestamp,
   };
 }
@@ -393,14 +386,8 @@ function mapAuditRecord(
 // ---------------------------------------------------------------------------
 
 function DocumentsTab({ caseId }: { caseId: string }) {
-  const {
-    documents,
-    tasks,
-    cases,
-    workflows,
-    attachmentRelationships,
-    removeAttachment,
-  } = useResolve();
+  const { documents, tasks, cases, workflows, attachmentRelationships, removeAttachment } =
+    useResolve();
   const { canEditRecord, canPerformAction } = useAuthorization();
   const { upload } = useFileAttachments();
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -509,7 +496,9 @@ function DocumentsTab({ caseId }: { caseId: string }) {
                 onRemove={(relationship) => {
                   if (!window.confirm("Remove this attachment from the case?")) return;
                   void removeAttachment(relationship.id).catch((error: unknown) =>
-                    window.alert(error instanceof Error ? error.message : "Unable to unlink document."),
+                    window.alert(
+                      error instanceof Error ? error.message : "Unable to unlink document.",
+                    ),
                   );
                 }}
                 onView={(fileId) => {
@@ -530,7 +519,9 @@ function DocumentsTab({ caseId }: { caseId: string }) {
                 onRemove={(relationship) => {
                   if (!window.confirm("Remove this attachment from the task?")) return;
                   void removeAttachment(relationship.id).catch((error: unknown) =>
-                    window.alert(error instanceof Error ? error.message : "Unable to unlink document."),
+                    window.alert(
+                      error instanceof Error ? error.message : "Unable to unlink document.",
+                    ),
                   );
                 }}
                 onView={(fileId) => {
@@ -566,7 +557,9 @@ function DocumentsTab({ caseId }: { caseId: string }) {
                 onRemove={(relationship) => {
                   if (!window.confirm("Remove this document attachment?")) return;
                   void removeAttachment(relationship.id).catch((error: unknown) =>
-                    window.alert(error instanceof Error ? error.message : "Unable to unlink document."),
+                    window.alert(
+                      error instanceof Error ? error.message : "Unable to unlink document.",
+                    ),
                   );
                 }}
                 onView={(fileId) => {
@@ -876,7 +869,9 @@ function CaseDetail() {
               void updateCase(caseRecord.id, {
                 status: e.target.value as CaseRecord["status"],
               }).catch((error: unknown) =>
-                window.alert(error instanceof Error ? error.message : "Unable to update case status."),
+                window.alert(
+                  error instanceof Error ? error.message : "Unable to update case status.",
+                ),
               )
             }
             className="rounded-lg border border-border bg-white/70 px-2.5 py-1.5 text-sm outline-none"

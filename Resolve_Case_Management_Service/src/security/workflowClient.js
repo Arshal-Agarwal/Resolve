@@ -119,4 +119,56 @@ async function advanceWorkflowStage({
     return parsed.data;
 }
 
-module.exports = { advanceWorkflowStage, assertLifecycleTransitionEligible };
+async function createWorkflowInstance({
+    tenantId, caseId, workflowId, actorId, approvalReasons, idempotencyKey, requestId, traceId
+}) {
+    if (!env.workflowServiceUrl) {
+        throw new HttpError(503, "WORKFLOW_UNAVAILABLE", "Workflow service is not configured");
+    }
+    let response;
+    try {
+        response = await fetch(
+            env.workflowServiceUrl + "/internal/v1/cases/" + encodeURIComponent(caseId) + "/workflow-instance",
+            {
+                method: "POST",
+                headers: {
+                    authorization: "Bearer " + await createServiceToken(),
+                    "content-type": "application/json",
+                    "idempotency-key": idempotencyKey
+                },
+                body: JSON.stringify({
+                    organizationId: tenantId,
+                    caseId,
+                    workflowId,
+                    requestedBy: actorId,
+                    approvalReasons: approvalReasons || {},
+                    requestId,
+                    traceId
+                }),
+                signal: AbortSignal.timeout(env.workflowServiceTimeoutMs)
+            }
+        );
+    } catch (error) {
+        throw new HttpError(503, "WORKFLOW_UNAVAILABLE", "Workflow service is temporarily unavailable", undefined, { cause: error });
+    }
+    let payload;
+    try {
+        payload = await response.json();
+    } catch (error) {
+        if (response.ok) {
+            throw new HttpError(502, "WORKFLOW_INVALID_RESPONSE", "Workflow service returned an invalid instance response", undefined, { cause: error });
+        }
+    }
+    if (!response.ok) {
+        const unavailable = response.status >= 500 || response.status === 401 || response.status === 403;
+        throw new HttpError(unavailable ? 503 : response.status,
+            unavailable ? "WORKFLOW_UNAVAILABLE" : (payload && payload.code) || "WORKFLOW_INSTANCE_REJECTED",
+            (payload && payload.message) || "Workflow service rejected instance creation");
+    }
+    if (!payload || typeof payload !== "object" || typeof (payload.workflowInstanceId || payload.id) !== "string") {
+        throw new HttpError(502, "WORKFLOW_INVALID_RESPONSE", "Workflow service returned an invalid instance response");
+    }
+    return payload;
+}
+
+module.exports = { advanceWorkflowStage, assertLifecycleTransitionEligible, createWorkflowInstance };

@@ -109,7 +109,8 @@ export default function TasksPage() {
       priority: task.priority,
       dueDate: task.dueDate ? task.dueDate.slice(0, 10) : "",
       requiredForStage: task.requiredForStage,
-      dependsOnTaskIds: task.dependsOnTaskIds ?? (task.dependsOnTaskId ? [task.dependsOnTaskId] : []),
+      dependsOnTaskIds:
+        task.dependsOnTaskIds ?? (task.dependsOnTaskId ? [task.dependsOnTaskId] : []),
     });
     setCreateOpen(true);
   };
@@ -243,7 +244,9 @@ export default function TasksPage() {
                       <span>
                         Depends on:{" "}
                         {task.dependsOnTaskIds
-                          .map((dependencyId) => tasks.find((item) => item.id === dependencyId)?.title)
+                          .map(
+                            (dependencyId) => tasks.find((item) => item.id === dependencyId)?.title,
+                          )
                           .filter(Boolean)
                           .join(", ")}
                       </span>

@@ -210,6 +210,17 @@ async function createCase({
         );
         const row = insert.rows[0];
         const responseBody = toCaseResponse(row);
+        if (caseData.workflowId) {
+            const workflowInstanceKey = "case-workflow-instance:" + tenantId + ":" + caseId;
+            await client.query(
+                "INSERT INTO case_workflow_instance_provisioning (" +
+                    "tenant_id, case_id, workflow_id, idempotency_key, requested_by, " +
+                    "approval_reasons, request_id, trace_id" +
+                ") VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)",
+                [tenantId, caseId, caseData.workflowId, workflowInstanceKey, actorId,
+                    JSON.stringify(caseData.workflowApprovalReasons || {}), requestId, traceId]
+            );
+        }
         await client.query(
             `INSERT INTO case_history (
                 tenant_id, case_id, actor_id, event_type, changed_fields,
@@ -372,6 +383,18 @@ async function updateCase({
             values
         );
         const updated = update.rows[0];
+        if (!current.workflow_id && updated.workflow_id) {
+            await client.query(
+                "INSERT INTO case_workflow_instance_provisioning (" +
+                    "tenant_id, case_id, workflow_id, idempotency_key, requested_by, " +
+                    "approval_reasons, request_id, trace_id" +
+                ") VALUES ($1, $2, $3, $4, $5, '{}'::jsonb, $6, $7) " +
+                "ON CONFLICT (tenant_id, case_id) DO NOTHING",
+                [tenantId, caseId, updated.workflow_id,
+                    "case-workflow-instance:" + tenantId + ":" + caseId,
+                    actorId, requestId, traceId]
+            );
+        }
         await client.query(
             `INSERT INTO case_history (
                 tenant_id, case_id, actor_id, event_type, changed_fields,
@@ -1039,6 +1062,63 @@ async function retryWorkflowAdvance({ operationId, error }) {
     );
 }
 
+async function claimPendingWorkflowInstanceProvisioning({ limit = 20 } = {}) {
+    const result = await pool.query(
+        "WITH candidates AS (" +
+            "SELECT tenant_id, case_id FROM case_workflow_instance_provisioning " +
+            "WHERE (state = 'PENDING' AND available_at <= now()) " +
+            "OR (state = 'PROCESSING' AND claimed_at < now() - interval '2 minutes') " +
+            "ORDER BY available_at, created_at FOR UPDATE SKIP LOCKED LIMIT $1" +
+        ") UPDATE case_workflow_instance_provisioning AS commands " +
+        "SET state = 'PROCESSING', claimed_at = now() FROM candidates " +
+        "WHERE commands.tenant_id = candidates.tenant_id AND commands.case_id = candidates.case_id " +
+        "RETURNING commands.*",
+        [limit]
+    );
+    return result.rows;
+}
+
+async function completeWorkflowInstanceProvisioning({ tenantId, caseId, instance }) {
+    await pool.query(
+        "UPDATE case_workflow_instance_provisioning " +
+        "SET state = 'COMPLETED', workflow_instance_id = $3, response_body = $4::jsonb, " +
+        "completed_at = now(), claimed_at = NULL, last_error = NULL " +
+        "WHERE tenant_id = $1 AND case_id = $2 AND state = 'PROCESSING'",
+        [tenantId, caseId, instance.workflowInstanceId || instance.id, JSON.stringify(instance)]
+    );
+}
+
+async function retryWorkflowInstanceProvisioning({ tenantId, caseId, error }) {
+    const message = String(error && error.message ? error.message : error).slice(0, 2000);
+    await pool.query(
+        "UPDATE case_workflow_instance_provisioning " +
+        "SET state = 'PENDING', attempt_count = attempt_count + 1, " +
+        "available_at = now() + (LEAST(300000, 1000 * power(2, attempt_count + 1))::text || ' milliseconds')::interval, " +
+        "claimed_at = NULL, last_error = $3 " +
+        "WHERE tenant_id = $1 AND case_id = $2 AND state = 'PROCESSING'",
+        [tenantId, caseId, message]
+    );
+}
+
+async function failWorkflowInstanceProvisioning({ tenantId, caseId, error }) {
+    const message = String(error && error.message ? error.message : error).slice(0, 2000);
+    await pool.query(
+        "UPDATE case_workflow_instance_provisioning " +
+        "SET state = 'FAILED', attempt_count = attempt_count + 1, claimed_at = NULL, last_error = $3 " +
+        "WHERE tenant_id = $1 AND case_id = $2 AND state = 'PROCESSING'",
+        [tenantId, caseId, message]
+    );
+}
+
+async function getWorkflowInstanceProvisioning({ tenantId, caseId }) {
+    const result = await pool.query(
+        "SELECT state, workflow_id, workflow_instance_id, last_error, attempt_count, created_at, completed_at " +
+        "FROM case_workflow_instance_provisioning WHERE tenant_id = $1 AND case_id = $2",
+        [tenantId, caseId]
+    );
+    return result.rows[0] || null;
+}
+
 async function listHistory({ tenantId, caseId, limit, offset }) {
     const [count, rows] = await Promise.all([
         pool.query(
@@ -1081,5 +1161,10 @@ module.exports = {
     completeWorkflowAdvance,
     failWorkflowAdvance,
     claimPendingWorkflowAdvances,
-    retryWorkflowAdvance
+    retryWorkflowAdvance,
+    claimPendingWorkflowInstanceProvisioning,
+    completeWorkflowInstanceProvisioning,
+    retryWorkflowInstanceProvisioning,
+    failWorkflowInstanceProvisioning,
+    getWorkflowInstanceProvisioning
 };

@@ -9,11 +9,7 @@ export function useFileAttachments() {
   const { reload } = useResolve();
 
   const upload = useCallback(
-    async (
-      file: File,
-      resourceType: AttachmentEntityType,
-      resourceId: string,
-    ) => {
+    async (file: File, resourceType: AttachmentEntityType, resourceId: string) => {
       if (!accessToken) throw new Error("Your session has expired. Sign in again.");
       const document = await uploadDocument(file, resourceType, resourceId, accessToken);
       await reload();

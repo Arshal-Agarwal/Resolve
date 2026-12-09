@@ -7,6 +7,7 @@ const { runMigrations } = require("./db/migrate");
 const { closeRedisClient } = require("./cache/redisClient");
 const { startOutboxRelay } = require("./events/outboxRelay");
 const { startWorkflowAdvanceReconciler } = require("./cases/workflowAdvanceReconciler");
+const { startWorkflowInstanceProvisioner } = require("./cases/workflowInstanceProvisioner");
 
 async function start() {
     if (!Number.isInteger(env.port) || env.port < 1 || env.port > 65535) {
@@ -16,6 +17,7 @@ async function start() {
 
     const stopOutboxRelay = startOutboxRelay();
     const stopWorkflowAdvanceReconciler = startWorkflowAdvanceReconciler();
+    const stopWorkflowInstanceProvisioner = startWorkflowInstanceProvisioner();
     const server = app.listen(env.port, () => {
         console.log(`Case Management Service listening on port ${env.port}`);
     });
@@ -25,7 +27,8 @@ async function start() {
         server.close(async () => {
             const stopResult = await Promise.allSettled([
                 stopOutboxRelay(),
-                stopWorkflowAdvanceReconciler()
+                stopWorkflowAdvanceReconciler(),
+                stopWorkflowInstanceProvisioner()
             ]);
             const results = await Promise.allSettled([closeRedisClient(), pool.end()]);
             results.push(...stopResult);

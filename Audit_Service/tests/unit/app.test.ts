@@ -35,7 +35,10 @@ function createTestApp(
         }),
       },
       verifier: { verify: jest.fn() },
-      authorization: { canReadAudit: jest.fn().mockResolvedValue(false) },
+      authorization: {
+        canReadAudit: jest.fn().mockResolvedValue(false),
+        canReadCase: jest.fn().mockResolvedValue(false),
+      },
     },
   });
 }

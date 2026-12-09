@@ -137,7 +137,11 @@ function OrganizationPage() {
                       selectedOrganization.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
                     void updateOrganizationStatus(selectedOrganization.id, nextStatus).catch(
                       (error: unknown) =>
-                        window.alert(error instanceof Error ? error.message : "Unable to update organization status."),
+                        window.alert(
+                          error instanceof Error
+                            ? error.message
+                            : "Unable to update organization status.",
+                        ),
                     );
                   }}
                   className={
@@ -318,7 +322,9 @@ function OrganizationPage() {
                   createIdempotencyKey.current = newIdempotencyKey();
                 })
                 .catch((error: unknown) =>
-                  window.alert(error instanceof Error ? error.message : "Unable to create organization."),
+                  window.alert(
+                    error instanceof Error ? error.message : "Unable to create organization.",
+                  ),
                 );
             }}
           >
@@ -343,7 +349,9 @@ function OrganizationPage() {
             Cancel
           </button>
           <PrimaryButton
-            disabled={!selectedOrganization || !editName.trim() || !editSlug.trim() || busyAction !== null}
+            disabled={
+              !selectedOrganization || !editName.trim() || !editSlug.trim() || busyAction !== null
+            }
             onClick={() => {
               if (!selectedOrganization) return;
               void updateOrganization(selectedOrganization.id, {
@@ -352,7 +360,9 @@ function OrganizationPage() {
               })
                 .then(() => setEditOpen(false))
                 .catch((error: unknown) =>
-                  window.alert(error instanceof Error ? error.message : "Unable to update organization."),
+                  window.alert(
+                    error instanceof Error ? error.message : "Unable to update organization.",
+                  ),
                 );
             }}
           >

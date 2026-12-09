@@ -283,9 +283,12 @@ function WorkflowBuilder() {
     const reordered = [...stage.nodes];
     const sourceIndex = reordered.findIndex((item) => item.id === nodeId);
     const targetIndex = reordered.findIndex((item) => item.id === neighbor.id);
-    [reordered[sourceIndex], reordered[targetIndex]] = [reordered[targetIndex]!, reordered[sourceIndex]!];
+    [reordered[sourceIndex], reordered[targetIndex]] = [
+      reordered[targetIndex]!,
+      reordered[sourceIndex]!,
+    ];
     void setStages(
-      wf.stages.map((item) => item.id === stageId ? { ...item, nodes: reordered } : item),
+      wf.stages.map((item) => (item.id === stageId ? { ...item, nodes: reordered } : item)),
     ).catch((error: unknown) =>
       window.alert(error instanceof Error ? error.message : "Unable to reorder workflow nodes."),
     );
@@ -301,7 +304,8 @@ function WorkflowBuilder() {
     const config =
       nodeForm.kind === "task"
         ? {
-            description: typeof rawConfig["description"] === "string" ? rawConfig["description"] : "",
+            description:
+              typeof rawConfig["description"] === "string" ? rawConfig["description"] : "",
             required: rawConfig["required"] === true,
             priority:
               rawConfig["priority"] === "high" || rawConfig["priority"] === "low"
@@ -338,30 +342,28 @@ function WorkflowBuilder() {
     try {
       nodeIds = await setStages(
         wf.stages.map((s) => {
-        if (s.id !== nodeModal.stageId) return s;
-        if (nodeModal.node) {
+          if (s.id !== nodeModal.stageId) return s;
+          if (nodeModal.node) {
+            return {
+              ...s,
+              nodes: s.nodes.map((n) =>
+                n.id === nodeModal.node!.id ? { ...n, title: nodeForm.title, config } : n,
+              ),
+            };
+          }
           return {
             ...s,
-            nodes: s.nodes.map((n) =>
-              n.id === nodeModal.node!.id
-                ? { ...n, title: nodeForm.title, config }
-                : n,
-            ),
+            nodes: [
+              ...s.nodes,
+              {
+                id: nodeId,
+                title: nodeForm.title,
+                kind: nodeForm.kind,
+                parentId: nodeModal.parentId,
+                config,
+              },
+            ],
           };
-        }
-        return {
-          ...s,
-          nodes: [
-            ...s.nodes,
-            {
-              id: nodeId,
-              title: nodeForm.title,
-              kind: nodeForm.kind,
-              parentId: nodeModal.parentId,
-              config,
-            },
-          ],
-        };
         }),
       );
     } catch (error) {
@@ -501,7 +503,9 @@ function WorkflowBuilder() {
             onRemove={(relationship) => {
               if (window.confirm("Remove this attachment from the workflow?")) {
                 void removeAttachment(relationship.id).catch((error: unknown) =>
-                  window.alert(error instanceof Error ? error.message : "Unable to unlink document."),
+                  window.alert(
+                    error instanceof Error ? error.message : "Unable to unlink document.",
+                  ),
                 );
               }
             }}
@@ -741,7 +745,11 @@ function WorkflowBuilder() {
           <>
             <Field label="Description">
               <TextArea
-                value={typeof nodeForm.config["description"] === "string" ? nodeForm.config["description"] : ""}
+                value={
+                  typeof nodeForm.config["description"] === "string"
+                    ? nodeForm.config["description"]
+                    : ""
+                }
                 onChange={(event) =>
                   setNodeForm({
                     ...nodeForm,
@@ -804,7 +812,7 @@ function WorkflowBuilder() {
                   if ((type === "user" || type === "team") && id) {
                     config["assigneeRule"] = { type, id };
                   } else {
-                      delete config["assigneeRule"];
+                    delete config["assigneeRule"];
                   }
                   setNodeForm({ ...nodeForm, config });
                 }}
@@ -831,7 +839,11 @@ function WorkflowBuilder() {
                 type="number"
                 min={1}
                 max={3650}
-                value={typeof nodeForm.config["durationDays"] === "number" ? nodeForm.config["durationDays"] : ""}
+                value={
+                  typeof nodeForm.config["durationDays"] === "number"
+                    ? nodeForm.config["durationDays"]
+                    : ""
+                }
                 onChange={(event) =>
                   setNodeForm({
                     ...nodeForm,
@@ -895,7 +907,11 @@ function WorkflowBuilder() {
                 type="number"
                 min={1}
                 max={8760}
-                value={typeof nodeForm.config["expiresInHours"] === "number" ? nodeForm.config["expiresInHours"] : ""}
+                value={
+                  typeof nodeForm.config["expiresInHours"] === "number"
+                    ? nodeForm.config["expiresInHours"]
+                    : ""
+                }
                 onChange={(event) =>
                   setNodeForm({
                     ...nodeForm,
@@ -907,7 +923,9 @@ function WorkflowBuilder() {
                 }
               />
             </Field>
-            <p className="text-xs text-muted">An approval reason is required when the case is created.</p>
+            <p className="text-xs text-muted">
+              An approval reason is required when the case is created.
+            </p>
           </>
         )}
         <Field label="Task Supporting Files">
@@ -925,7 +943,9 @@ function WorkflowBuilder() {
               onRemove={(relationship) => {
                 if (window.confirm("Remove this attachment from the task?")) {
                   void removeAttachment(relationship.id).catch((error: unknown) =>
-                    window.alert(error instanceof Error ? error.message : "Unable to unlink document."),
+                    window.alert(
+                      error instanceof Error ? error.message : "Unable to unlink document.",
+                    ),
                   );
                 }
               }}
@@ -954,7 +974,8 @@ function WorkflowBuilder() {
       <Modal open={confirmDelete} title="Archive workflow" onClose={() => setConfirmDelete(false)}>
         <p className="text-sm text-muted">
           Archive <span className="text-foreground font-medium">{wf.name}</span>? {running.length}{" "}
-          related case{running.length === 1 ? "" : "s"} remain available on their pinned workflow version.
+          related case{running.length === 1 ? "" : "s"} remain available on their pinned workflow
+          version.
         </p>
         <div className="flex justify-end gap-2 pt-1">
           <GhostButton onClick={() => setConfirmDelete(false)}>Cancel</GhostButton>
@@ -963,7 +984,9 @@ function WorkflowBuilder() {
               void deleteWorkflow(wf.id)
                 .then(() => navigate({ to: "/workflows" }))
                 .catch((error: unknown) =>
-                  window.alert(error instanceof Error ? error.message : "Unable to archive workflow."),
+                  window.alert(
+                    error instanceof Error ? error.message : "Unable to archive workflow.",
+                  ),
                 );
             }}
             className="px-3.5 py-2 rounded-lg text-sm font-semibold bg-danger text-primary-foreground hover:bg-danger/90"

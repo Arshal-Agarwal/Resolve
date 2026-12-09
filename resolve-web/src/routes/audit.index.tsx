@@ -54,9 +54,7 @@ export default function AuditPage() {
             id: record.id,
             caseId: record.caseId ?? "",
             actor:
-              users.find((user) => user.id === record.actorId)?.name ||
-              record.actorId ||
-              "System",
+              users.find((user) => user.id === record.actorId)?.name || record.actorId || "System",
             action: record.action,
             resourceType: record.resourceType.toLowerCase() as AuditEvent["resourceType"],
             resourceId: record.resourceId,

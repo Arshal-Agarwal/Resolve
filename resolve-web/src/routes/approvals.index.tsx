@@ -91,7 +91,8 @@ export default function ApprovalsPage() {
   };
 
   const requestableCases = cases.filter(
-    (item) => item.workflowInstanceId && item.currentStageId && canPerformAction("approvals.request"),
+    (item) =>
+      item.workflowInstanceId && item.currentStageId && canPerformAction("approvals.request"),
   );
   const requestApproval = async () => {
     const caseRecord = requestableCases.find((item) => item.id === requestForm.caseId);
@@ -112,9 +113,7 @@ export default function ApprovalsPage() {
         title: requestForm.title.trim() || "Case approval request",
         approver: { type: requestForm.approverType, id: requestForm.approverId },
         reason: requestForm.reason.trim(),
-        expiresAt: requestForm.expiresAt
-          ? new Date(requestForm.expiresAt).toISOString()
-          : null,
+        expiresAt: requestForm.expiresAt ? new Date(requestForm.expiresAt).toISOString() : null,
       });
       setCreateOpen(false);
       setRequestForm({
@@ -346,7 +345,12 @@ export default function ApprovalsPage() {
             Cancel
           </button>
           <PrimaryButton
-            disabled={creating || !requestForm.caseId || !requestForm.approverId || !requestForm.reason.trim()}
+            disabled={
+              creating ||
+              !requestForm.caseId ||
+              !requestForm.approverId ||
+              !requestForm.reason.trim()
+            }
             onClick={() => void requestApproval()}
           >
             {creating ? "Requesting..." : "Request approval"}

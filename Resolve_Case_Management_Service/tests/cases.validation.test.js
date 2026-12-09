@@ -19,6 +19,7 @@ test("create validation normalizes single assignments and canonicalizes priority
         title: "Review",
         summary: "",
         priority: "HIGH",
+        workflowApprovalReasons: {},
         assignedUserIds: [userId]
     });
 });

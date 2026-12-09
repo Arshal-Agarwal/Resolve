@@ -400,3 +400,4 @@ function createRuntimeController({
 
 module.exports = createRuntimeController();
 module.exports.createRuntimeController = createRuntimeController;
+module.exports.assignmentTargetsFromDefinition = assignmentTargetsFromDefinition;

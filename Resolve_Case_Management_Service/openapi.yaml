@@ -153,6 +153,28 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
+  /api/v1/cases/{caseId}/workflow-instance/provisioning:
+    get:
+      summary: Read durable workflow-instance provisioning state
+      description: Requires CASE_READ and record-level access. Exposes pending, completed, or failed initial instance creation.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+      responses:
+        "200":
+          description: Provisioning status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [state]
+                properties:
+                  state: { type: string, enum: [NOT_REQUIRED, PENDING, PROCESSING, COMPLETED, FAILED] }
+                  workflowId: { type: string, format: uuid }
+                  workflowInstanceId: { type: string, format: uuid }
+                  attemptCount: { type: integer, minimum: 0 }
+                  lastError: { type: string, nullable: true }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/DependencyUnavailable" }
     patch:
       summary: Edit a visible case
       description: Requires CASE_UPDATE and If-Match. Assignment changes additionally require CASE_ASSIGN.
@@ -469,6 +491,33 @@ paths:
           $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/DependencyUnavailable"
+  /internal/v1/cases/{caseId}/read-access:
+    get:
+      security: []
+      summary: Check delegated case record visibility for Audit
+      description: Requires the Case Management service token and the caller's verified delegated access token.
+      parameters:
+        - $ref: "#/components/parameters/CaseId"
+        - name: X-Internal-Service-Token
+          in: header
+          required: true
+          schema: { type: string }
+        - name: Authorization
+          in: header
+          required: true
+          schema: { type: string, example: "Bearer <access-token>" }
+      responses:
+        "200":
+          description: Case read decision; false is returned for absent or inaccessible cases.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed]
+                properties:
+                  allowed: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/DependencyUnavailable" }
 components:
   securitySchemes:
     bearerAuth:
@@ -514,6 +563,10 @@ components:
         summary: { type: string, maxLength: 10000 }
         priority: { type: string, enum: [low, medium, high], default: medium }
         workflowId: { type: string, format: uuid, nullable: true }
+        workflowApprovalReasons:
+          type: object
+          description: Approval reasons persisted with durable initial workflow-instance provisioning.
+          additionalProperties: { type: string, maxLength: 4000 }
         ownerUserId: { type: string, format: uuid, nullable: true }
         assignedUserId: { type: string, format: uuid, nullable: true }
         assignedUserIds: { type: array, maxItems: 100, items: { type: string, format: uuid } }

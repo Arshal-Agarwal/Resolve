@@ -22,7 +22,7 @@ const auth: AuthContext = {
   tokenId: '00000000-0000-4000-8000-000000000003',
 };
 
-function setup(options: { verifier?: JwtVerifier; authorized?: boolean } = {}) {
+function setup(options: { verifier?: JwtVerifier; authorized?: boolean; caseAuthorized?: boolean } = {}) {
   const resultPage = {
     content: [],
     page: 0,
@@ -48,6 +48,7 @@ function setup(options: { verifier?: JwtVerifier; authorized?: boolean } = {}) {
       },
       authorization: {
         canReadAudit: jest.fn().mockResolvedValue(options.authorized ?? true),
+        canReadCase: jest.fn().mockResolvedValue(options.caseAuthorized ?? true),
       },
     },
   });
@@ -166,6 +167,18 @@ describe('GET /api/v1/audit', () => {
       auth.tenantId,
       expect.objectContaining({ eventType: 'TeamCreated', resourceType: 'TEAM' }),
     );
+  });
+
+  it('does not query case events when the caller cannot read the case', async () => {
+    const { app, repository } = setup({ caseAuthorized: false });
+    const caseId = '00000000-0000-4000-8000-000000000007';
+    const response = await request(app)
+      .get('/api/v1/audit/cases/' + caseId + '/timeline')
+      .set('Authorization', 'Bearer valid');
+
+    expect(response.status).toBe(404);
+    expect(response.body.code).toBe('AUDIT_CASE_NOT_FOUND');
+    expect(repository.findPage).not.toHaveBeenCalled();
   });
 
   it('returns not found when a record ID has no match in the authenticated tenant', async () => {

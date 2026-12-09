@@ -1,0 +1,34 @@
+{
+  "nativeRoot": "",
+  "seaweedBindIp": "127.0.0.1",
+  "executables": {
+    "mysqld": "",
+    "mysqlAdmin": "",
+    "postgres": "",
+    "pgIsReady": "",
+    "redisServer": "",
+    "redisCli": "",
+    "java": "",
+    "kafkaServerStart": "",
+    "kafkaApiVersions": "",
+    "seaweedfs": "",
+    "clamd": "",
+    "clamdscan": "",
+    "mailpit": ""
+  },
+  "files": {
+    "mysqlConfig": "",
+    "postgresData": "",
+    "kafkaConfig": "",
+    "kafkaData": "",
+    "clamavConfig": "",
+    "seaweedS3Config": "",
+    "mailpitDatabase": ""
+  },
+  "directories": {
+    "redisData": "",
+    "seaweedMaster": "",
+    "seaweedVolume": "",
+    "seaweedFiler": ""
+  }
+}

@@ -437,6 +437,27 @@ function createCasesController({
                 throw new HttpError(404, "CASE_NOT_FOUND", "Case not found");
             }
             return res.status(200).json(toCaseIntegrationContext(record));
+        },
+
+        async checkCaseReadAccess(req, res) {
+            const record = await casesRepository.findCase(req.organizationId, req.params.caseId);
+            if (!record) {
+                return res.status(200).json({ allowed: false });
+            }
+            const allowed = await authorizeRecord(req, record, "CASE_READ");
+            return res.status(200).json({ allowed });
+        },
+
+        async getWorkflowInstanceProvisioning(req, res) {
+            const record = await casesRepository.findCase(req.organizationId, req.params.caseId);
+            if (!record || !(await authorizeRecord(req, record, "CASE_READ"))) {
+                throw new HttpError(404, "CASE_NOT_FOUND", "Case not found");
+            }
+            const provisioning = await casesRepository.getWorkflowInstanceProvisioning({
+                tenantId: req.organizationId,
+                caseId: req.params.caseId
+            });
+            return res.status(200).json(provisioning || { state: "NOT_REQUIRED" });
         }
     };
 }

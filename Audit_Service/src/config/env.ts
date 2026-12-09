@@ -42,6 +42,7 @@ const environmentSchema = z
     JWT_JWKS_URL: z.string().url("JWT_JWKS_URL must be a valid URL"),
     JWT_AUDIENCE: z.string().min(1).optional(),
     RBAC_SERVICE_URL: z.string().url().default("http://localhost:4300"),
+    CASE_SERVICE_URL: z.string().url().default("http://localhost:3003"),
     RBAC_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(3000),
     INTERNAL_SERVICE_TOKEN: z.string().min(32).optional(),
     KAFKA_ENABLED: booleanFromEnvironment("false"),

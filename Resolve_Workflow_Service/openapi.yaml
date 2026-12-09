@@ -8,6 +8,42 @@ servers:
 security:
   - bearerAuth: []
 paths:
+  /internal/v1/cases/{caseId}/workflow-instance:
+    post:
+      security: []
+      summary: Provision a case workflow instance from durable Case Management work
+      description: Case Management service JWT required. Idempotency-Key makes retries safe after ambiguous timeouts.
+      parameters:
+        - name: caseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 255 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organizationId, caseId, workflowId, requestedBy]
+              properties:
+                organizationId: { type: string, format: uuid }
+                caseId: { type: string, format: uuid }
+                workflowId: { type: string, format: uuid }
+                requestedBy: { type: string, format: uuid }
+                approvalReasons:
+                  type: object
+                  additionalProperties: { type: string, maxLength: 4000 }
+                requestId: { type: string, maxLength: 128 }
+                traceId: { type: string, maxLength: 128 }
+      responses:
+        "201": { description: Instance provisioned or original idempotent response returned }
+        "400": { description: Invalid operation or missing idempotency key }
+        "409": { description: Workflow is not active or instance configuration was rejected }
+        "503": { description: A downstream assignment/role dependency is unavailable }
   /health:
     get:
       security: []

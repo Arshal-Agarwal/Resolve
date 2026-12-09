@@ -21,8 +21,7 @@ export const Route = createFileRoute("/documents/")({ component: DocumentsPage }
 
 export default function DocumentsPage() {
   const { documents, cases, deleteDocument, reload, ready } = useResolve();
-  const { hasPermission, canAccessDocument, canAccessFile, canPerformAction } =
-    useAuthorization();
+  const { hasPermission, canAccessDocument, canAccessFile, canPerformAction } = useAuthorization();
   const { accessToken } = useAuth();
   const { upload } = useFileAttachments();
   const [query, setQuery] = useState("");
@@ -41,9 +40,7 @@ export default function DocumentsPage() {
   const [versionUploading, setVersionUploading] = useState(false);
 
   useEffect(() => {
-    setMetadata(
-      Object.fromEntries(documents.map((item) => [item.id, toStoredFileMetadata(item)])),
-    );
+    setMetadata(Object.fromEntries(documents.map((item) => [item.id, toStoredFileMetadata(item)])));
   }, [documents]);
 
   useEffect(() => {
@@ -250,7 +247,9 @@ export default function DocumentsPage() {
                                 }
                                 void deleteDocument(document.id).catch((error: unknown) =>
                                   window.alert(
-                                    error instanceof Error ? error.message : "Unable to archive document.",
+                                    error instanceof Error
+                                      ? error.message
+                                      : "Unable to archive document.",
                                   ),
                                 );
                               }}
@@ -333,7 +332,11 @@ export default function DocumentsPage() {
         {canPerformAction("documents.upload") && (
           <div className="space-y-2 border-b border-border pb-4">
             <Field label="Upload a new version">
-              <FileUpload files={versionFiles} onChange={setVersionFiles} disabled={versionUploading} />
+              <FileUpload
+                files={versionFiles}
+                onChange={setVersionFiles}
+                disabled={versionUploading}
+              />
             </Field>
             <div className="flex justify-end">
               <PrimaryButton
@@ -350,7 +353,11 @@ export default function DocumentsPage() {
                       setVersions(await listDocumentVersions(versionDocument.id, accessToken));
                       await reload();
                     } catch (error) {
-                      window.alert(error instanceof Error ? error.message : "Unable to upload document version.");
+                      window.alert(
+                        error instanceof Error
+                          ? error.message
+                          : "Unable to upload document version.",
+                      );
                     } finally {
                       setVersionUploading(false);
                     }
@@ -383,7 +390,11 @@ export default function DocumentsPage() {
                 {canPerformAction("documents.download") && (
                   <button
                     className="text-xs text-primary disabled:opacity-40"
-                    disabled={version.scanStatus.toLowerCase() !== "clean" || !accessToken || !versionDocument}
+                    disabled={
+                      version.scanStatus.toLowerCase() !== "clean" ||
+                      !accessToken ||
+                      !versionDocument
+                    }
                     onClick={() => {
                       if (!versionDocument || !accessToken) return;
                       void downloadDocumentVersion(
@@ -392,7 +403,11 @@ export default function DocumentsPage() {
                         version.filename,
                         accessToken,
                       ).catch((error: unknown) =>
-                        window.alert(error instanceof Error ? error.message : "Unable to download document version."),
+                        window.alert(
+                          error instanceof Error
+                            ? error.message
+                            : "Unable to download document version.",
+                        ),
                       );
                     }}
                   >
@@ -403,9 +418,7 @@ export default function DocumentsPage() {
             ))}
           </div>
         ) : (
-          !versionsLoading && (
-            <p className="py-6 text-sm text-muted">No versions are available.</p>
-          )
+          !versionsLoading && <p className="py-6 text-sm text-muted">No versions are available.</p>
         )}
       </Modal>
     </Shell>

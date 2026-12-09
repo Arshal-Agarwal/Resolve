@@ -24,6 +24,7 @@ const createSchema = z.object({
     summary: z.string().max(10000).optional().default(""),
     priority: z.enum(priorities).optional().default("medium"),
     workflowId: uuid.nullable().optional(),
+    workflowApprovalReasons: z.record(uuid, z.string().trim().max(4000)).optional().default({}),
     ownerUserId: uuid.nullable().optional(),
     ...assignmentFields
 }).strict();

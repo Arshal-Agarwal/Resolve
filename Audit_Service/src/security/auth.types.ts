@@ -3,6 +3,7 @@ export interface AuthContext {
   tenantId: string;
   tokenId: string;
   principalId?: string;
+  accessToken?: string;
 }
 
 export interface JwtVerifier {
@@ -17,4 +18,5 @@ export interface TokenRevocationChecker {
 
 export interface AuditAuthorizationService {
   canReadAudit(auth: AuthContext): Promise<boolean>;
+  canReadCase(auth: AuthContext, caseId: string): Promise<boolean>;
 }
