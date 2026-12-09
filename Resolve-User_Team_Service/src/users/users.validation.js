@@ -19,6 +19,7 @@ const assignRoleSchema = z.object({
 const listQuerySchema = z.object({
   email: email.optional(),
   username: username.optional(),
+  q: z.string().trim().min(2).max(120).optional(),
   status: z.enum([...STATUSES, 'active', 'disabled']).optional(),
   teamId: uuid.optional(),
 }).passthrough();

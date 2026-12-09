@@ -100,23 +100,44 @@ async function findAssignmentTargets(organizationId, teamIds) {
   }));
 }
 
-async function listTeams({ organizationId, name, limit, offset, sortColumn, sortDirection }) {
+async function listTeams({ organizationId, name, q, limit, offset, sortColumn, sortDirection }) {
   const conditions = ["organization_id = $1", "status = 'ACTIVE'"];
   const params = [organizationId];
   if (name) {
     params.push(name);
     conditions.push(`name = $${params.length}`);
   }
+  if (q) {
+    const escaped = q.replace(/[\\%_]/g, '\\$&');
+    params.push(`%${escaped}%`);
+    const searchIndex = params.length;
+    conditions.push(
+      `(name ILIKE $${searchIndex} ESCAPE E'\\\\' OR description ILIKE $${searchIndex} ESCAPE E'\\\\')`,
+    );
+  }
   const where = conditions.join(' AND ');
+  const countParams = [...params];
+  let orderBy = `${sortColumn} ${sortDirection}`;
+  if (q) {
+    const rankQuery = q.replace(/[\\%_]/g, '\\$&').toLowerCase();
+    params.push(q.toLowerCase(), `${rankQuery}%`);
+    const exactIndex = params.length - 1;
+    const prefixIndex = params.length;
+    orderBy = `CASE
+        WHEN lower(name) = $${exactIndex} OR lower(description) = $${exactIndex} THEN 0
+        WHEN lower(name) LIKE $${prefixIndex} OR lower(description) LIKE $${prefixIndex} THEN 1
+        ELSE 2
+      END, ${sortColumn} ${sortDirection}`;
+  }
   const count = await pool.query(
     `SELECT COUNT(*)::int AS total FROM teams WHERE ${where}`,
-    params,
+    countParams,
   );
   const rows = await pool.query(
     `SELECT ${TEAM_COLUMNS}
      FROM teams
      WHERE ${where}
-     ORDER BY ${sortColumn} ${sortDirection}
+    ORDER BY ${orderBy}, id
      LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, limit, offset],
   );

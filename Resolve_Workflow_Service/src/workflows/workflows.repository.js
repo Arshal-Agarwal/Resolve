@@ -263,18 +263,30 @@ async function listWorkflows({ tenantId, status, q, page, size }) {
         filters.push(`status = $${values.length}`);
     }
     if (q) {
-        values.push(`%${q}%`);
-        filters.push(`(name ILIKE $${values.length} OR description ILIKE $${values.length})`);
+        values.push(`%${q.replace(/[\\%_]/g, "\\$&")}%`);
+        filters.push(`(name ILIKE $${values.length} ESCAPE E'\\\\' OR description ILIKE $${values.length} ESCAPE E'\\\\')`);
     }
     const where = filters.join(" AND ");
     const count = await pool.query(`SELECT count(*)::int AS total FROM workflows WHERE ${where}`, values);
+    let orderBy = "updated_at DESC, id";
+    if (q) {
+        const rankQuery = q.replace(/[\\%_]/g, "\\$&").toLowerCase();
+        values.push(q.toLowerCase(), `${rankQuery}%`);
+        const exactIndex = values.length - 1;
+        const prefixIndex = values.length;
+        orderBy = `CASE
+            WHEN lower(name) = $${exactIndex} OR lower(description) = $${exactIndex} THEN 0
+            WHEN lower(name) LIKE $${prefixIndex} OR lower(description) LIKE $${prefixIndex} THEN 1
+            ELSE 2
+          END, updated_at DESC, id`;
+    }
     values.push(size, page * size);
     const result = await pool.query(
         `SELECT id, name, description, status, revision, active_version, created_by,
                 updated_by, archived_at, created_at, updated_at
            FROM workflows
           WHERE ${where}
-          ORDER BY updated_at DESC, id
+           ORDER BY ${orderBy}
           LIMIT $${values.length - 1} OFFSET $${values.length}`,
         values
     );

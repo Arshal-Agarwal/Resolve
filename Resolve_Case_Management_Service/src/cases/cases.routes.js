@@ -21,6 +21,7 @@ const {
 const router = express.Router();
 
 router.post("/", authenticate, authorize("CASE_CREATE"), validateCreateCase, asyncHandler(controller.createCase));
+router.get("/summary", authenticate, authorize("CASE_READ"), asyncHandler(controller.getDashboardSummary));
 router.get("/", authenticate, authorize("CASE_READ"), validateListQuery, asyncHandler(controller.listCases));
 router.get("/:caseId/history", authenticate, authorize("CASE_READ"), validateCaseIdParam, validateHistoryQuery, asyncHandler(controller.listCaseHistory));
 router.get("/:caseId/status-history", authenticate, validateCaseIdParam, validateHistoryQuery, asyncHandler(controller.listStatusHistory));

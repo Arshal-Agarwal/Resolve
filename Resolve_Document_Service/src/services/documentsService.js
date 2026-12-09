@@ -429,7 +429,7 @@ async function archiveDocument({ tenantId, userId, documentId }) {
 }
 
 async function listLibraryBatch({
-    tenantId, afterCreatedAt, afterId, size, resourceType, resourceId, query, includeArchived
+    tenantId, afterCreatedAt, afterId, size, resourceType, resourceId, query, scanStatus, includeArchived
 }) {
     const result = await pool.query(
         `SELECT d.*
@@ -443,10 +443,11 @@ async function listLibraryBatch({
             ))
             AND ($5::text IS NULL OR d.filename ILIKE '%' || $5 || '%')
             AND ($6::timestamptz IS NULL OR (d.created_at, d.id) < ($6::timestamptz, $7::uuid))
+            AND ($8::text IS NULL OR d.scan_status = $8)
           ORDER BY d.created_at DESC, d.id DESC
-          LIMIT $8`,
+          LIMIT $9`,
         [tenantId, includeArchived, resourceType || null, resourceId || null,
-            query || null, afterCreatedAt || null, afterId || null, size]
+            query || null, afterCreatedAt || null, afterId || null, scanStatus || null, size]
     );
     const ids = result.rows.map((document) => document.id);
     const associationRows = ids.length ? await pool.query(

@@ -186,6 +186,7 @@ async function listUsers({
   organizationId,
   email,
   username,
+  q,
   status,
   teamId,
   limit,
@@ -202,6 +203,16 @@ async function listUsers({
   if (username) {
     params.push(username);
     conditions.push(`u.username = $${params.length}`);
+  }
+  if (q) {
+    const escaped = q.replace(/[\\%_]/g, '\\$&');
+    params.push(`%${escaped}%`);
+    const searchIndex = params.length;
+    conditions.push(
+      `(u.full_name ILIKE $${searchIndex} ESCAPE E'\\\\' OR
+        u.email ILIKE $${searchIndex} ESCAPE E'\\\\' OR
+        u.username ILIKE $${searchIndex} ESCAPE E'\\\\')`,
+    );
   }
   if (status === 'disabled') {
     conditions.push("u.status IN ('INACTIVE', 'SUSPENDED')");
@@ -227,15 +238,28 @@ async function listUsers({
     );
   }
   const where = conditions.join(' AND ');
+  const countParams = [...params];
+  let orderBy = `u.${sortColumn} ${sortDirection}`;
+  if (q) {
+    const rankQuery = q.replace(/[\\%_]/g, '\\$&').toLowerCase();
+    params.push(q.toLowerCase(), `${rankQuery}%`);
+    const exactIndex = params.length - 1;
+    const prefixIndex = params.length;
+    orderBy = `CASE
+        WHEN lower(u.full_name) = $${exactIndex} OR lower(u.email) = $${exactIndex} OR lower(u.username) = $${exactIndex} THEN 0
+        WHEN lower(u.full_name) LIKE $${prefixIndex} OR lower(u.email) LIKE $${prefixIndex} OR lower(u.username) LIKE $${prefixIndex} THEN 1
+        ELSE 2
+      END, u.${sortColumn} ${sortDirection}`;
+  }
   const count = await pool.query(
     `SELECT COUNT(*)::int AS total FROM users u WHERE ${where}`,
-    params,
+    countParams,
   );
   const rows = await pool.query(
     `${USER_SELECT}
      WHERE ${where}
-     ORDER BY u.${sortColumn} ${sortDirection}
-     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    ORDER BY ${orderBy}, u.id
+    LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, limit, offset],
   );
   return { rows: rows.rows.map(toPublicUser), totalElements: count.rows[0].total };

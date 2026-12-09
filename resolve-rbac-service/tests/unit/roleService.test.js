@@ -85,6 +85,49 @@ describe('RBAC role service', () => {
     );
   });
 
+  test('searches system and tenant roles with bounded pagination and tenant scope', async () => {
+    const roleRow = {
+      id: roleId,
+      name: 'Regional Reviewer',
+      description: 'Reviews assigned cases',
+      organization_id: organizationId,
+      is_system_role: false,
+      data_scopes: ['related'],
+    };
+    const pool = {
+      query: jest.fn(async (sql) => {
+        if (sql.includes('count(*)::int AS total')) return { rows: [{ total: 3 }] };
+        if (sql.includes('FROM roles')) return { rows: [roleRow] };
+        if (sql.includes('SELECT p.id, p.code FROM role_permissions')) return { rows: [] };
+        throw new Error(`Unexpected pool query: ${sql}`);
+      }),
+    };
+    getPool.mockReturnValue(pool);
+
+    const result = await roleService.searchRoles(organizationId, {
+      q: 'review',
+      page: 1,
+      size: 2,
+    });
+
+    expect(result).toMatchObject({
+      page: 1,
+      size: 2,
+      totalElements: 3,
+      totalPages: 2,
+    });
+    expect(result.content).toHaveLength(1);
+    expect(pool.query.mock.calls[0][1]).toEqual([organizationId, '%review%']);
+    expect(pool.query.mock.calls[1][1]).toEqual([
+      organizationId,
+      '%review%',
+      'review',
+      'review%',
+      2,
+      2,
+    ]);
+  });
+
   test("invalidates every assigned user's cache after a permission-ID edit", async () => {
     const { client } = createPool({
       code: 'CASE_UPDATE',

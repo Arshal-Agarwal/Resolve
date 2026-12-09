@@ -77,6 +77,38 @@ async function listRoles(organizationId) {
   return Promise.all(rows.map((role) => attachPermissions(pool, role)));
 }
 
+async function searchRoles(organizationId, { q, page, size }) {
+  const pool = getPool();
+  const pattern = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+  const prefix = `${q.replace(/[\\%_]/g, '\\$&')}%`;
+  const scope = '(organization_id IS NULL OR organization_id = $1)';
+  const count = await pool.query(
+    `SELECT count(*)::int AS total
+       FROM roles
+      WHERE ${scope} AND (name ILIKE $2 ESCAPE E'\\\\' OR description ILIKE $2 ESCAPE E'\\\\')`,
+    [organizationId, pattern],
+  );
+  const rows = await pool.query(
+    `SELECT *
+       FROM roles
+      WHERE ${scope} AND (name ILIKE $2 ESCAPE E'\\\\' OR description ILIKE $2 ESCAPE E'\\\\')
+      ORDER BY CASE
+          WHEN lower(name) = lower($3) OR lower(description) = lower($3) THEN 0
+          WHEN lower(name) LIKE lower($4) OR lower(description) LIKE lower($4) THEN 1
+          ELSE 2
+        END, name, id
+      LIMIT $5 OFFSET $6`,
+    [organizationId, pattern, q, prefix, size, page * size],
+  );
+  return {
+    content: await Promise.all(rows.rows.map((role) => attachPermissions(pool, role))),
+    page,
+    size,
+    totalElements: count.rows[0].total,
+    totalPages: Math.ceil(count.rows[0].total / size),
+  };
+}
+
 /**
  * GET /api/v1/rbac/roles/{id} - a custom role belonging to a different
  * tenant is treated identically to a nonexistent role (anti-enumeration,
@@ -342,4 +374,12 @@ async function deleteRole(organizationId, roleId) {
   await permissionCache.invalidateMany(organizationId, affectedUserIds);
 }
 
-module.exports = { listRoles, getRoleById, resolveAssignmentRoleReferences, createRole, updateRole, deleteRole };
+module.exports = {
+  listRoles,
+  searchRoles,
+  getRoleById,
+  resolveAssignmentRoleReferences,
+  createRole,
+  updateRole,
+  deleteRole,
+};

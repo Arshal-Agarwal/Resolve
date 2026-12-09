@@ -34,6 +34,7 @@ router.param("versionNumber", (req, res, next, value) => {
 });
 
 router.post("/", upload.single("file"), controller.uploadDocument);
+router.get("/summary", controller.getDashboardSummary);
 router.get("/", controller.listDocuments);
 router.get("/:documentId/download", controller.downloadDocument);
 router.get("/:documentId/preview", controller.previewDocument);

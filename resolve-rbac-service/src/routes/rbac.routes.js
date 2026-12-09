@@ -12,6 +12,7 @@ router.use(authenticate);
 router.get('/permissions', requirePermission('ROLE_READ'), controller.listPermissions);
 
 router.get('/roles', requirePermission('ROLE_READ'), controller.listRoles);
+router.get('/roles/search', requirePermission('ROLE_READ'), controller.searchRoles);
 router.post(
   '/roles',
   requirePermission('ROLE_MANAGE'),

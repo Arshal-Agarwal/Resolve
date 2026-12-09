@@ -11,6 +11,7 @@ process.env.INTERNAL_JWT_SECRET = process.env.INTERNAL_JWT_SECRET || "test-inter
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createRuntimeController } = require("../src/runtime/runtime.controller");
+const { HttpError } = require("../src/errors/HttpError");
 
 const caseId = "11111111-1111-4111-8111-111111111111";
 const workflowId = "22222222-2222-4222-8222-222222222222";
@@ -241,4 +242,70 @@ test("role-based approval decisions check current RBAC role membership", async (
     await controller.rejectApproval(req, res);
     assert.equal(membershipChecked, true);
     assert.equal(res.body.status, "rejected");
+});
+
+test("global task search filters unauthorized cases before paging and totals", async () => {
+    const hiddenCaseId = "99999999-9999-4999-8999-999999999999";
+    const tasks = [
+        { id: "task-1", caseId },
+        { id: "task-2", caseId },
+        { id: "task-hidden", caseId: hiddenCaseId },
+        { id: "task-3", caseId: otherWorkflowId }
+    ];
+    const controller = createRuntimeController({
+        authorizeCaseRecord: async (_req, requestedCaseId) => {
+            if (requestedCaseId === hiddenCaseId) {
+                throw new HttpError(404, "CASE_NOT_FOUND", "Case not found");
+            }
+            return { id: requestedCaseId };
+        },
+        repository: {
+            async countSearchTaskCandidates() { return tasks.length; },
+            async searchTaskBatch() { return tasks; }
+        }
+    });
+    const req = {
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        permissions: ["CASE_READ"],
+        validatedQuery: { q: "review", page: 0, size: 2 }
+    };
+
+    const res = response();
+    await controller.searchTasks(req, res);
+    assert.deepEqual(res.body.content.map((task) => task.id), ["task-1", "task-2"]);
+    assert.equal(res.body.totalElements, 3);
+    assert.equal(res.body.totalPages, 2);
+
+    req.validatedQuery.page = 1;
+    const secondPage = response();
+    await controller.searchTasks(req, secondPage);
+    assert.deepEqual(secondPage.body.content.map((task) => task.id), ["task-3"]);
+    assert.equal(secondPage.body.totalElements, 3);
+});
+
+test("approval summary counts only visible cases", async () => {
+    const hiddenCaseId = "99999999-9999-4999-8999-999999999999";
+    const controller = createRuntimeController({
+        authorizeCaseRecord: async (_req, requestedCaseId) => {
+            if (requestedCaseId === hiddenCaseId) {
+                throw new HttpError(404, "CASE_NOT_FOUND", "Case not found");
+            }
+            return { id: requestedCaseId };
+        },
+        repository: {
+            async countPendingApprovalsByCase() {
+                return [
+                    { caseId, total: 2 },
+                    { caseId: hiddenCaseId, total: 50 }
+                ];
+            }
+        }
+    });
+    const req = {
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        permissions: ["CASE_READ"]
+    };
+    const res = response();
+    await controller.approvalSummary(req, res);
+    assert.deepEqual(res.body, { pending: 2 });
 });

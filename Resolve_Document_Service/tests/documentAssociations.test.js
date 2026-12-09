@@ -140,6 +140,40 @@ describe("generic document associations", () => {
         assert.equal(parseAssociation({ resourceType: "comment", resourceId: caseId }).success, false);
         assert.equal(parseLibraryQuery({ resourceType: "case" }).success, false);
         assert.equal(parseLibraryQuery({ resourceType: "case", resourceId: caseId }).success, true);
+        assert.equal(parseLibraryQuery({ scanStatus: "PENDING" }).success, true);
+        assert.equal(parseLibraryQuery({ scanStatus: "UNKNOWN" }).success, false);
+    });
+
+    it("summarizes only documents with caller-visible associations", async () => {
+        const hiddenCaseId = "66666666-6666-4666-8666-666666666666";
+        const controller = createController({
+            authorization: allowedAuthorization({
+                async authorizeResource(_req, _permission, _resourceType, resourceId) {
+                    return { allowed: resourceId !== hiddenCaseId };
+                }
+            }),
+            documents: documentService({
+                async listLibraryBatch() {
+                    return [
+                        {
+                            document: { id: documentId, created_at: new Date(), scan_status: "PENDING" },
+                            associations: [{ resource_type: "case", resource_id: caseId }]
+                        },
+                        {
+                            document: { id: "77777777-7777-4777-8777-777777777777", created_at: new Date(), scan_status: "INFECTED" },
+                            associations: [{ resource_type: "case", resource_id: hiddenCaseId }]
+                        }
+                    ];
+                }
+            })
+        });
+
+        const res = response();
+        await controller.getDashboardSummary(request(), res);
+        assert.deepEqual(res.body, {
+            total: 1,
+            byScanStatus: { pending: 1, scanning: 0, clean: 0, infected: 0, failed: 0 }
+        });
     });
 
     it("uploads documents to every supported association context with an idempotency fingerprint", async () => {

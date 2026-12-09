@@ -21,6 +21,26 @@ async function listRoles(req, res, next) {
   }
 }
 
+async function searchRoles(req, res, next) {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const page = req.query.page === undefined ? 0 : Number(req.query.page);
+    const size = req.query.size === undefined ? 20 : Number(req.query.size);
+    if (q.length < 2 || q.length > 120 || !Number.isSafeInteger(page) || page < 0 ||
+        !Number.isSafeInteger(size) || size < 1 || size > 100) {
+      return res.status(400).json({
+        status: 400,
+        code: 'ROLE_SEARCH_INVALID',
+        message: 'q must contain 2 to 120 characters and pagination values must be valid',
+      });
+    }
+    const result = await roleService.searchRoles(req.auth.tenantId, { q, page, size });
+    return res.status(200).json(result);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function createRole(req, res, next) {
   try {
     const role = await roleService.createRole(req.auth.tenantId, req.body, req.auth.sub);
@@ -131,6 +151,7 @@ async function getUserPermissions(req, res, next) {
 module.exports = {
   listPermissions,
   listRoles,
+  searchRoles,
   createRole,
   getRole,
   updateRole,

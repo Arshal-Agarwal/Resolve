@@ -14,6 +14,10 @@ const patchTeamSchema = z.object(teamFields)
   .strict()
   .refine((value) => Object.keys(value).length > 0, 'At least one field must be provided');
 const addMemberSchema = z.object({ userId: uuidSchema }).strict();
+const listTeamsQuerySchema = z.object({
+  q: z.string().trim().min(2).max(120).optional(),
+  name: z.string().trim().max(255).optional(),
+}).passthrough();
 
 function errors(err) {
   return err.issues.map((issue) => ({
@@ -48,6 +52,15 @@ function validateAddMember(req, res, next) {
   return validate(addMemberSchema, req, next);
 }
 
+function validateListTeamsQuery(req, res, next) {
+  const parsed = listTeamsQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    return next(new HttpError(400, 'TEAM_VALIDATION_ERROR', 'Team query is invalid', errors(parsed.error)));
+  }
+  req.validatedQuery = parsed.data;
+  return next();
+}
+
 function validateTeamIdParam(req, res, next) {
   if (!uuidSchema.safeParse(req.params.id).success) {
     return next(new HttpError(404, 'TEAM_NOT_FOUND', 'Team not found'));
@@ -66,6 +79,7 @@ module.exports = {
   validateCreateTeam,
   validatePatchTeam,
   validateAddMember,
+  validateListTeamsQuery,
   validateTeamIdParam,
   validateMemberUserIdParam,
 };

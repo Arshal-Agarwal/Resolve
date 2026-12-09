@@ -63,7 +63,7 @@ const listQuerySchema = z.object({
     page: z.coerce.number().int().min(0).default(0),
     size: z.coerce.number().int().min(1).max(100).default(20),
     status: z.enum(["draft", "active", "archived"]).optional(),
-    q: z.string().trim().max(200).optional()
+    q: z.string().trim().min(2).max(120).optional()
 }).strict();
 
 function validationErrors(error) {

@@ -1,9 +1,14 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { Crumb, Shell } from "@/components/Shell";
 import { Tag } from "@/components/bits";
-import { countNodes, statusLabel, timeAgo, useResolve, type CaseRecord } from "@/lib/resolve-store";
-import { useAuthorization } from "@/auth/context/AuthContext";
+import { statusLabel, timeAgo } from "@/lib/resolve-store";
+import { useAuth } from "@/lib/auth-context";
+import {
+  getDashboardSummary,
+  type DashboardCaseStatus,
+  type DashboardSummary,
+} from "@/services/dashboardService";
 
 export const Route = createFileRoute("/app")({
   head: () => ({
@@ -49,7 +54,7 @@ function StatCard({
   );
 }
 
-function StatusBadge({ status }: { status: CaseRecord["status"] }) {
+function StatusBadge({ status }: { status: DashboardCaseStatus }) {
   const tones: Record<string, "primary" | "warn" | "danger" | "success"> = {
     open: "primary",
     in_review: "warn",
@@ -60,86 +65,74 @@ function StatusBadge({ status }: { status: CaseRecord["status"] }) {
 }
 
 function DashboardPage() {
-  const {
-    workflows,
-    cases,
-    auditEvents,
-    approvals,
-    users,
-    teams,
-    documents,
-    notifications,
-    organizations,
-    selectedOrganizationId,
-    serviceStatuses,
-    ready,
-  } = useResolve();
-  const {
-    currentUser,
-    hasRole,
-    canAccessCase,
-    canAccessWorkflow,
-    canAccessApproval,
-    canAccessDocument,
-  } = useAuthorization();
-  void useNavigate();
+  const { accessToken, status } = useAuth();
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (status !== "authenticated" || !accessToken) {
+      setLoading(false);
+      setSummary(null);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+    getDashboardSummary(accessToken, controller.signal)
+      .then(setSummary)
+      .catch((requestError: unknown) => {
+        if (controller.signal.aborted) return;
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : "Dashboard information could not be loaded.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [accessToken, status]);
 
-  if (!ready) return null;
+  if (status === "checking" || loading) {
+    return (
+      <Shell breadcrumb={<Crumb parts={["Workspace", "Dashboard"]} />}>
+        <div className="px-6 py-6 text-sm text-muted" role="status">Loading dashboard...</div>
+      </Shell>
+    );
+  }
+  if (status !== "authenticated") return null;
 
-  const accessibleCases = cases.filter((caseRecord) => canAccessCase(caseRecord.id));
-  const accessibleWorkflows = workflows.filter((workflow) => canAccessWorkflow(workflow.id));
-  const accessibleApprovals = approvals.filter((approval) => canAccessApproval(approval.id));
-  const accessibleDocuments = documents.filter((document) => canAccessDocument(document.id));
-  const accessibleUsers = users.filter(
-    (user) =>
-      hasRole("role-platform-admin") ||
-      !currentUser?.organizationId ||
-      user.organizationId === currentUser.organizationId,
-  );
-  const dashboardCases = accessibleCases;
-
-  const openCases = dashboardCases.filter((c) => c.status === "open").length;
-  const reviewCases = dashboardCases.filter((c) => c.status === "in_review").length;
-  const blockedCases = dashboardCases.filter((c) => c.status === "blocked").length;
-  const resolvedCases = dashboardCases.filter((c) => c.status === "resolved").length;
-  const pendingApprovals = accessibleApprovals.filter((a) => a.status === "pending").length;
-  const activeWorkflows = accessibleWorkflows.filter((w) => w.status === "active").length;
-  const activeUsers = accessibleUsers.filter((user) => user.status === "active").length;
-  const unreadNotifications = notifications.filter(
-    (notification) =>
-      !notification.isRead &&
-      (!notification.relatedResourceId ||
-        canAccessCase(notification.relatedResourceId) ||
-        canAccessApproval(notification.relatedResourceId)),
-  ).length;
-  const pendingDocuments = accessibleDocuments.filter(
-    (document) => document.scanStatus === "pending",
-  ).length;
-  const selectedOrganization =
-    organizations.find((organization) => organization.id === selectedOrganizationId) ??
-    organizations[0];
+  const cases = summary?.cases ?? null;
+  const openCases = cases?.byStatus.open ?? null;
+  const reviewCases = cases?.byStatus.in_review ?? null;
+  const blockedCases = cases?.byStatus.blocked ?? null;
+  const resolvedCases = cases?.byStatus.resolved ?? null;
+  const pendingApprovals = summary?.pendingApprovals ?? null;
+  const activeWorkflows = summary?.activeWorkflows ?? null;
+  const activeUsers = summary?.activeUsers ?? null;
+  const teams = summary?.teams ?? null;
+  const unreadNotifications = summary?.unreadNotifications ?? null;
+  const documents = summary?.documents.total ?? null;
+  const pendingDocuments = summary?.documents.byScanStatus.pending ?? null;
+  const recentActivity = summary?.recentActivity ?? [];
+  const recentCases = cases?.recent ?? [];
 
   // status breakdown for the mini bar chart
   const statusData = [
-    { label: "Open", count: openCases, color: "bg-primary" },
-    { label: "In Review", count: reviewCases, color: "bg-warn" },
-    { label: "Blocked", count: blockedCases, color: "bg-danger" },
-    { label: "Resolved", count: resolvedCases, color: "bg-success" },
+    { label: "Open", count: openCases ?? 0, color: "bg-primary" },
+    { label: "In Review", count: reviewCases ?? 0, color: "bg-warn" },
+    { label: "Blocked", count: blockedCases ?? 0, color: "bg-danger" },
+    { label: "Resolved", count: resolvedCases ?? 0, color: "bg-success" },
   ];
   const totalStatus = statusData.reduce((s, d) => s + d.count, 0) || 1;
 
-  // priority breakdown
-  const highP = dashboardCases.filter((c) => c.priority === "high").length;
-  const medP = dashboardCases.filter((c) => c.priority === "medium").length;
-  const lowP = dashboardCases.filter((c) => c.priority === "low").length;
-
-  const recentActivity = [...auditEvents]
-    .filter((event) => !event.caseId || canAccessCase(event.caseId))
-    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
-    .slice(0, 8);
-  const recentCases = [...dashboardCases]
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .slice(0, 5);
+  const highP = cases?.byPriority.high ?? null;
+  const medP = cases?.byPriority.medium ?? null;
+  const lowP = cases?.byPriority.low ?? null;
+  const unavailableSources = summary?.sources.filter((source) => source.status !== "available") ?? [];
+  const unhealthyServices =
+    summary?.services.services.filter((service) => service.status !== "operational") ?? [];
 
   return (
     <Shell breadcrumb={<Crumb parts={["Workspace", "Dashboard"]} />}>
@@ -152,16 +145,19 @@ function DashboardPage() {
                 Operations overview across Resolve workflows, cases and identity.
               </p>
             </div>
-            <div className="rounded-lg border border-border bg-surface px-3 py-2 text-right">
-              <p className="font-mono text-[9px] uppercase tracking-[0.15em] text-muted">
-                Tenant context
-              </p>
-              <p className="mt-0.5 text-xs font-semibold">
-                {selectedOrganization?.name ?? "Unselected"}
-              </p>
-            </div>
           </div>
         </div>
+
+        {error && (
+          <div className="mt-4 rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
+            {error}
+          </div>
+        )}
+        {summary && (!summary.complete || unavailableSources.length > 0 || unhealthyServices.length > 0) && (
+          <div className="mt-4 rounded-lg border border-warn/30 bg-warn/5 px-4 py-3 text-sm text-warn" role="status">
+            Some dashboard information is unavailable or restricted. Counts are not shown as zero when a source cannot be reached.
+          </div>
+        )}
 
         {/* Stat cards */}
         <div
@@ -170,56 +166,56 @@ function DashboardPage() {
         >
           <StatCard
             label="Total cases"
-            value={dashboardCases.length}
-            sublabel={`${activeWorkflows} active workflows`}
+            value={cases?.total ?? "—"}
+            sublabel={`${activeWorkflows ?? "—"} active workflows`}
             tone="primary"
             delay={40}
           />
           <StatCard
             label="Open"
-            value={openCases}
-            sublabel={`${reviewCases} in review`}
+            value={openCases ?? "—"}
+            sublabel={`${reviewCases ?? "—"} in review`}
             tone="warn"
             delay={80}
           />
           <StatCard
             label="Blocked"
-            value={blockedCases}
-            sublabel={`${pendingApprovals} pending approvals`}
+            value={blockedCases ?? "—"}
+            sublabel={`${pendingApprovals ?? "—"} pending approvals`}
             tone="danger"
             delay={120}
           />
           <StatCard
             label="Resolved"
-            value={resolvedCases}
-            sublabel="Completed this period"
+            value={resolvedCases ?? "—"}
+            sublabel="Total resolved cases"
             tone="success"
             delay={160}
           />
           <StatCard
             label="Active users"
-            value={activeUsers}
-            sublabel={`${teams.length} teams`}
+            value={activeUsers ?? "—"}
+            sublabel={`${teams ?? "—"} teams`}
             tone="primary"
             delay={200}
           />
           <StatCard
             label="Approvals"
-            value={pendingApprovals}
+            value={pendingApprovals ?? "—"}
             sublabel="Pending decisions"
             tone="warn"
             delay={240}
           />
           <StatCard
             label="Documents"
-            value={accessibleDocuments.length}
-            sublabel={`${pendingDocuments} awaiting scan`}
+            value={documents ?? "—"}
+            sublabel={`${pendingDocuments ?? "—"} awaiting scan`}
             tone="success"
             delay={280}
           />
           <StatCard
             label="Notifications"
-            value={unreadNotifications}
+            value={unreadNotifications ?? "—"}
             sublabel="Unread"
             tone="danger"
             delay={320}
@@ -236,7 +232,7 @@ function DashboardPage() {
               <span className="size-1.5 rounded-full bg-primary animate-pulse" /> Cases by Status
             </div>
             <div className="space-y-3">
-              {statusData.map((s) => (
+              {cases ? statusData.map((s) => (
                 <div key={s.label}>
                   <div className="flex items-center justify-between text-xs mb-1">
                     <span className="font-medium">{s.label}</span>
@@ -249,7 +245,7 @@ function DashboardPage() {
                     />
                   </div>
                 </div>
-              ))}
+              )) : <p className="text-sm text-muted">Case status data is unavailable.</p>}
             </div>
           </div>
 
@@ -263,21 +259,21 @@ function DashboardPage() {
             </div>
             <div className="flex items-center gap-6 justify-center py-2">
               <div className="text-center">
-                <p className="text-3xl font-bold text-danger">{highP}</p>
+                <p className="text-3xl font-bold text-danger">{highP ?? "—"}</p>
                 <p className="text-[10px] font-mono uppercase tracking-wider text-muted mt-1">
                   High
                 </p>
               </div>
               <div className="w-px h-12 bg-border" />
               <div className="text-center">
-                <p className="text-3xl font-bold text-warn">{medP}</p>
+                <p className="text-3xl font-bold text-warn">{medP ?? "—"}</p>
                 <p className="text-[10px] font-mono uppercase tracking-wider text-muted mt-1">
                   Medium
                 </p>
               </div>
               <div className="w-px h-12 bg-border" />
               <div className="text-center">
-                <p className="text-3xl font-bold text-muted">{lowP}</p>
+                <p className="text-3xl font-bold text-muted">{lowP ?? "—"}</p>
                 <p className="text-[10px] font-mono uppercase tracking-wider text-muted mt-1">
                   Low
                 </p>
@@ -286,12 +282,12 @@ function DashboardPage() {
             <div className="flex items-center gap-1 mt-3">
               <div
                 className="h-1.5 flex-1 rounded-l-full bg-danger"
-                style={{ flex: highP || 0.001 }}
+                style={{ flex: highP ?? 0.001 }}
               />
-              <div className="h-1.5 flex-1 rounded-none bg-warn" style={{ flex: medP || 0.001 }} />
+              <div className="h-1.5 flex-1 rounded-none bg-warn" style={{ flex: medP ?? 0.001 }} />
               <div
                 className="h-1.5 flex-1 rounded-r-full bg-muted/40"
-                style={{ flex: lowP || 0.001 }}
+                style={{ flex: lowP ?? 0.001 }}
               />
             </div>
           </div>
@@ -305,19 +301,13 @@ function DashboardPage() {
             <div className="mb-3 flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.15em] text-muted">
               <span className="size-1.5 animate-pulse rounded-full bg-success" /> Identity & Access
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <div>
-                <p className="text-xl font-bold">
-                  {hasRole("role-platform-admin") ? organizations.length : 1}
-                </p>
-                <p className="text-[10px] text-muted">Tenants</p>
-              </div>
-              <div>
-                <p className="text-xl font-bold">{accessibleUsers.length}</p>
+                <p className="text-xl font-bold">{activeUsers ?? "—"}</p>
                 <p className="text-[10px] text-muted">Users</p>
               </div>
               <div>
-                <p className="text-xl font-bold">{teams.length}</p>
+                <p className="text-xl font-bold">{teams ?? "—"}</p>
                 <p className="text-[10px] text-muted">Teams</p>
               </div>
             </div>
@@ -332,7 +322,7 @@ function DashboardPage() {
             </div>
             <div className="flex items-end justify-between">
               <div>
-                <p className="text-3xl font-bold text-primary">{auditEvents.length}</p>
+                <p className="text-3xl font-bold text-primary">{summary?.auditEventCount ?? "—"}</p>
                 <p className="mt-0.5 text-[10px] text-muted">Recorded events</p>
               </div>
               <Link to="/cases" className="text-xs font-medium text-primary">
@@ -349,12 +339,14 @@ function DashboardPage() {
               <span className="size-1.5 animate-pulse rounded-full bg-warn" /> Service state
             </div>
             <div className="space-y-1.5">
-              {serviceStatuses.slice(0, 4).map((service) => (
+              {summary?.services.services.map((service) => (
                 <div key={service.name} className="flex items-center gap-2 text-xs">
                   <span
                     className={`size-1.5 rounded-full ${service.status === "operational" ? "bg-success" : service.status === "degraded" ? "bg-warn" : "bg-danger"}`}
                   />
-                  <span className="min-w-0 flex-1 truncate">{service.name}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {service.name.replace(/([A-Z])/g, " $1")}
+                  </span>
                   <span className="font-mono text-[9px] uppercase text-muted">
                     {service.status}
                   </span>
@@ -382,7 +374,7 @@ function DashboardPage() {
                 >
                   <div className="size-6 rounded-full bg-foreground/5 grid place-items-center shrink-0 mt-0.5">
                     <span className="text-[10px] font-bold text-muted">
-                      {ae.actor
+                      {(ae.actorId || "system")
                         .split(" ")
                         .map((w) => w[0])
                         .join("")
@@ -391,7 +383,7 @@ function DashboardPage() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm">
-                      <span className="font-medium">{ae.actor}</span>{" "}
+                      <span className="font-medium">{ae.actorId || "System"}</span>{" "}
                       <span className="text-muted">{ae.action.toLowerCase()}</span>
                     </p>
                     <p className="text-[11px] text-muted truncate">{ae.details}</p>
@@ -401,6 +393,12 @@ function DashboardPage() {
                   </span>
                 </div>
               ))}
+              {summary?.recentActivity === null && (
+                <p className="py-4 text-sm text-muted">Activity is unavailable.</p>
+              )}
+              {summary?.recentActivity?.length === 0 && (
+                <p className="py-4 text-sm text-muted">No recent activity.</p>
+              )}
             </div>
           </div>
 
@@ -414,7 +412,6 @@ function DashboardPage() {
             </div>
             <div className="space-y-0">
               {recentCases.map((c) => {
-                const wf = workflows.find((w) => w.id === c.workflowId);
                 return (
                   <Link
                     key={c.id}
@@ -426,13 +423,19 @@ function DashboardPage() {
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium truncate">{c.title}</p>
                       <p className="text-[11px] text-muted">
-                        {wf?.name || "Deleted"} · {c.owner}
+                        {c.workflowId ? `Workflow ${c.workflowId.slice(0, 8)}` : "No linked workflow"}
                       </p>
                     </div>
                     <StatusBadge status={c.status} />
                   </Link>
                 );
               })}
+              {summary?.cases === null && (
+                <p className="py-4 text-sm text-muted">Recent cases are unavailable.</p>
+              )}
+              {summary?.cases && summary.cases.recent.length === 0 && (
+                <p className="py-4 text-sm text-muted">No accessible cases.</p>
+              )}
             </div>
           </div>
         </div>

@@ -234,7 +234,7 @@ function createDocumentsController({
             validationError(req, res, issue.path.join(".") || "query", "INVALID", issue.message);
             return;
         }
-        const { page, size, q, includeArchived } = query.data;
+        const { page, size, q, scanStatus, includeArchived } = query.data;
         const resourceType = req.params.caseId ? "case" : query.data.resourceType;
         const resourceId = req.params.caseId ? req.params.caseId : query.data.resourceId;
         const permissionDecision = await authorization.authorizeDocumentPermission(req, "DOCUMENT_READ");
@@ -264,6 +264,7 @@ function createDocumentsController({
                 resourceType,
                 resourceId,
                 query: q,
+                scanStatus,
                 includeArchived
             });
             for (const candidate of batch) {
@@ -296,6 +297,53 @@ function createDocumentsController({
             totalElements: authorizedCount,
             totalPages: Math.ceil(authorizedCount / size)
         });
+    }
+
+    async function getDashboardSummary(req, res) {
+        const permissionDecision = await authorization.authorizeDocumentPermission(req, "DOCUMENT_READ");
+        if (!permissionDecision.allowed) {
+            sendDecisionError(req, res, permissionDecision);
+            return;
+        }
+
+        const summary = {
+            total: 0,
+            byScanStatus: { pending: 0, scanning: 0, clean: 0, infected: 0, failed: 0 }
+        };
+        let cursor = null;
+        let batch;
+        do {
+            batch = await documents.listLibraryBatch({
+                tenantId: req.user.tenantId,
+                afterCreatedAt: cursor && cursor.createdAt,
+                afterId: cursor && cursor.id,
+                size: 100,
+                includeArchived: false
+            });
+            for (const candidate of batch) {
+                let visible = false;
+                for (const association of candidate.associations) {
+                    const decision = await authorizeAssociationResource(req, "DOCUMENT_READ", association);
+                    if (decision.allowed) {
+                        visible = true;
+                        break;
+                    }
+                }
+                if (!visible) continue;
+                const status = candidate.document.scan_status.toLowerCase();
+                if (!Object.hasOwn(summary.byScanStatus, status)) {
+                    throw new AppError(502, "DOCUMENT_SCAN_STATUS_INVALID", "Document scan state is invalid");
+                }
+                summary.total += 1;
+                summary.byScanStatus[status] += 1;
+            }
+            if (batch.length) {
+                const last = batch[batch.length - 1].document;
+                cursor = { createdAt: last.created_at, id: last.id };
+            }
+        } while (batch.length === 100);
+
+        return res.status(200).json(summary);
     }
 
     async function getDocument(req, res) {
@@ -511,6 +559,7 @@ function createDocumentsController({
     return {
         uploadDocument,
         listDocuments,
+        getDashboardSummary,
         getDocument,
         listAssociations,
         addAssociation,

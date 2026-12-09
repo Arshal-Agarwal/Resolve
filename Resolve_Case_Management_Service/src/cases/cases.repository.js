@@ -116,12 +116,24 @@ async function countCandidates({ tenantId, filters }) {
 
 async function listCandidateBatch({ tenantId, filters, sort, sortDirection, limit, offset }) {
     const { clauses, values } = buildFilters(tenantId, filters);
+    let orderBy = `${getSortColumn(sort)} ${sortDirection.toUpperCase()}, id ASC`;
+    if (filters.q) {
+        const rankQuery = filters.q.replace(/[\\%_]/g, "\\$&").toLowerCase();
+        values.push(filters.q.toLowerCase(), `${rankQuery}%`);
+        const exactIndex = values.length - 1;
+        const prefixIndex = values.length;
+        orderBy = `CASE
+            WHEN lower(case_ref) = $${exactIndex} OR lower(title) = $${exactIndex} OR lower(summary) = $${exactIndex} THEN 0
+            WHEN lower(case_ref) LIKE $${prefixIndex} OR lower(title) LIKE $${prefixIndex} OR lower(summary) LIKE $${prefixIndex} THEN 1
+            ELSE 2
+          END, ${getSortColumn(sort)} ${sortDirection.toUpperCase()}, id ASC`;
+    }
     values.push(limit, offset);
     const result = await pool.query(
         `SELECT ${CASE_COLUMNS}
          FROM cases
          WHERE ${clauses.join(" AND ")}
-         ORDER BY ${getSortColumn(sort)} ${sortDirection.toUpperCase()}, id ASC
+         ORDER BY ${orderBy}
          LIMIT $${values.length - 1} OFFSET $${values.length}`,
         values
     );

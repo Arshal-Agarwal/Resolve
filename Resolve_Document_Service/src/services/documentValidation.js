@@ -15,6 +15,7 @@ const libraryQuerySchema = z.object({
     resourceType: z.enum(resourceTypes).optional(),
     resourceId: uuid.optional(),
     q: z.string().trim().max(200).optional(),
+    scanStatus: z.enum(["PENDING", "SCANNING", "CLEAN", "INFECTED", "FAILED"]).optional(),
     includeArchived: z.enum(["true", "false"]).default("false").transform((value) => value === "true")
 }).strict().refine(
     (query) => Boolean(query.resourceType) === Boolean(query.resourceId),

@@ -70,6 +70,7 @@ async function listUsers(req, res) {
     organizationId: req.organizationId,
     email: req.validatedQuery.email,
     username: req.validatedQuery.username,
+    q: req.validatedQuery.q,
     status: req.validatedQuery.status,
     teamId: req.validatedQuery.teamId,
     limit: pagination.size,

@@ -610,6 +610,18 @@ async function listApprovals({ tenantId, caseId, page, size, status }) {
     });
 }
 
+async function countPendingApprovalsByCase(tenantId) {
+    const result = await pool.query(
+        `SELECT case_id, count(*)::int AS total
+           FROM runtime_approvals
+          WHERE tenant_id = $1 AND status = 'pending'
+            AND (expires_at IS NULL OR expires_at > now())
+          GROUP BY case_id`,
+        [tenantId]
+    );
+    return result.rows.map((row) => ({ caseId: row.case_id, total: row.total }));
+}
+
 async function createApproval({
     tenantId, caseId, actorId, input, requestId, traceId
 }) {
@@ -1118,6 +1130,67 @@ async function listTasks({ tenantId, caseId, page, size, status }) {
     };
 }
 
+async function countSearchTaskCandidates({ tenantId, q, status }) {
+    const values = [tenantId, `%${q.replace(/[\\%_]/g, '\\$&')}%`];
+    const filters = [
+        "tenant_id = $1",
+        "(title ILIKE $2 ESCAPE E'\\\\' OR description ILIKE $2 ESCAPE E'\\\\')"
+    ];
+    if (status) {
+        values.push(status);
+        filters.push(`status = $${values.length}`);
+    }
+    const result = await pool.query(
+        `SELECT count(*)::int AS total FROM runtime_tasks WHERE ${filters.join(" AND ")}`,
+        values
+    );
+    return result.rows[0].total;
+}
+
+async function searchTaskBatch({ tenantId, q, status, limit, offset }) {
+    const values = [tenantId, `%${q.replace(/[\\%_]/g, '\\$&')}%`];
+    const filters = [
+        "tenant_id = $1",
+        "(title ILIKE $2 ESCAPE E'\\\\' OR description ILIKE $2 ESCAPE E'\\\\')"
+    ];
+    if (status) {
+        values.push(status);
+        filters.push(`status = $${values.length}`);
+    }
+    const rankQuery = q.replace(/[\\%_]/g, '\\$&').toLowerCase();
+    values.push(q.toLowerCase(), `${rankQuery}%`);
+    const exactIndex = values.length - 1;
+    const prefixIndex = values.length;
+    values.push(limit, offset);
+    const result = await pool.query(
+        `SELECT id, tenant_id, case_id, workflow_instance_id, workflow_id, workflow_version,
+                stage_id, template_node_id, title, description, status, priority,
+                assignee_user_id, assignee_team_id, due_at, required_for_stage,
+                created_by, completed_at, cancelled_at, created_at, updated_at
+           FROM runtime_tasks
+          WHERE ${filters.join(" AND ")}
+          ORDER BY CASE
+                WHEN lower(title) = $${exactIndex} OR lower(description) = $${exactIndex} THEN 0
+                WHEN lower(title) LIKE $${prefixIndex} OR lower(description) LIKE $${prefixIndex} THEN 1
+              ELSE 2
+            END, updated_at DESC, id
+          LIMIT $${values.length - 1} OFFSET $${values.length}`,
+        values
+    );
+    const taskIds = result.rows.map((row) => row.id);
+    const dependenciesResult = taskIds.length ? await pool.query(
+        `SELECT task_id, depends_on_task_id
+           FROM task_dependencies
+          WHERE tenant_id = $1 AND task_id = ANY($2::uuid[])`,
+        [tenantId, taskIds]
+    ) : { rows: [] };
+    const dependenciesByTask = new Map(taskIds.map((id) => [id, []]));
+    for (const dependency of dependenciesResult.rows) {
+        dependenciesByTask.get(dependency.task_id).push(dependency.depends_on_task_id);
+    }
+    return result.rows.map((row) => mapTask(row, dependenciesByTask.get(row.id)));
+}
+
 async function updateTask({ tenantId, taskId, changes }) {
     return withTransaction(async (db) => {
         const current = await lockTaskForCase(db, tenantId, taskId);
@@ -1279,11 +1352,14 @@ module.exports = {
     getApproval,
     getApprovalReference,
     listApprovals,
+    countPendingApprovalsByCase,
     decideApproval,
     advanceWorkflowStage,
     createTask,
     getTask,
     listTasks,
+    countSearchTaskCandidates,
+    searchTaskBatch,
     updateTask,
     completeTask,
     deleteTask

@@ -36,6 +36,7 @@ router.get(
     approvalValidation.validateListApprovals,
     asyncHandler(controller.listApprovals)
 );
+router.get("/approvals/summary", authorize("APPROVAL_READ"), asyncHandler(controller.approvalSummary));
 router.post(
     "/cases/:caseId/approvals",
     authorize("APPROVAL_REQUEST"),
@@ -66,6 +67,7 @@ router.post(
     asyncHandler(controller.rejectApproval)
 );
 
+router.get("/tasks/search", authorize("TASK_READ"), validation.validateTaskSearchQuery, asyncHandler(controller.searchTasks));
 router.get("/tasks", authorize("TASK_READ"), validation.validateListQuery, asyncHandler(controller.listTasks));
 router.post("/tasks", authorize("TASK_CREATE"), validation.validateCreateTask, asyncHandler(controller.createTask));
 router.get(

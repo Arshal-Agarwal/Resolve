@@ -84,6 +84,12 @@ const taskListFields = {
 };
 const listTaskQuerySchema = z.object({ caseId: uuid, ...taskListFields }).strict();
 const listCaseTaskQuerySchema = z.object(taskListFields).strict();
+const listTaskSearchQuerySchema = z.object({
+    q: z.string().trim().min(2).max(120),
+    page: z.coerce.number().int().min(0).max(1000000).default(0),
+    size: z.coerce.number().int().min(1).max(100).default(20),
+    status: z.enum(["pending", "in_progress", "completed", "cancelled"]).optional()
+}).strict();
 
 function validationErrors(error) {
     return error.issues.map((issue) => ({
@@ -146,6 +152,13 @@ function validateListQuery(req, res, next) {
     return next();
 }
 
+function validateTaskSearchQuery(req, res, next) {
+    const result = parseWith(listTaskSearchQuerySchema, req.query);
+    if (!result.success) return next(validationError(result.error));
+    req.validatedQuery = result.data;
+    return next();
+}
+
 function wouldCreateDependencyCycle(taskId, proposedDependencyIds, edges) {
     const dependenciesByTask = new Map();
     for (const edge of edges) {
@@ -194,6 +207,7 @@ module.exports = {
     validateUpdateTask: body(updateTaskSchema),
     validateCreateInstance: body(createInstanceSchema),
     validateListQuery,
+    validateTaskSearchQuery,
     validateCaseListQuery: validateListQueryWith(listCaseTaskQuerySchema),
     validateTaskId: validateUuidParam("taskId", "Task", "TASK_NOT_FOUND"),
     validateCaseId: validateUuidParam("caseId", "Case", "CASE_NOT_FOUND"),

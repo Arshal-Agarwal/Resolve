@@ -13,6 +13,22 @@ function parseBody(middleware, body, params = {}) {
     });
 }
 
+function parseQuery(middleware, query) {
+    const req = { query };
+    return new Promise((resolve, reject) => {
+        middleware(req, {}, (error) => error ? reject(error) : resolve(req.validatedQuery));
+    });
+}
+
+test("global task search requires a bounded non-trivial query", async () => {
+    const parsed = await parseQuery(validation.validateTaskSearchQuery, { q: "review", size: "10" });
+    assert.deepEqual(parsed, { q: "review", page: 0, size: 10 });
+    await assert.rejects(
+        parseQuery(validation.validateTaskSearchQuery, { q: "x" }),
+        { code: "TASK_VALIDATION_ERROR" }
+    );
+});
+
 test("runtime task validation requires a case and a complete stage link for gated tasks", async () => {
     await assert.rejects(parseBody(validation.validateCreateTask, {
         caseId: uuidA,

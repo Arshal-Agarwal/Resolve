@@ -132,6 +132,14 @@ function createCasesController({
             });
         },
 
+        async getDashboardSummary(req, res) {
+            const summary = await service.getDashboardSummary({
+                req,
+                tenantId: req.organizationId
+            });
+            return res.status(200).json(summary);
+        },
+
         async getCase(req, res) {
             const record = await casesRepository.findCase(req.organizationId, req.params.caseId);
             if (!record) {

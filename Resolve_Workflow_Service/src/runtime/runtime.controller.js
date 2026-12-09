@@ -67,6 +67,16 @@ function createRuntimeController({
         return repository.getApproval(req.organizationId, approvalId);
     }
 
+    async function caseIsVisible(req, caseId) {
+        try {
+            await authorizeCaseRecord(req, caseId, "CASE_READ");
+            return true;
+        } catch (error) {
+            if (error instanceof HttpError && error.status === 404) return false;
+            throw error;
+        }
+    }
+
     async function decideApproval(req, res, decision) {
         const approval = await loadAuthorizedApproval(req, req.params.approvalId);
         const permission = decision === "approved" ? "APPROVAL_APPROVE" : "APPROVAL_REJECT";
@@ -218,6 +228,48 @@ function createRuntimeController({
             return res.status(200).json(result);
         },
 
+        async searchTasks(req, res) {
+            requirePermission(req, "CASE_READ");
+            const { q, page, size, status } = req.validatedQuery;
+            const candidateTotal = await repository.countSearchTaskCandidates({
+                tenantId: req.organizationId,
+                q,
+                status
+            });
+            const firstIndex = page * size;
+            const lastIndex = firstIndex + size;
+            const visibleCaseIds = new Map();
+            const content = [];
+            let totalElements = 0;
+
+            for (let offset = 0; offset < candidateTotal; offset += 100) {
+                const candidates = await repository.searchTaskBatch({
+                    tenantId: req.organizationId,
+                    q,
+                    status,
+                    limit: 100,
+                    offset
+                });
+                if (!candidates.length) break;
+                for (const task of candidates) {
+                    if (!visibleCaseIds.has(task.caseId)) {
+                        visibleCaseIds.set(task.caseId, await caseIsVisible(req, task.caseId));
+                    }
+                    if (!visibleCaseIds.get(task.caseId)) continue;
+                    if (totalElements >= firstIndex && totalElements < lastIndex) content.push(task);
+                    totalElements += 1;
+                }
+            }
+
+            return res.status(200).json({
+                content,
+                page,
+                size,
+                totalElements,
+                totalPages: Math.ceil(totalElements / size)
+            });
+        },
+
         async getTask(req, res) {
             const task = await repository.getTask(req.organizationId, taskId(req));
             requirePermission(req, "CASE_READ");
@@ -317,6 +369,16 @@ function createRuntimeController({
                 status
             });
             return res.status(200).json(result);
+        },
+
+        async approvalSummary(req, res) {
+            requirePermission(req, "CASE_READ");
+            const counts = await repository.countPendingApprovalsByCase(req.organizationId);
+            let pending = 0;
+            for (const item of counts) {
+                if (await caseIsVisible(req, item.caseId)) pending += item.total;
+            }
+            return res.status(200).json({ pending });
         },
 
         async getApproval(req, res) {

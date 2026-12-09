@@ -68,3 +68,58 @@ test("list fails closed when bulk authorization decisions are malformed", async 
         size: 20
     }), /must align with candidate records/);
 });
+
+test("dashboard summary counts only cases authorized for the caller", async () => {
+    const cases = [
+        {
+            id: "case-a", case_ref: "CASE-A", title: "Open case", summary: "",
+            tenant_id: "tenant-a", created_by: "user-a", owner_user_id: "user-a",
+            assigned_user_ids: [], assigned_team_ids: [], assigned_role_ids: [],
+            related_user_ids: [], related_role_ids: [], workflow_id: null,
+            lifecycle_state: "OPEN", blocked_at: null, block_reason: null,
+            priority: "HIGH", version: 1, archived_at: null,
+            created_at: new Date("2025-01-01T00:00:00Z"),
+            updated_at: new Date("2025-01-02T00:00:00Z")
+        },
+        {
+            id: "case-b", case_ref: "CASE-B", title: "Resolved case", summary: "",
+            tenant_id: "tenant-a", created_by: "user-b", owner_user_id: null,
+            assigned_user_ids: [], assigned_team_ids: [], assigned_role_ids: [],
+            related_user_ids: [], related_role_ids: [], workflow_id: null,
+            lifecycle_state: "RESOLVED", blocked_at: null, block_reason: null,
+            priority: "LOW", version: 1, archived_at: null,
+            created_at: new Date("2025-01-01T00:00:00Z"),
+            updated_at: new Date("2025-01-03T00:00:00Z")
+        },
+        {
+            id: "case-hidden", case_ref: "CASE-HIDDEN", title: "Hidden case", summary: "",
+            tenant_id: "tenant-a", created_by: "user-c", owner_user_id: null,
+            assigned_user_ids: [], assigned_team_ids: [], assigned_role_ids: [],
+            related_user_ids: [], related_role_ids: [], workflow_id: null,
+            lifecycle_state: "REVIEW", blocked_at: null, block_reason: null,
+            priority: "MEDIUM", version: 1, archived_at: null,
+            created_at: new Date("2025-01-01T00:00:00Z"),
+            updated_at: new Date("2025-01-04T00:00:00Z")
+        }
+    ];
+    const service = createCasesService({
+        casesRepository: {
+            async countCandidates({ filters }) {
+                assert.deepEqual(filters, {});
+                return cases.length;
+            },
+            async listCandidateBatch({ offset, limit }) {
+                return cases.slice(offset, offset + limit);
+            }
+        },
+        async authorizeCandidates(_req, batch) {
+            return batch.map((item) => item.id !== "case-hidden");
+        }
+    });
+
+    const summary = await service.getDashboardSummary({ req: {}, tenantId: "tenant-a" });
+    assert.equal(summary.total, 2);
+    assert.deepEqual(summary.byStatus, { open: 1, in_review: 0, blocked: 0, resolved: 1 });
+    assert.deepEqual(summary.byPriority, { low: 1, medium: 0, high: 1 });
+    assert.deepEqual(summary.recentCases.map((item) => item.id), ["case-a", "case-b"]);
+});

@@ -219,13 +219,13 @@ Preserve immutable audit storage. Add query support for the fields the UI search
 
 ### 5.3 Global search
 
-The shell searches case reference/title/summary, workflow name/description, task title, user name/email, team name and role name, then displays at most ten accessible matches. Implement tenant/record-scoped query support across owning services and an API composition/search endpoint (or an equivalent server-side fan-out) that returns one stable result shape and honors result limits. Do not retrieve unbounded tenant data into the browser and filter it there. Case search is already a Must in the SRS; search over other domains must be added to their list APIs or the composition layer. Advanced OpenSearch is not necessary for the first functional version; PostgreSQL query/index support is sufficient.
+The API Composition Service now exposes the global search endpoint used by the shell. It fans out bounded `q` queries to Case, Workflow/Task, User & Team and RBAC owner APIs; task candidates are filtered against parent-case record access before totals/pages are calculated. Search results use a unified result DTO, deterministic ranking and a 100-result browsing window. Owner-service authorization remains authoritative. Restricted sources are excluded; an unavailable source produces an explicit `503` with sanitized source states rather than a misleading partial result. The browser no longer searches seeded case/workflow/task/user/team/role arrays.
 
 ### 5.4 Dashboard and service health
 
-Dashboard counters must be computed from authorized live data, not the current seed arrays. Provide either a scoped dashboard-summary endpoint or a server-side aggregation that returns case totals/status/priority, active workflows, active users/teams, pending approvals, document totals/pending scans, unread notifications, recent cases and recent activity. Counts must use the same record-level scope as lists; never leak cross-tenant totals.
+The API Composition Service now exposes `/api/v1/dashboard/summary` (and `/api/v1/dashboard` as an alias) and composes authorized owner APIs for case totals/status/priority, active workflows/users/teams, record-visible pending approvals, association-visible document scan states, caller unread notifications, recent cases and recent audit activity. Unavailable or restricted metrics are returned as `null` with explicit source status, not as zero. The dashboard UI consumes this endpoint instead of local seeded arrays.
 
-Replace hard-coded `serviceStatuses` with actual readiness/monitoring data. The six current services expose inconsistent health/readiness paths and may use colliding development ports; configure internal service URLs and health probes centrally. Never expose internal credentials or unfiltered infrastructure details to ordinary users. Missing/unavailable dependencies should be explicit, not converted into “operational” fallback data.
+The gateway health aggregator probes centrally configured internal readiness URLs and returns only service names and `operational|degraded|unavailable` states. The dashboard service cards use this live result; internal URLs, dependency names and upstream health bodies are not exposed. The gateway's own readiness check also fails when its Redis authentication-state dependency is unavailable.
 
 ## 6. Cross-cutting implementation requirements
 

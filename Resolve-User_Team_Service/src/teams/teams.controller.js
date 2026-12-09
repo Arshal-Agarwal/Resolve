@@ -45,7 +45,8 @@ async function listTeams(req, res) {
   const sortColumn = TEAM_SORT_COLUMNS.has(pagination.sortColumn) ? pagination.sortColumn : 'created_at';
   const { rows, totalElements } = await teamsRepository.listTeams({
     organizationId: req.organizationId,
-    name: req.query.name,
+    name: req.validatedQuery.name,
+    q: req.validatedQuery.q,
     limit: pagination.size,
     offset: pagination.offset,
     sortColumn,

@@ -725,6 +725,60 @@ services:
       start_period: 30s
     restart: unless-stopped
 
+  api-composition-service:
+    build:
+      context: ./Api_Composition_Service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 3008
+      JWT_ISSUER: resolve-authentication-service
+      JWT_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
+      REDIS_URL: redis://redis:6379
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+      WEB_ORIGINS: ${WEB_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      AUTH_SERVICE_URL: http://auth-service:4001
+      ORGANIZATION_SERVICE_URL: http://organization-service:3000
+      RBAC_SERVICE_URL: http://rbac-service:4300
+      USER_TEAM_SERVICE_URL: http://user-team-service:8080
+      CASE_MANAGEMENT_SERVICE_URL: http://case-management-service:3002
+      WORKFLOW_SERVICE_URL: http://workflow-service:3004
+      DOCUMENT_SERVICE_URL: http://document-service:3000
+      AUDIT_SERVICE_URL: http://audit-service:3000
+      NOTIFICATION_SERVICE_URL: http://notification-service:3007
+      UPSTREAM_TIMEOUT_MS: 3000
+      HEALTH_TIMEOUT_MS: 1500
+    ports:
+      - "127.0.0.1:3008:3008"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      organization-service:
+        condition: service_healthy
+      rbac-service:
+        condition: service_healthy
+      user-team-service:
+        condition: service_healthy
+      case-management-service:
+        condition: service_healthy
+      workflow-service:
+        condition: service_healthy
+      document-service:
+        condition: service_healthy
+      audit-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3008/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
 volumes:
   redpanda-data:
   redis-data:

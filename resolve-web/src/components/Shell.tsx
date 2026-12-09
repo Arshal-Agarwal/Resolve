@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   Activity,
@@ -20,6 +20,7 @@ import {
 import { timeAgo, useResolve } from "@/lib/resolve-store";
 import { useAuth } from "@/lib/auth-context";
 import { useAuthorization } from "@/auth/context/AuthContext";
+import { searchResolve, type GlobalSearchResponse } from "@/services/globalSearchService";
 
 const NOTIFICATION_API_URL = (
   import.meta.env.VITE_NOTIFICATION_API_URL || "http://localhost:3007"
@@ -331,16 +332,17 @@ export function Shell({
     currentUser,
     hasPermission,
     canAccessCase,
-    canAccessWorkflow,
-    canAccessTask,
-    canAccessApproval,
   } = useAuthorization();
-  const { logout } = useAuth();
+  const { logout, accessToken, status: authStatus } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchPage, setSearchPage] = useState(0);
+  const [searchResponse, setSearchResponse] = useState<GlobalSearchResponse | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   const selectedOrganization =
     organizations.find((organization) => organization.id === selectedOrganizationId) ??
@@ -350,86 +352,56 @@ export function Shell({
     (caseRecord) => caseRecord.status === "in_review" || caseRecord.status === "blocked",
   ).length;
 
-  const searchResults = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return [];
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (!searchOpen || authStatus !== "authenticated" || !accessToken || query.length < 2) {
+      setSearchResponse(null);
+      setSearchError(null);
+      setSearchLoading(false);
+      return;
+    }
 
-    const caseMatches = cases
-      .filter(
-        (caseRecord) =>
-          canAccessCase(caseRecord.id) &&
-          (caseRecord.ref.toLowerCase().includes(query) ||
-            caseRecord.title.toLowerCase().includes(query) ||
-            caseRecord.summary.toLowerCase().includes(query)),
-      )
-      .slice(0, 5)
-      .map((caseRecord) => ({
-        id: caseRecord.id,
-        label: caseRecord.title,
-        meta: `${caseRecord.ref} · Case`,
-        to: `/cases/${caseRecord.id}`,
-      }));
-
-    const workflowMatches = workflows
-      .filter(
-        (workflow) =>
-          canAccessWorkflow(workflow.id) &&
-          (workflow.name.toLowerCase().includes(query) ||
-            workflow.description.toLowerCase().includes(query)),
-      )
-      .slice(0, 4)
-      .map((workflow) => ({
-        id: workflow.id,
-        label: workflow.name,
-        meta: "Workflow",
-        to: `/workflows/${workflow.id}`,
-      }));
-
-    const entityMatches = [
-      ...users
-        .filter(
-          (user) =>
-            hasPermission("users.view") &&
-            `${user.name} ${user.email}`.toLowerCase().includes(query),
-        )
-        .slice(0, 3)
-        .map((user) => ({ id: user.id, label: user.name, meta: "User", to: "/users" })),
-      ...teams
-        .filter(
-          (team) =>
-            (hasPermission("users.view") || hasPermission("organizations.view")) &&
-            team.name.toLowerCase().includes(query),
-        )
-        .slice(0, 2)
-        .map((team) => ({ id: team.id, label: team.name, meta: "Team", to: "/teams" })),
-      ...roles
-        .filter((role) => hasPermission("roles.view") && role.name.toLowerCase().includes(query))
-        .slice(0, 2)
-        .map((role) => ({ id: role.id, label: role.name, meta: "Role", to: "/rbac/roles" })),
-      ...tasks
-        .filter((task) => canAccessTask(task.id) && task.title.toLowerCase().includes(query))
-        .slice(0, 3)
-        .map((task) => ({ id: task.id, label: task.title, meta: "Task", to: "/tasks" })),
-    ];
-
-    return [...caseMatches, ...workflowMatches, ...entityMatches].slice(0, 10);
-  }, [
-    cases,
-    workflows,
-    users,
-    teams,
-    roles,
-    tasks,
-    searchQuery,
-    canAccessCase,
-    canAccessWorkflow,
-    canAccessTask,
-    hasPermission,
-  ]);
+    const controller = new AbortController();
+    const debounce = window.setTimeout(() => {
+      setSearchLoading(true);
+      setSearchError(null);
+      if (searchPage === 0) setSearchResponse(null);
+      searchResolve(query, accessToken, searchPage, controller.signal)
+        .then((response) => {
+          setSearchResponse((current) => {
+            if (searchPage === 0 || !current) return response;
+            const existing = new Set(current.content.map((item) => `${item.type}:${item.id}`));
+            return {
+              ...response,
+              content: [
+                ...current.content,
+                ...response.content.filter((item) => !existing.has(`${item.type}:${item.id}`)),
+              ],
+            };
+          });
+        })
+        .catch((requestError: unknown) => {
+          if (controller.signal.aborted) return;
+          setSearchError(
+            requestError instanceof Error ? requestError.message : "Search is temporarily unavailable.",
+          );
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearchLoading(false);
+        });
+    }, 180);
+    return () => {
+      window.clearTimeout(debounce);
+      controller.abort();
+    };
+  }, [accessToken, authStatus, searchOpen, searchPage, searchQuery]);
 
   const openSearch = () => {
     setSearchOpen(true);
     setSearchQuery("");
+    setSearchPage(0);
+    setSearchResponse(null);
+    setSearchError(null);
   };
 
   const Sidebar = ({ mobile = false }: { mobile?: boolean }) => (
@@ -671,8 +643,12 @@ export function Shell({
               <input
                 autoFocus
                 value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search cases and workflows..."
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
+                  setSearchPage(0);
+                  setSearchResponse(null);
+                }}
+                placeholder="Search cases, workflows, tasks, users, teams, and roles..."
                 className="min-w-0 flex-1 bg-transparent text-sm outline-none"
               />
               <button
@@ -683,20 +659,30 @@ export function Shell({
               </button>
             </div>
             <div className="max-h-96 overflow-y-auto p-2">
-              {searchQuery && searchResults.length === 0 && (
-                <p className="px-3 py-8 text-center text-sm text-muted">No matches found</p>
+              {searchError && (
+                <p className="px-3 py-4 text-center text-sm text-danger" role="alert">{searchError}</p>
               )}
-              {!searchQuery && (
+              {searchLoading && (
+                <p className="px-3 py-6 text-center text-sm text-muted" role="status">Searching...</p>
+              )}
+              {searchQuery.trim().length < 2 && (
                 <p className="px-3 py-8 text-center text-sm text-muted">
-                  Type a case reference or workflow name
+                  Type at least 2 characters to search.
                 </p>
               )}
-              {searchResults.map((result) => (
+              {searchResponse?.content.length === 0 && !searchLoading && !searchError && (
+                <p className="px-3 py-8 text-center text-sm text-muted">
+                  {searchResponse.completeness === "complete"
+                    ? "No matching records."
+                    : "No matches in the sources that responded."}
+                </p>
+              )}
+              {searchResponse?.content.map((result) => (
                 <button
-                  key={`${result.meta}-${result.id}`}
+                  key={`${result.type}-${result.id}`}
                   onClick={() => {
                     setSearchOpen(false);
-                    window.location.assign(result.to);
+                    window.location.assign(result.href);
                   }}
                   className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-foreground/5"
                 >
@@ -704,11 +690,31 @@ export function Shell({
                     <Search className="size-3.5" />
                   </span>
                   <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium">{result.label}</span>
-                    <span className="block font-mono text-[10px] text-muted">{result.meta}</span>
+                    <span className="block truncate text-sm font-medium">{result.title}</span>
+                    <span className="block font-mono text-[10px] text-muted">
+                      {result.type} - {result.subtitle}
+                    </span>
                   </span>
                 </button>
               ))}
+              {searchResponse &&
+                (searchResponse.hasMore === true ||
+                (searchResponse.completeness === "complete" && searchPage < 9)) &&
+                searchPage < 9 && (
+                  <button
+                    className="w-full rounded-lg px-3 py-2 text-sm text-primary hover:bg-foreground/5 disabled:opacity-50"
+                    disabled={searchLoading}
+                    onClick={() => setSearchPage((page) => page + 1)}
+                  >
+                    Load more results
+                  </button>
+                )}
+              {searchPage === 9 &&
+                searchResponse?.resultWindowLimited && (
+                <p className="px-3 py-3 text-center text-xs text-muted">
+                  Refine your query to search beyond the 100-result window.
+                </p>
+              )}
             </div>
           </div>
         </div>
