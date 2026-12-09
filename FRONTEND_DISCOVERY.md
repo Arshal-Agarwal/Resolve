@@ -45,7 +45,7 @@ This discovery document is structured to help a frontend generator build a reali
 | Document Service | Implemented and operational | README calls it standalone complete; upload, versioning, Kafka outbox all documented |
 | Audit Service | Implemented but partially complete | Owns DB and Kafka consumption; retrieval endpoint exists but default auth adapter denies reads |
 | Case Management Service | Documentation only / planned | Referenced in task docs and Kafka documentation; code absent |
-| Workflow Service | Documentation only / planned | Referenced in task docs and Kafka map; code absent |
+| Workflow Service | Definition engine implemented | Tenant-scoped CRUD, ordered stages/nested nodes, immutable active versions; runtime instances and execution remain planned |
 | Notification Service | Documentation only / planned | Referenced in task docs; code absent |
 
 ---

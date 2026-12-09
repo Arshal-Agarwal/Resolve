@@ -242,6 +242,23 @@ services:
       retries: 10
     restart: unless-stopped
 
+  workflow-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${WORKFLOW_POSTGRES_DB:-resolve_workflow}
+      POSTGRES_USER: ${WORKFLOW_POSTGRES_USER:-resolve_workflow}
+      POSTGRES_PASSWORD: ${WORKFLOW_POSTGRES_PASSWORD:?Set WORKFLOW_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5437:5432"
+    volumes:
+      - workflow-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
   auth-service:
     build:
       context: ./resolve-authentication-service
@@ -459,6 +476,53 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  workflow-migrate:
+    build:
+      context: ./Resolve_Workflow_Service
+      dockerfile: Dockerfile
+    command: ["npm", "run", "migrate"]
+    environment:
+      DATABASE_URL: postgresql://${WORKFLOW_POSTGRES_USER:-resolve_workflow}:${WORKFLOW_POSTGRES_PASSWORD:?Set WORKFLOW_POSTGRES_PASSWORD in .env}@workflow-db:5432/${WORKFLOW_POSTGRES_DB:-resolve_workflow}
+    depends_on:
+      workflow-db:
+        condition: service_healthy
+    restart: "no"
+
+  workflow-service:
+    build:
+      context: ./Resolve_Workflow_Service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: 3004
+      DATABASE_URL: postgresql://${WORKFLOW_POSTGRES_USER:-resolve_workflow}:${WORKFLOW_POSTGRES_PASSWORD:?Set WORKFLOW_POSTGRES_PASSWORD in .env}@workflow-db:5432/${WORKFLOW_POSTGRES_DB:-resolve_workflow}
+      JWT_JWKS_URL: http://auth-service:4001/.well-known/jwks.json
+      JWT_ISSUER: resolve-authentication-service
+      REDIS_URL: redis://redis:6379
+      RBAC_SERVICE_URL: http://rbac-service:4300
+      AUTH_SERVICE_TIMEOUT_MS: ${WORKFLOW_AUTH_SERVICE_TIMEOUT_MS:-3000}
+      RBAC_SERVICE_TIMEOUT_MS: ${WORKFLOW_RBAC_SERVICE_TIMEOUT_MS:-3000}
+    ports:
+      - "127.0.0.1:3004:3004"
+    depends_on:
+      workflow-db:
+        condition: service_healthy
+      workflow-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      rbac-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3004/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
   document-service:
     build:
       context: ./Resolve_Document_Service
@@ -575,6 +639,7 @@ volumes:
   user-team-postgres-data:
   document-postgres-data:
   case-postgres-data:
+  workflow-postgres-data:
   audit-postgres-data:
   seaweedfs-data:
   clamav-data:
