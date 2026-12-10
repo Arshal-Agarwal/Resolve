@@ -313,14 +313,13 @@ export class AuthorizationService {
       );
     }
     if ("caseId" in record && "assignee" in record) {
+      const isAdmin =
+        this.hasRole(context, "role-platform-admin") || this.hasRole(context, "role-org-admin");
       return (
         this.hasPermission(context, "case_tasks.edit") &&
         this.canAccessTask(context, record) &&
-        (this.hasRole(context, "role-platform-admin") ||
-          this.hasRole(context, "role-org-admin") ||
-          record.createdBy === context.user?.id ||
-          record.assigneeUserId === context.user?.id ||
-          (!!record.assignedRoleId && context.roleIds.includes(record.assignedRoleId as RoleId)))
+        (isAdmin ||
+          (record.assigneeUserId !== context.user?.id && record.createdBy === context.user?.id))
       );
     }
     if ("stages" in record) {
@@ -377,6 +376,8 @@ export class AuthorizationService {
         return item ? this.canAccessTask(context, item) : false;
       }
       if (relationship.entityType === "workflow_task") {
+        const task = this.snapshot.tasks.find((item) => item.id === relationship.entityId);
+        if (task) return this.canAccessTask(context, task);
         const workflow = this.snapshot.workflows.find((item) =>
           item.stages.some((stage) =>
             stage.nodes.some((node) => node.id === relationship.entityId),

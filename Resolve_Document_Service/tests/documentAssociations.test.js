@@ -98,6 +98,7 @@ function documentService(overrides = {}) {
                 id: associationId,
                 resource_type: "case",
                 resource_id: caseId,
+                created_by: userId,
                 description: null
             }];
         },
@@ -335,7 +336,7 @@ describe("generic document associations", () => {
         const documents = documentService({
             async listAssociations() {
                 return [
-                    { id: associationId, resource_type: "case", resource_id: caseId },
+                    { id: associationId, resource_type: "case", resource_id: caseId, created_by: userId },
                     { id: "66666666-6666-4666-8666-666666666666", resource_type: "workflow_task", resource_id: caseId }
                 ];
             }
@@ -356,6 +357,35 @@ describe("generic document associations", () => {
         assert.equal(res.statusCode, 204);
         assert.equal(documents.unlinked, true);
         assert.equal(storageDeleteCalled, false);
+    });
+
+    it("does not let another user remove an association they did not add", async () => {
+        let unlinkCalled = false;
+        const controller = createController({
+            documents: documentService({
+                async listAssociations() {
+                    return [{
+                        id: associationId,
+                        resource_type: "case",
+                        resource_id: caseId,
+                        created_by: userId
+                    }];
+                },
+                async unlinkAssociation() {
+                    unlinkCalled = true;
+                    return true;
+                }
+            })
+        });
+        const req = request({ params: { documentId, associationId } });
+        req.user.userId = "66666666-6666-4666-8666-666666666666";
+        const res = response();
+
+        await controller.unlinkAssociation(req, res);
+
+        assert.equal(res.statusCode, 403);
+        assert.equal(res.body.code, "DOCUMENT_ASSOCIATION_FORBIDDEN");
+        assert.equal(unlinkCalled, false);
     });
 
     it("blocks archived document downloads before generating a signed URL", async () => {

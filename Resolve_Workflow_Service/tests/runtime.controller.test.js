@@ -315,6 +315,57 @@ test("assigned task listing is scoped to the authenticated user and tenant", asy
     assert.equal(res.body.content[0].id, "assigned-task");
 });
 
+test("a task assignee can complete their task without CASE_UPDATE", async () => {
+    let completedTaskId;
+    const controller = createRuntimeController({
+        repository: {
+            async getTask() {
+                return { id: "assigned-task", caseId, assigneeUserId: request().userId };
+            },
+            async completeTask(input) {
+                completedTaskId = input.taskId;
+                return { id: input.taskId, status: "completed" };
+            }
+        }
+    });
+    const req = {
+        params: { taskId: "assigned-task" },
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        userId: "55555555-5555-4555-8555-555555555555",
+        permissions: ["TASK_UPDATE"]
+    };
+    const res = response();
+
+    await controller.completeTask(req, res);
+
+    assert.equal(completedTaskId, "assigned-task");
+    assert.equal(res.body.status, "completed");
+});
+
+test("a user without CASE_UPDATE cannot complete someone else's task", async () => {
+    const controller = createRuntimeController({
+        repository: {
+            async getTask() {
+                return { id: "assigned-task", caseId, assigneeUserId: "different-user" };
+            },
+            async completeTask() {
+                assert.fail("task must not be completed");
+            }
+        }
+    });
+    const req = {
+        params: { taskId: "assigned-task" },
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        userId: "55555555-5555-4555-8555-555555555555",
+        permissions: ["TASK_UPDATE"]
+    };
+
+    await assert.rejects(controller.completeTask(req, response()), {
+        status: 403,
+        code: "AUTHZ_FORBIDDEN"
+    });
+});
+
 test("approval summary counts only visible cases", async () => {
     const hiddenCaseId = "99999999-9999-4999-8999-999999999999";
     const controller = createRuntimeController({

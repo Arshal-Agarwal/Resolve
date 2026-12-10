@@ -74,6 +74,10 @@ function createDocumentAuthorizationService({
             resource.resourceId.toLowerCase() !== resourceId.toLowerCase()) {
             return denied(404, "DOCUMENT_RESOURCE_NOT_FOUND", "Document resource not found");
         }
+        if ((permission === "DOCUMENT_READ" || permission === "DOCUMENT_DOWNLOAD") &&
+            resource.assigneeUserId && resource.assigneeUserId.toLowerCase() === req.user.userId.toLowerCase()) {
+            return { allowed: true };
+        }
         if (resource.caseId) {
             return authorizeCaseVisibility(req, permission, resource.caseId);
         }

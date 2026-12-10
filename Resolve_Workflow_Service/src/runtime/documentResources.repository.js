@@ -20,7 +20,7 @@ async function getDocumentResource({ tenantId, resourceType, resourceId }) {
 
     if (resourceType === "case_task" || resourceType === "workflow_task") {
         result = await pool.query(
-            `SELECT id, tenant_id, case_id, workflow_instance_id
+            `SELECT id, tenant_id, case_id, workflow_instance_id, assignee_user_id
                FROM runtime_tasks
               WHERE tenant_id = $1 AND id = $2`,
             [tenantId, resourceId]
@@ -34,7 +34,8 @@ async function getDocumentResource({ tenantId, resourceType, resourceId }) {
             resourceType,
             resourceId: task.id,
             organizationId: task.tenant_id,
-            caseId: task.case_id
+            caseId: task.case_id,
+            assigneeUserId: task.assignee_user_id
         };
     }
 

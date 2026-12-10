@@ -408,6 +408,14 @@ function createDocumentsController({
                 path: req.path
             });
         }
+        if (association.created_by !== req.user.userId) {
+            return res.status(403).json({
+                status: 403,
+                code: "DOCUMENT_ASSOCIATION_FORBIDDEN",
+                message: "Only the user who added this document association can remove it",
+                path: req.path
+            });
+        }
         const decision = await authorizeAssociationResource(req, "DOCUMENT_DELETE", association);
         if (!decision.allowed) {
             sendDecisionError(req, res, decision);

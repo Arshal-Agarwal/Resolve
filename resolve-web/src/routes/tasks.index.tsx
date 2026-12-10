@@ -27,13 +27,15 @@ function TasksPage() {
     attachmentRelationships,
     ready,
   } = useResolve();
-  const { currentUser, hasPermission, canAccessTask, canPerformAction } = useAuthorization();
+  const { currentUser, hasPermission, canAccessTask, canPerformAction, canEditRecord } =
+    useAuthorization();
   const { upload } = useFileAttachments();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [assignee, setAssignee] = useState("all");
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<TaskRecord | null>(null);
+  const [pendingAttachmentTask, setPendingAttachmentTask] = useState<TaskRecord | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [metadata, setMetadata] = useState<Record<string, StoredFileMetadata>>({});
   const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
@@ -78,6 +80,10 @@ function TasksPage() {
   );
 
   const openCreate = () => {
+    if (pendingAttachmentTask) {
+      setCreateOpen(true);
+      return;
+    }
     setEditing(null);
     setSelectedFiles([]);
     setForm({
@@ -94,6 +100,7 @@ function TasksPage() {
     setCreateOpen(true);
   };
   const openEdit = (task: TaskRecord) => {
+    if (pendingAttachmentTask) return;
     setEditing(task);
     setSelectedFiles([]);
     setForm({
@@ -114,13 +121,27 @@ function TasksPage() {
     });
     setCreateOpen(true);
   };
+  const uploadTaskAttachments = async (task: TaskRecord) => {
+    const resourceType = task.workflowInstanceId ? "workflow_task" : "case_task";
+    for (const file of selectedFiles) {
+      await upload(file, resourceType, task.id);
+      setSelectedFiles((current) => current.filter((selected) => selected !== file));
+    }
+  };
   const saveTask = async () => {
     if (!form.title.trim() || !form.caseId) return;
     if (
-      (editing && !canPerformAction("case_tasks.edit")) ||
-      (!editing && !canPerformAction("case_tasks.create"))
+      (editing && !canEditRecord(editing)) ||
+      (!editing && !pendingAttachmentTask && !canPerformAction("case_tasks.create"))
     ) {
       window.alert("You do not have permission to manage this task.");
+      return;
+    }
+    if (pendingAttachmentTask) {
+      await uploadTaskAttachments(pendingAttachmentTask);
+      setPendingAttachmentTask(null);
+      setCreateOpen(false);
+      setSelectedFiles([]);
       return;
     }
     const payload = {
@@ -152,17 +173,14 @@ function TasksPage() {
     };
     if (editing) {
       await updateTask(editing.id, payload);
-      for (const file of selectedFiles) {
-        await upload(file, "case_task", editing.id);
-      }
+      await uploadTaskAttachments(editing);
       setCreateOpen(false);
       setSelectedFiles([]);
     } else {
       const task = await createTask(payload);
-      setEditing(task);
-      for (const file of selectedFiles) {
-        await upload(file, "case_task", task.id);
-      }
+      setPendingAttachmentTask(task);
+      await uploadTaskAttachments(task);
+      setPendingAttachmentTask(null);
       setCreateOpen(false);
       setSelectedFiles([]);
     }
@@ -254,7 +272,7 @@ function TasksPage() {
                   </div>
                 </div>
                 <div className="flex items-center gap-1">
-                  {canPerformAction("case_tasks.edit") && (
+                  {canEditRecord(task) && (
                     <button
                       onClick={() => openEdit(task)}
                       className="rounded-lg px-3 py-1.5 text-sm text-muted hover:bg-foreground/5"
@@ -262,20 +280,22 @@ function TasksPage() {
                       Edit
                     </button>
                   )}
-                  {task.status !== "completed" && canPerformAction("case_tasks.edit") && (
-                    <PrimaryButton
-                      onClick={() =>
-                        void completeTask(task.id).catch((error: unknown) =>
-                          window.alert(
-                            error instanceof Error ? error.message : "Unable to complete task.",
-                          ),
-                        )
-                      }
-                      className="text-xs"
-                    >
-                      Complete
-                    </PrimaryButton>
-                  )}
+                  {task.status !== "completed" &&
+                    canPerformAction("case_tasks.edit") &&
+                    (task.assigneeUserId === currentUser?.id || canEditRecord(task)) && (
+                      <PrimaryButton
+                        onClick={() =>
+                          void completeTask(task.id).catch((error: unknown) =>
+                            window.alert(
+                              error instanceof Error ? error.message : "Unable to complete task.",
+                            ),
+                          )
+                        }
+                        className="text-xs"
+                      >
+                        Complete
+                      </PrimaryButton>
+                    )}
                   {canPerformAction("case_tasks.delete") && (
                     <button
                       onClick={() =>
@@ -428,7 +448,9 @@ function TasksPage() {
             <FileAttachmentList
               relationships={attachmentRelationships.filter(
                 (relationship) =>
-                  relationship.entityType === "case_task" && relationship.entityId === editing.id,
+                  (relationship.entityType === "case_task" ||
+                    relationship.entityType === "workflow_task") &&
+                  relationship.entityId === editing.id,
               )}
               metadata={metadata}
               onRemove={(relationship) => {
@@ -448,8 +470,17 @@ function TasksPage() {
           </div>
         )}
         <div className="flex justify-end gap-2">
-          <button onClick={() => setCreateOpen(false)} className="px-3 py-2 text-sm text-muted">
-            Cancel
+          <button
+            onClick={() => {
+              if (pendingAttachmentTask) {
+                setPendingAttachmentTask(null);
+                setSelectedFiles([]);
+              }
+              setCreateOpen(false);
+            }}
+            className="px-3 py-2 text-sm text-muted"
+          >
+            {pendingAttachmentTask ? "Skip upload" : "Cancel"}
           </button>
           <PrimaryButton
             disabled={!form.title.trim() || !form.caseId}
@@ -459,7 +490,11 @@ function TasksPage() {
               )
             }
           >
-            {editing ? "Save changes" : "Create task"}
+            {pendingAttachmentTask
+              ? "Retry supporting-file upload"
+              : editing
+                ? "Save changes"
+                : "Create task"}
           </PrimaryButton>
         </div>
       </Modal>

@@ -1704,6 +1704,10 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         return {
           id: String(response.id),
           caseId: input.caseId,
+          ...(typeof response.workflowInstanceId === "string"
+            ? { workflowInstanceId: response.workflowInstanceId }
+            : {}),
+          ...(typeof response.stageId === "string" ? { stageId: response.stageId } : {}),
           title: String(response.title || input.title),
           description: String(response.description || input.description),
           status: response.status as TaskRecord["status"],

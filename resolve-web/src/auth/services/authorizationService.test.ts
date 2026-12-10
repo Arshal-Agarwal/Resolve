@@ -345,6 +345,35 @@ describe("AuthorizationService", () => {
     expect(service.canAccessTask(context("employee"), tasks[0]!)).toBe(false);
   });
 
+  it("allows an assigned user to access workflow-task attachment files", () => {
+    const fileService = new AuthorizationService({
+      ...snapshot,
+      attachmentRelationships: [
+        {
+          id: "relationship-1",
+          fileId: "file-1",
+          entityType: "workflow_task",
+          entityId: tasks[0]!.id,
+          uploadedAt: "",
+          uploadedBy: "admin",
+        },
+      ],
+    });
+
+    expect(fileService.canAccessFile(context("analyst"), "file-1")).toBe(true);
+    expect(fileService.canAccessFile(context("employee"), "file-1")).toBe(false);
+  });
+
+  it("does not let a task assignee edit a task, even if they created it", () => {
+    const assignedTask = {
+      ...tasks[0]!,
+      createdBy: "analyst",
+      assigneeUserId: "analyst",
+    };
+
+    expect(service.canEditRecord(context("analyst"), assignedTask)).toBe(false);
+  });
+
   it("denies unknown or inactive users", () => {
     expect(service.hasPermission(context("missing"), "cases.view")).toBe(false);
   });

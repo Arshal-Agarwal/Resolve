@@ -39,7 +39,8 @@ describe("Document Service dependency clients", () => {
                 resourceType: "workflow_task",
                 resourceId: caseId,
                 organizationId: tenantId,
-                caseId
+                caseId,
+                assigneeUserId: userId
             }), { status: 200 });
         };
         try {
@@ -49,6 +50,7 @@ describe("Document Service dependency clients", () => {
                 tenantId
             });
             assert.equal(result.caseId, caseId);
+            assert.equal(result.assigneeUserId, userId);
             assert.match(request.url, /\/internal\/v1\/document-resources\/workflow_task\//);
             assert.match(request.url, new RegExp(`organizationId=${tenantId}`));
             assert.equal(request.options.headers["x-internal-service-token"], process.env.INTERNAL_SERVICE_TOKEN);

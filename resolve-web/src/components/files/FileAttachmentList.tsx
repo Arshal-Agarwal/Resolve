@@ -22,7 +22,7 @@ export function FileAttachmentList({
   emptyText = "No attachments yet.",
 }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
-  const { canAccessFile } = useAuthorization();
+  const { canAccessFile, canPerformAction, currentUser } = useAuthorization();
   const { accessToken } = useAuth();
 
   const download = async (fileId: string) => {
@@ -50,6 +50,10 @@ export function FileAttachmentList({
     <div className="divide-y divide-border">
       {relationships.map((relationship) => {
         const file = metadata[relationship.fileId];
+        const canRemove =
+          Boolean(onRemove) &&
+          canPerformAction("documents.delete") &&
+          relationship.uploadedBy === currentUser?.id;
         if (!file) {
           return (
             <div key={relationship.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -57,7 +61,7 @@ export function FileAttachmentList({
                 <p className="truncate text-sm font-medium text-danger">Stored file missing</p>
                 <p className="mt-0.5 text-[11px] text-muted">File ID: {relationship.fileId}</p>
               </div>
-              {onRemove && (
+              {canRemove && onRemove && (
                 <GhostButton className="text-xs text-danger" onClick={() => onRemove(relationship)}>
                   Remove
                 </GhostButton>
@@ -97,7 +101,7 @@ export function FileAttachmentList({
               >
                 Download
               </GhostButton>
-              {onRemove && (
+              {canRemove && onRemove && (
                 <GhostButton className="text-xs text-danger" onClick={() => onRemove(relationship)}>
                   Remove
                 </GhostButton>

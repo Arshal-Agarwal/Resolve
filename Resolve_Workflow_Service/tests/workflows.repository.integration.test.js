@@ -196,7 +196,8 @@ test("workflow definitions and immutable runtime task instances persist independ
         resourceType: "workflow_task",
         resourceId: templateTask.id,
         organizationId: tenantId,
-        caseId
+        caseId,
+        assigneeUserId: assignedUserId
     });
     assert.equal(await documentResources.getDocumentResource({
         tenantId,
@@ -621,7 +622,8 @@ test("workflow definitions and immutable runtime task instances persist independ
         resourceType: "case_task",
         resourceId: prerequisite.id,
         organizationId: tenantId,
-        caseId
+        caseId,
+        assigneeUserId: null
     });
     assert.equal(await documentResources.getDocumentResource({
         tenantId,

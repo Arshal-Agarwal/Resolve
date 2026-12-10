@@ -313,8 +313,12 @@ function createRuntimeController({
 
         async completeTask(req, res) {
             const existing = await repository.getTask(req.organizationId, taskId(req));
-            requirePermission(req, "CASE_UPDATE");
-            await authorizeCaseRecord(req, existing.caseId, "CASE_UPDATE");
+            requirePermission(req, "TASK_UPDATE");
+            if (req.permissions.includes("CASE_UPDATE")) {
+                await authorizeCaseRecord(req, existing.caseId, "CASE_UPDATE");
+            } else if (existing.assigneeUserId !== req.userId) {
+                throw new HttpError(403, "AUTHZ_FORBIDDEN", "Only the assigned user may complete this task");
+            }
             const task = await repository.completeTask({
                 tenantId: req.organizationId,
                 taskId: taskId(req),

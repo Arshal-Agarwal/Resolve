@@ -173,6 +173,36 @@ describe("Document Service record authorization", () => {
         assert.equal(parentCaseLookedUp, true);
     });
 
+    it("allows a directly assigned task user to read and download task files without parent-case visibility", async () => {
+        let parentCaseLookedUp = false;
+        const service = createDocumentAuthorizationService({
+            checkPermission: async () => true,
+            getDocumentResource: async () => ({
+                resourceType: "workflow_task",
+                resourceId: "77777777-7777-4777-8777-777777777777",
+                organizationId: tenantId,
+                caseId,
+                assigneeUserId: userId
+            }),
+            getCaseAuthorizationContext: async () => {
+                parentCaseLookedUp = true;
+                return caseContext();
+            },
+            getCurrentTeamIds: async () => [],
+            checkRecordAccess: async () => false
+        });
+
+        for (const permission of ["DOCUMENT_READ", "DOCUMENT_DOWNLOAD"]) {
+            const decision = await service.authorizeResource({
+                user: { userId, tenantId },
+                accessToken: "verified-token",
+                params: {}
+            }, permission, "workflow_task", "77777777-7777-4777-8777-777777777777");
+            assert.deepEqual(decision, { allowed: true });
+        }
+        assert.equal(parentCaseLookedUp, false);
+    });
+
     it("rejects cross-tenant Workflow references before resolving their parent case", async () => {
         let parentCaseLookedUp = false;
         const service = createDocumentAuthorizationService({

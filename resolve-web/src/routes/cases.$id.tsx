@@ -74,7 +74,17 @@ const toneForPriority = (p: CaseRecord["priority"]) => {
   }
 };
 
-function CaseTasksPanel({ tasks }: { tasks: TaskRecord[] }) {
+function CaseTasksPanel({
+  tasks,
+  currentUserId,
+  canCompleteTasks,
+  onComplete,
+}: {
+  tasks: TaskRecord[];
+  currentUserId?: string;
+  canCompleteTasks: boolean;
+  onComplete: (taskId: string) => void;
+}) {
   return (
     <section className="mt-4 rounded-xl border border-border bg-surface px-4 py-4">
       <div className="mb-3 flex items-center gap-2">
@@ -88,6 +98,17 @@ function CaseTasksPanel({ tasks }: { tasks: TaskRecord[] }) {
           {tasks.map((task) => (
             <li key={task.id} className="rounded-lg border border-border px-3 py-2.5">
               <div className="flex flex-wrap items-center gap-2">
+                {task.assigneeUserId === currentUserId &&
+                  canCompleteTasks &&
+                  task.status !== "completed" && (
+                    <input
+                      type="checkbox"
+                      aria-label={`Mark ${task.title} complete`}
+                      checked={false}
+                      onChange={() => onComplete(task.id)}
+                      className="h-4 w-4 cursor-pointer accent-primary"
+                    />
+                  )}
                 <span className="text-sm font-medium">{task.title}</span>
                 <Tag
                   tone={
@@ -441,7 +462,7 @@ function mapAuditRecord(
 function DocumentsTab({ caseId }: { caseId: string }) {
   const { documents, tasks, cases, workflows, attachmentRelationships, removeAttachment } =
     useResolve();
-  const { canEditRecord, canPerformAction } = useAuthorization();
+  const { canAccessCase, canPerformAction } = useAuthorization();
   const { upload } = useFileAttachments();
   const [uploadOpen, setUploadOpen] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -468,7 +489,8 @@ function DocumentsTab({ caseId }: { caseId: string }) {
   );
   const taskRelationships = attachmentRelationships.filter(
     (relationship) =>
-      relationship.entityType === "case_task" && caseTaskIds.has(relationship.entityId),
+      (relationship.entityType === "case_task" || relationship.entityType === "workflow_task") &&
+      caseTaskIds.has(relationship.entityId),
   );
   const documentRelationships = attachmentRelationships.filter(
     (relationship) =>
@@ -533,9 +555,11 @@ function DocumentsTab({ caseId }: { caseId: string }) {
           <p className="text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
             Supporting documents & attachments
           </p>
-          <GhostButton onClick={() => setUploadOpen(true)} className="text-xs">
-            + Upload
-          </GhostButton>
+          {canAccessCase(caseId) && canPerformAction("documents.upload") && (
+            <GhostButton onClick={() => setUploadOpen(true)} className="text-xs">
+              + Upload
+            </GhostButton>
+          )}
         </div>
         <div className="space-y-4 p-4">
           <section>
@@ -813,6 +837,7 @@ function CaseDetail() {
     approvals,
     updateCase,
     createTask,
+    completeTask,
     deleteCase,
     toggleNode,
     ready,
@@ -1219,7 +1244,18 @@ function CaseDetail() {
                     </p>
                   </div>
                 )}
-                <CaseTasksPanel tasks={caseTasks} />
+                <CaseTasksPanel
+                  tasks={caseTasks}
+                  currentUserId={currentUser?.id}
+                  canCompleteTasks={canPerformAction("case_tasks.edit")}
+                  onComplete={(taskId) =>
+                    void completeTask(taskId).catch((error: unknown) =>
+                      window.alert(
+                        error instanceof Error ? error.message : "Unable to complete task.",
+                      ),
+                    )
+                  }
+                />
               </>
             )}
 

@@ -6,7 +6,8 @@ const resourceSchema = z.object({
     resourceType: z.enum(["case_task", "workflow_task", "workflow", "approval"]),
     resourceId: z.string().uuid(),
     organizationId: z.string().uuid(),
-    caseId: z.string().uuid().nullable()
+    caseId: z.string().uuid().nullable(),
+    assigneeUserId: z.string().uuid().nullable().optional()
 }).strict().superRefine((resource, context) => {
     if (resource.resourceType === "workflow" && resource.caseId !== null) {
         context.addIssue({ code: "custom", path: ["caseId"], message: "workflow definitions do not have a parent case" });
