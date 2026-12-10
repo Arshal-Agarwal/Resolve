@@ -12,6 +12,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { authenticateDocumentService } = require("../src/middleware/internalServiceAuth");
 const { createDocumentResourcesController } = require("../src/runtime/documentResources.controller");
+const { pool } = require("../src/db/pool");
+const { getDocumentResource } = require("../src/runtime/documentResources.repository");
 
 const tenantId = "22222222-2222-4222-8222-222222222222";
 const resourceId = "33333333-3333-4333-8333-333333333333";
@@ -82,4 +84,97 @@ test("document resource lookup is tenant-bound and returns only the resource own
         }, response()),
         { status: 400, code: "DOCUMENT_RESOURCE_INVALID" }
     );
+});
+
+test("workflow attachment checks include the caller's organization administrator status", async () => {
+    let membershipCheck;
+    const controller = createDocumentResourcesController({
+        resources: {
+            async getDocumentResource(input) {
+                return {
+                    resourceType: input.resourceType,
+                    resourceId: input.resourceId,
+                    organizationId: input.tenantId,
+                    caseId: null
+                };
+            }
+        },
+        async checkOrganizationAdmin(input) {
+            membershipCheck = input;
+            return false;
+        }
+    });
+    const res = response();
+    const userId = "55555555-5555-4555-8555-555555555555";
+    await controller.get({
+        params: { resourceType: "workflow", resourceId },
+        query: { organizationId: tenantId, userId }
+    }, res);
+
+    assert.deepEqual(membershipCheck, { organizationId: tenantId, userId });
+    assert.equal(res.body.organizationAdmin, false);
+});
+
+test("workflow template task lookups include the caller's organization administrator status", async () => {
+    let membershipCheck;
+    const controller = createDocumentResourcesController({
+        resources: {
+            async getDocumentResource(input) {
+                return {
+                    resourceType: input.resourceType,
+                    resourceId: input.resourceId,
+                    organizationId: input.tenantId,
+                    caseId: null
+                };
+            }
+        },
+        async checkOrganizationAdmin(input) {
+            membershipCheck = input;
+            return true;
+        }
+    });
+    const res = response();
+    const userId = "55555555-5555-4555-8555-555555555555";
+    await controller.get({
+        params: { resourceType: "workflow_task", resourceId },
+        query: { organizationId: tenantId, userId }
+    }, res);
+
+    assert.deepEqual(membershipCheck, { organizationId: tenantId, userId });
+    assert.equal(res.body.resourceType, "workflow_task");
+    assert.equal(res.body.organizationAdmin, true);
+});
+
+test("document resource lookup resolves workflow definition nodes within their tenant", async () => {
+    const originalQuery = pool.query;
+    const queries = [];
+    pool.query = async (sql, params) => {
+        queries.push({ sql, params });
+        if (sql.includes("FROM runtime_tasks")) {
+            return { rowCount: 0, rows: [] };
+        }
+        if (sql.includes("FROM workflow_nodes node")) {
+            return { rowCount: 1, rows: [{ id: resourceId, tenant_id: tenantId }] };
+        }
+        throw new Error("Unexpected document resource query");
+    };
+
+    try {
+        const resource = await getDocumentResource({
+            tenantId,
+            resourceType: "workflow_task",
+            resourceId
+        });
+        assert.deepEqual(resource, {
+            resourceType: "workflow_task",
+            resourceId,
+            organizationId: tenantId,
+            caseId: null
+        });
+        assert.equal(queries.length, 2);
+        assert.deepEqual(queries[1].params, [tenantId, resourceId]);
+        assert.match(queries[1].sql, /workflow\.tenant_id = \$1/);
+    } finally {
+        pool.query = originalQuery;
+    }
 });

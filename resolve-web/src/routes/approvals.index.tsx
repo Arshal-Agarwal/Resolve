@@ -32,7 +32,8 @@ function ApprovalsPage() {
     attachmentRelationships,
     ready,
   } = useResolve();
-  const { canAccessApproval, canDecideApproval, canPerformAction } = useAuthorization();
+  const { canAccessApproval, canDecideApproval, canPerformAction, hasPermission } =
+    useAuthorization();
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [requestForm, setRequestForm] = useState({
@@ -94,6 +95,11 @@ function ApprovalsPage() {
   const requestableCases = cases.filter(
     (item) =>
       item.workflowInstanceId && item.currentStageId && canPerformAction("approvals.request"),
+  );
+  const eligibleApprovers =
+    requestForm.approverType === "user" ? users.filter((user) => user.status === "active") : roles;
+  const canReadApproverDirectory = hasPermission(
+    requestForm.approverType === "user" ? "users.view" : "roles.view",
   );
   const requestApproval = async () => {
     const caseRecord = requestableCases.find((item) => item.id === requestForm.caseId);
@@ -325,20 +331,25 @@ function ApprovalsPage() {
           >
             <option value="">Select an approver</option>
             {requestForm.approverType === "user"
-              ? users
-                  .filter((user) => user.status === "active")
-                  .map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.name}
-                    </option>
-                  ))
-              : roles.map((role) => (
+              ? eligibleApprovers.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.name}
+                  </option>
+                ))
+              : eligibleApprovers.map((role) => (
                   <option key={role.id} value={role.id}>
                     {role.name}
                   </option>
                 ))}
           </Select>
         </Field>
+        {eligibleApprovers.length === 0 && (
+          <p role="status" className="mb-3 text-xs text-muted">
+            {canReadApproverDirectory
+              ? `No ${requestForm.approverType === "user" ? "active users" : "roles"} are available.`
+              : `Your role cannot read the ${requestForm.approverType === "user" ? "user" : "role"} directory. Ask an organization administrator to grant access.`}
+          </p>
+        )}
         <Field label="Reason">
           <TextArea
             value={requestForm.reason}

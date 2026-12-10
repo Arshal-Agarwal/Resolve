@@ -40,12 +40,13 @@ describe('frontend permission mapping', () => {
       'Backend_Architecture_and_API_Contracts.md',
     );
     const contract = fs.readFileSync(contractPath, 'utf8');
-    const section = contract.split('## 9. Canonical permissions and frontend mapping')[1].split(
-      'Backend-only permissions required',
-    )[0];
-    const contractMappings = [...section.matchAll(/\| `([^`]+)` \| `([^`]+)` \|/g)].map(
-      (match) => [match[1], match[2]],
-    );
+    const section = contract
+      .split('## 9. Canonical permissions and frontend mapping')[1]
+      .split('Backend-only permissions required')[0];
+    const contractMappings = [...section.matchAll(/\| `([^`]+)` \| `([^`]+)` \|/g)].map((match) => [
+      match[1],
+      match[2],
+    ]);
 
     expect(FRONTEND_PERMISSION_MAP).toEqual(contractMappings);
   });
@@ -81,7 +82,9 @@ describe('frontend permission mapping', () => {
       const mappedCodes = frontendRole.permissions.map((permission) => permissionMap.get(permission));
       const expectedCodes =
         roleDefinition.name === 'PLATFORM_ADMIN'
-          ? PERMISSION_DEFINITIONS.map(([code]) => code)
+          ? PERMISSION_DEFINITIONS.map(([code]) => code).filter(
+              (code) => !['WORKFLOW_CREATE', 'WORKFLOW_UPDATE', 'WORKFLOW_MANAGE'].includes(code),
+            )
           : roleDefinition.name === 'ORG_ADMIN'
             ? [...mappedCodes, ...BACKEND_ONLY_TENANT_PERMISSIONS]
             : mappedCodes;

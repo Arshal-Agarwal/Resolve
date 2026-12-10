@@ -21,7 +21,8 @@ export const Route = createFileRoute("/documents/")({ component: DocumentsPage }
 
 function DocumentsPage() {
   const { documents, cases, deleteDocument, reload, ready } = useResolve();
-  const { hasPermission, canAccessDocument, canAccessFile, canPerformAction } = useAuthorization();
+  const { hasPermission, canAccessDocument, canAccessFile, canAccessCase, canPerformAction } =
+    useAuthorization();
   const { accessToken } = useAuth();
   const { upload } = useFileAttachments();
   const [query, setQuery] = useState("");
@@ -43,9 +44,17 @@ function DocumentsPage() {
     setMetadata(Object.fromEntries(documents.map((item) => [item.id, toStoredFileMetadata(item)])));
   }, [documents]);
 
+  const accessibleCases = useMemo(
+    () => cases.filter((item) => canAccessCase(item.id)),
+    [cases, canAccessCase],
+  );
+
   useEffect(() => {
-    if (!caseId && cases.length > 0) setCaseId(cases[0]!.id);
-  }, [caseId, cases]);
+    if (!accessibleCases.some((item) => item.id === caseId)) {
+      setCaseId(accessibleCases[0]?.id ?? "");
+    }
+  }, [caseId, accessibleCases]);
+  const selectedCase = accessibleCases.find((item) => item.id === caseId);
 
   const filtered = useMemo(
     () =>
@@ -277,8 +286,15 @@ function DocumentsPage() {
           <FileUpload files={selectedFiles} onChange={setSelectedFiles} disabled={processing} />
         </Field>
         <Field label="Case">
-          <Select value={caseId} onChange={(event) => setCaseId(event.target.value)}>
-            {cases.map((item) => (
+          <Select
+            value={caseId}
+            disabled={accessibleCases.length === 0 || processing}
+            onChange={(event) => setCaseId(event.target.value)}
+          >
+            {accessibleCases.length === 0 && (
+              <option value="">No accessible cases available</option>
+            )}
+            {accessibleCases.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.ref} · {item.title}
               </option>
@@ -294,16 +310,20 @@ function DocumentsPage() {
             Cancel
           </button>
           <PrimaryButton
-            disabled={!selectedFiles.length || !caseId || processing}
+            disabled={!selectedFiles.length || !selectedCase || processing}
             onClick={async () => {
               if (!canPerformAction("documents.upload")) {
                 window.alert("You do not have permission to upload documents.");
                 return;
               }
+              if (!selectedCase) {
+                window.alert("Select an accessible case before uploading documents.");
+                return;
+              }
               setProcessing(true);
               try {
                 for (const file of selectedFiles) {
-                  await upload(file, "case", caseId);
+                  await upload(file, "case", selectedCase.id);
                 }
                 setUploadOpen(false);
                 setSelectedFiles([]);

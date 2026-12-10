@@ -10,7 +10,11 @@ process.env.INTERNAL_JWT_SECRET = process.env.INTERNAL_JWT_SECRET || "test-inter
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { resolveRoleReferences, isUserAssignedToRole } = require("../src/security/roleClient");
+const {
+    resolveRoleReferences,
+    isUserAssignedToRole,
+    isOrganizationAdmin
+} = require("../src/security/roleClient");
 const env = require("../src/config/env");
 
 const organizationId = "11111111-1111-4111-8111-111111111111";
@@ -62,4 +66,37 @@ test("role membership responses are bound to the requested user and tenant", asy
         };
     };
     assert.equal(await isUserAssignedToRole({ organizationId, userId, roleId }), true);
+});
+
+test("organization administrator checks require the ORG_ADMIN role membership", async (t) => {
+    const originalFetch = global.fetch;
+    t.after(() => {
+        global.fetch = originalFetch;
+    });
+    const requests = [];
+    global.fetch = async (url, options) => {
+        requests.push({ url, body: JSON.parse(options.body) });
+        if (url.endsWith("/roles/resolve")) {
+            return {
+                ok: true,
+                async json() {
+                    return {
+                        roles: [{ reference: "ORG_ADMIN", id: roleId, organizationId: null }]
+                    };
+                }
+            };
+        }
+        return {
+            ok: true,
+            async json() {
+                return { organizationId, userId, roleId, assigned: true };
+            }
+        };
+    };
+
+    assert.equal(await isOrganizationAdmin({ organizationId, userId }), true);
+    assert.deepEqual(requests.map((request) => request.body), [
+        { organizationId, roleReferences: ["ORG_ADMIN"] },
+        { organizationId, userId, roleId }
+    ]);
 });

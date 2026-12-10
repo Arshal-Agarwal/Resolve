@@ -29,7 +29,7 @@ const toneFor = (s: Workflow["status"]) =>
 
 function WorkflowsPage() {
   const { workflows, cases, createWorkflow, updateWorkflow, deleteWorkflow, ready } = useResolve();
-  const { currentUser, hasPermission, canAccessWorkflow, canPerformAction } = useAuthorization();
+  const { currentUser, hasRole, canAccessWorkflow, canPerformAction } = useAuthorization();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Workflow | null>(null);
@@ -91,7 +91,7 @@ function WorkflowsPage() {
     <Shell
       breadcrumb={<Crumb parts={["Workspace", "Workflows"]} />}
       actions={
-        hasPermission("workflows.create") ? (
+        hasRole("role-org-admin") ? (
           <PrimaryButton onClick={openCreate}>+ New workflow</PrimaryButton>
         ) : null
       }
@@ -148,17 +148,19 @@ function WorkflowsPage() {
                     >
                       Open
                     </Link>
-                    {canPerformAction("workflows.edit", w.organizationId) && (
-                      <button
-                        onClick={() => openEdit(w)}
-                        className="px-3 py-1.5 rounded-lg text-sm font-medium text-foreground/70 hover:bg-foreground/5"
-                      >
-                        Rename
-                      </button>
-                    )}
-                    {canPerformAction("workflows.manage", w.organizationId) && (
-                      <DangerButton onClick={() => setConfirm(w)}>Delete</DangerButton>
-                    )}
+                    {hasRole("role-org-admin") &&
+                      canPerformAction("workflows.edit", w.organizationId) && (
+                        <button
+                          onClick={() => openEdit(w)}
+                          className="px-3 py-1.5 rounded-lg text-sm font-medium text-foreground/70 hover:bg-foreground/5"
+                        >
+                          Rename
+                        </button>
+                      )}
+                    {hasRole("role-org-admin") &&
+                      canPerformAction("workflows.manage", w.organizationId) && (
+                        <DangerButton onClick={() => setConfirm(w)}>Delete</DangerButton>
+                      )}
                   </div>
                 </div>
               );

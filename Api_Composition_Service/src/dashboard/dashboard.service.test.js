@@ -76,4 +76,34 @@ test("dashboard marks a failed metric unavailable rather than returning a zero",
     assert.equal(result.complete, false);
     assert.equal(result.cases, null);
     assert.equal(result.sources.find((source) => source.name === "cases").status, "restricted");
+    assert.equal(
+        result.sources.find((source) => source.name === "cases").failureReason,
+        "permission_denied"
+    );
+});
+
+test("dashboard reports sanitized upstream HTTP errors for unavailable metrics", async () => {
+    const service = createDashboardService({
+        config,
+        httpClient: {
+            async getJson(url) {
+                if (new URL(url).pathname.endsWith("/documents/summary")) {
+                    throw Object.assign(
+                        new ApiError(502, "UPSTREAM_REQUEST_FAILED", "downstream error"),
+                        { upstreamStatus: 404 }
+                    );
+                }
+                return fakeResponse(url);
+            }
+        },
+        healthService: { async getServices() { return { complete: true, services: [] }; } }
+    });
+
+    const result = await service.getSummary("caller-token");
+    assert.deepEqual(result.sources.find((source) => source.name === "documents"), {
+        name: "documents",
+        status: "unavailable",
+        failureReason: "upstream_error",
+        upstreamStatus: 404
+    });
 });

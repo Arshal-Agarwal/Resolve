@@ -215,7 +215,7 @@ describe("AuthorizationService", () => {
   it("allows access when the user appears after the first entry in a case assignment list", () => {
     const multiAssignedCase: CaseRecord = {
       ...cases[0]!,
-      assignedUserId: undefined,
+      assignedUserId: "",
       assignedUserIds: ["someone-else", "analyst"],
     };
 
@@ -260,10 +260,10 @@ describe("AuthorizationService", () => {
   it("recognizes the case owner as an authorized related user", () => {
     const ownedCase: CaseRecord = {
       ...cases[0]!,
-      assignedUserId: undefined,
+      assignedUserId: "",
       assignedUserIds: [],
       ownerUserId: "approver",
-      assignedRoleId: undefined,
+      assignedRoleId: "",
       assignedRoleIds: [],
     };
 
@@ -304,9 +304,9 @@ describe("AuthorizationService", () => {
       ...cases[0]!,
       createdBy: "super",
       ownerUserId: "analyst",
-      assignedUserId: undefined,
+      assignedUserId: "",
       assignedUserIds: [],
-      assignedRoleId: undefined,
+      assignedRoleId: "",
       assignedRoleIds: [],
     };
     const analystWithUpdatePermission: AuthorizationContext = {
@@ -315,6 +315,46 @@ describe("AuthorizationService", () => {
     };
 
     expect(service.canEditRecord(analystWithUpdatePermission, assignedCase)).toBe(false);
+  });
+
+  it("limits workflow definition edits to organization administrators", () => {
+    const workflowManagerContext: AuthorizationContext = {
+      ...context("analyst"),
+      roleIds: ["role-workflow-manager"],
+      permissionCodes: new Set(["WORKFLOW_UPDATE"]),
+    };
+    const organizationAdminContext: AuthorizationContext = {
+      ...context("analyst"),
+      roleIds: ["role-org-admin"],
+      permissionCodes: new Set(["WORKFLOW_READ", "WORKFLOW_UPDATE"]),
+    };
+    const platformAdminContext: AuthorizationContext = {
+      ...context("super"),
+      permissionCodes: new Set(["WORKFLOW_READ", "WORKFLOW_UPDATE"]),
+    };
+    const workflow = {
+      id: "workflow-1",
+      organizationId: "org-a",
+      name: "Review",
+      description: "",
+      status: "draft" as const,
+      stages: [],
+      createdAt: "",
+    };
+
+    expect(service.canEditRecord(workflowManagerContext, workflow)).toBe(false);
+    expect(service.canEditRecord(platformAdminContext, workflow)).toBe(false);
+    expect(service.canEditRecord(organizationAdminContext, workflow)).toBe(true);
+    expect(
+      service.canPerformAction(workflowManagerContext, "workflows.edit", {
+        organizationId: workflow.organizationId,
+      }),
+    ).toBe(false);
+    expect(
+      service.canPerformAction(organizationAdminContext, "workflows.edit", {
+        organizationId: workflow.organizationId,
+      }),
+    ).toBe(true);
   });
 
   it("recognizes membership in a custom approval role", () => {

@@ -7,7 +7,9 @@ import { useAuth } from "@/lib/auth-context";
 import {
   getDashboardSummary,
   type DashboardCaseStatus,
+  type DashboardFailureReason,
   type DashboardSummary,
+  type ServiceState,
 } from "@/services/dashboardService";
 
 export const Route = createFileRoute("/app")({
@@ -62,6 +64,28 @@ function StatusBadge({ status }: { status: DashboardCaseStatus }) {
     resolved: "success",
   };
   return <Tag tone={tones[status] ?? "primary"}>{statusLabel[status]}</Tag>;
+}
+
+function diagnosticLabel(
+  status: "available" | "restricted" | ServiceState,
+  failureReason?: DashboardFailureReason,
+  upstreamStatus?: number,
+) {
+  if (status === "restricted" || failureReason === "permission_denied") {
+    return "restricted (permission denied)";
+  }
+  if (failureReason === "upstream_error" && upstreamStatus !== undefined) {
+    return `${status} (upstream HTTP ${upstreamStatus})`;
+  }
+  if (failureReason === "invalid_response") return `${status} (invalid response)`;
+  if (failureReason === "unavailable") return `${status} (service unreachable)`;
+  return status;
+}
+
+function displaySourceName(name: string) {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/^./, (letter) => letter.toUpperCase());
 }
 
 function DashboardPage() {
@@ -136,6 +160,16 @@ function DashboardPage() {
     summary?.sources.filter((source) => source.status !== "available") ?? [];
   const unhealthyServices =
     summary?.services.services.filter((service) => service.status !== "operational") ?? [];
+  const dashboardIssues = [
+    ...unavailableSources.map(
+      (source) =>
+        `${displaySourceName(source.name)}: ${diagnosticLabel(source.status, source.failureReason, source.upstreamStatus)}`,
+    ),
+    ...unhealthyServices.map(
+      (service) =>
+        `${displaySourceName(service.name)} service: ${diagnosticLabel(service.status, service.failureReason, service.upstreamStatus)}`,
+    ),
+  ];
 
   return (
     <Shell breadcrumb={<Crumb parts={["Workspace", "Dashboard"]} />}>
@@ -165,8 +199,19 @@ function DashboardPage() {
               className="mt-4 rounded-lg border border-warn/30 bg-warn/5 px-4 py-3 text-sm text-warn"
               role="status"
             >
-              Some dashboard information is unavailable or restricted. Counts are not shown as zero
-              when a source cannot be reached.
+              <p>
+                Some dashboard information is unavailable or restricted. Counts are not shown as
+                zero when a source cannot be reached.
+              </p>
+              {dashboardIssues.length > 0 ? (
+                <ul className="mt-2 list-inside list-disc">
+                  {dashboardIssues.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-2">A service readiness check is incomplete; see service status.</p>
+              )}
             </div>
           )}
 

@@ -59,20 +59,41 @@ function createDocumentAuthorizationService({
         if (!requiredParentPermission) {
             return denied(404, "DOCUMENT_RESOURCE_NOT_FOUND", "Document resource not found");
         }
+
+        const workflowAttachmentMutation =
+            (resourceType === "workflow" || resourceType === "workflow_task") &&
+            (permission === "DOCUMENT_UPLOAD" || permission === "DOCUMENT_DELETE");
+        const resource = await getDocumentResource({
+            resourceType,
+            resourceId,
+            tenantId,
+            ...(workflowAttachmentMutation ? { userId: req.user.userId } : {})
+        });
+        if (!resource || resource.organizationId.toLowerCase() !== tenantId.toLowerCase() ||
+            resource.resourceId.toLowerCase() !== resourceId.toLowerCase()) {
+            return denied(404, "DOCUMENT_RESOURCE_NOT_FOUND", "Document resource not found");
+        }
+
+        const workflowTemplateTask =
+            resourceType === "workflow_task" && resource.caseId === null;
+        const isWorkflowDefinition = resourceType === "workflow" || workflowTemplateTask;
+        const parentPermission = workflowTemplateTask ? "WORKFLOW_READ" : requiredParentPermission;
         const parentAllowed = await checkPermission({
             userId: req.user.userId,
             tenantId,
-            permission: requiredParentPermission,
+            permission: parentPermission,
             accessToken: req.accessToken
         });
         if (!parentAllowed) {
             return denied(404, "DOCUMENT_RESOURCE_NOT_FOUND", "Document resource not found");
         }
 
-        const resource = await getDocumentResource({ resourceType, resourceId, tenantId });
-        if (!resource || resource.organizationId.toLowerCase() !== tenantId.toLowerCase() ||
-            resource.resourceId.toLowerCase() !== resourceId.toLowerCase()) {
-            return denied(404, "DOCUMENT_RESOURCE_NOT_FOUND", "Document resource not found");
+        if (workflowAttachmentMutation && isWorkflowDefinition && resource.organizationAdmin !== true) {
+            return denied(
+                403,
+                "ORG_ADMIN_REQUIRED",
+                "Only organization administrators may modify workflow attachments"
+            );
         }
         if ((permission === "DOCUMENT_READ" || permission === "DOCUMENT_DOWNLOAD") &&
             resource.assigneeUserId && resource.assigneeUserId.toLowerCase() === req.user.userId.toLowerCase()) {

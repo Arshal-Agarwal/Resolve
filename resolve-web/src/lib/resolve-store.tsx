@@ -398,7 +398,7 @@ function mapTaskEntity(
   };
 }
 
-async function persistWorkflowStages(
+export async function persistWorkflowStages(
   workflowId: string,
   currentStages: WorkflowStage[],
   desiredStages: WorkflowStage[],
@@ -501,6 +501,9 @@ async function persistWorkflowStages(
     }
 
     for (const node of stage.nodes) {
+      const persistedNodeId = nodeIdMap.get(node.id);
+      if (!persistedNodeId) throw new Error("A workflow node could not be resolved after saving.");
+      persistedNodeIds[`${stage.id}:${node.id}`] = persistedNodeId;
       const existing = currentNodes.find((item) => item.id === node.id);
       if (!existing) continue;
       if (existing.kind !== node.kind) {
@@ -523,7 +526,6 @@ async function persistWorkflowStages(
           { method: "PATCH", body: { title: node.title, parentId, config } },
         );
       }
-      persistedNodeIds[`${stage.id}:${node.id}`] = nodeIdMap.get(node.id)!;
     }
 
     const removed = new Set(

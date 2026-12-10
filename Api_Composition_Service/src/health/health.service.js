@@ -14,7 +14,15 @@ function createHealthService({ config, httpClient }) {
                 } catch (error) {
                     return {
                         name,
-                        status: error.upstreamStatus === 503 ? "degraded" : "unavailable"
+                        status: error.upstreamStatus === 503 ? "degraded" : "unavailable",
+                        failureReason: Number.isSafeInteger(error.upstreamStatus)
+                            ? "upstream_error"
+                            : error.code === "UPSTREAM_INVALID_RESPONSE"
+                                ? "invalid_response"
+                                : "unavailable",
+                        ...(Number.isSafeInteger(error.upstreamStatus)
+                            ? { upstreamStatus: error.upstreamStatus }
+                            : {})
                     };
                 }
             }));

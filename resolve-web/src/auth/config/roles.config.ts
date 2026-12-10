@@ -42,7 +42,10 @@ export const ROLE_CATALOG: readonly RoleDefinition[] = [
     id: "role-platform-admin",
     name: "Platform Super Administrator",
     description: "Platform-wide administration and oversight.",
-    permissions: allAdminPermissions,
+    permissions: allAdminPermissions.filter(
+      (permission) =>
+        !["workflows.create", "workflows.edit", "workflows.manage"].includes(permission),
+    ),
     dataScopes: ["platform"],
   },
   {
@@ -64,6 +67,8 @@ export const ROLE_CATALOG: readonly RoleDefinition[] = [
       "case_tasks.view",
       "case_tasks.create",
       "case_tasks.edit",
+      "users.view",
+      "roles.view",
       "workflows.view",
       "documents.view",
       "documents.upload",
@@ -88,6 +93,8 @@ export const ROLE_CATALOG: readonly RoleDefinition[] = [
       "case_tasks.create",
       "case_tasks.edit",
       "case_tasks.delete",
+      "users.view",
+      "roles.view",
       "workflows.view",
       "documents.view",
       "documents.upload",
@@ -101,14 +108,11 @@ export const ROLE_CATALOG: readonly RoleDefinition[] = [
   {
     id: "role-workflow-manager",
     name: "Workflow Manager",
-    description: "Creates and manages workflows and workflow tasks.",
+    description: "Views workflow definitions and workflow tasks.",
     permissions: [
       "dashboard.view",
       "cases.view",
       "workflows.view",
-      "workflows.create",
-      "workflows.edit",
-      "workflows.manage",
       "case_tasks.view",
       "documents.view",
       "documents.download",

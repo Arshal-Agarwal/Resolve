@@ -7,20 +7,24 @@ const resourceSchema = z.object({
     resourceId: z.string().uuid(),
     organizationId: z.string().uuid(),
     caseId: z.string().uuid().nullable(),
-    assigneeUserId: z.string().uuid().nullable().optional()
+    assigneeUserId: z.string().uuid().nullable().optional(),
+    organizationAdmin: z.boolean().optional()
 }).strict().superRefine((resource, context) => {
     if (resource.resourceType === "workflow" && resource.caseId !== null) {
         context.addIssue({ code: "custom", path: ["caseId"], message: "workflow definitions do not have a parent case" });
     }
-    if (resource.resourceType !== "workflow" && resource.caseId === null) {
+    const workflowTemplateTask =
+        resource.resourceType === "workflow_task" && resource.caseId === null;
+    if (resource.resourceType !== "workflow" && !workflowTemplateTask && resource.caseId === null) {
         context.addIssue({ code: "custom", path: ["caseId"], message: "runtime resources must have a parent case" });
     }
 });
 
-async function getDocumentResource({ resourceType, resourceId, tenantId }) {
+async function getDocumentResource({ resourceType, resourceId, tenantId, userId }) {
     let response;
     try {
         const query = new URLSearchParams({ organizationId: tenantId });
+        if (userId) query.set("userId", userId);
         response = await fetch(
             `${env.workflowServiceUrl}/internal/v1/document-resources/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}?${query}`,
             {

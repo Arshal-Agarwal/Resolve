@@ -95,6 +95,59 @@ describe("Document Service dependency clients", () => {
         }
     });
 
+    it("accepts workflow template task resources without a parent case", async () => {
+        const originalFetch = global.fetch;
+        global.fetch = async (url) => {
+            assert.match(String(url), new RegExp(`userId=${userId}`));
+            return new Response(JSON.stringify({
+                resourceType: "workflow_task",
+                resourceId: caseId,
+                organizationId: tenantId,
+                caseId: null,
+                organizationAdmin: true
+            }), { status: 200 });
+        };
+        try {
+            const result = await getDocumentResource({
+                resourceType: "workflow_task",
+                resourceId: caseId,
+                tenantId,
+                userId
+            });
+            assert.equal(result.caseId, null);
+            assert.equal(result.organizationAdmin, true);
+        } finally {
+            global.fetch = originalFetch;
+        }
+    });
+
+    it("forwards the actor when checking workflow definition edit access", async () => {
+        const originalFetch = global.fetch;
+        let requestUrl;
+        global.fetch = async (url) => {
+            requestUrl = url;
+            return new Response(JSON.stringify({
+                resourceType: "workflow",
+                resourceId: caseId,
+                organizationId: tenantId,
+                caseId: null,
+                organizationAdmin: false
+            }), { status: 200 });
+        };
+        try {
+            const result = await getDocumentResource({
+                resourceType: "workflow",
+                resourceId: caseId,
+                tenantId,
+                userId
+            });
+            assert.equal(result.organizationAdmin, false);
+            assert.match(requestUrl, new RegExp(`userId=${userId}`));
+        } finally {
+            global.fetch = originalFetch;
+        }
+    });
+
     it("validates the Case snapshot and forwards both internal and caller credentials", async () => {
         const originalFetch = global.fetch;
         let request;

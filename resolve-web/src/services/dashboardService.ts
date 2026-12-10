@@ -4,6 +4,13 @@ const API_BASE_URL = (
 
 export type DashboardCaseStatus = "open" | "in_review" | "blocked" | "resolved";
 export type ServiceState = "operational" | "degraded" | "unavailable";
+export type DashboardFailureReason =
+  "permission_denied" | "upstream_error" | "unavailable" | "invalid_response";
+
+interface DashboardDiagnostic {
+  failureReason?: DashboardFailureReason;
+  upstreamStatus?: number;
+}
 
 export interface DashboardCase {
   id: string;
@@ -29,7 +36,9 @@ export interface DashboardActivity {
 export interface DashboardSummary {
   generatedAt: string;
   complete: boolean;
-  sources: Array<{ name: string; status: "available" | "restricted" | "unavailable" }>;
+  sources: Array<
+    DashboardDiagnostic & { name: string; status: "available" | "restricted" | "unavailable" }
+  >;
   cases: {
     total: number;
     byStatus: Record<DashboardCaseStatus, number>;
@@ -50,7 +59,7 @@ export interface DashboardSummary {
   services: {
     checkedAt: string;
     complete: boolean;
-    services: Array<{ name: string; status: ServiceState }>;
+    services: Array<DashboardDiagnostic & { name: string; status: ServiceState }>;
   };
 }
 

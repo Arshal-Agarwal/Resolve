@@ -80,6 +80,12 @@ export class AuthorizationService {
 
   hasPermission(context: AuthorizationContext, permission: Permission): boolean {
     if (!context.user || context.user.status !== "active") return false;
+    if (
+      ["workflows.create", "workflows.edit", "workflows.manage"].includes(permission) &&
+      !this.hasRole(context, "role-org-admin")
+    ) {
+      return false;
+    }
     if (context.permissionCodes) {
       return backendPermissionCodes[permission].some((code) => context.permissionCodes?.has(code));
     }
@@ -301,13 +307,15 @@ export class AuthorizationService {
     record: CaseRecord | TaskRecord | Workflow | ApprovalRequest,
   ): boolean {
     if ("workflowId" in record && "stageIndex" in record) {
+      const user = context.user;
+      if (!user) return false;
       return (
         this.hasPermission(context, "cases.edit") &&
         (this.hasRole(context, "role-platform-admin") ||
           this.hasRole(context, "role-org-admin") ||
-          record.createdBy === context.user?.id ||
-          record.assignedUserId === context.user?.id ||
-          (record.assignedUserIds ?? []).includes(context.user.id) ||
+          record.createdBy === user.id ||
+          record.assignedUserId === user.id ||
+          (record.assignedUserIds ?? []).includes(user.id) ||
           record.assignedRoleIds?.some((roleId) => context.roleIds.includes(roleId as RoleId)) ||
           (!!record.assignedRoleId && context.roleIds.includes(record.assignedRoleId as RoleId)))
       );
@@ -324,15 +332,9 @@ export class AuthorizationService {
     }
     if ("stages" in record) {
       return (
+        this.hasRole(context, "role-org-admin") &&
         this.hasPermission(context, "workflows.edit") &&
-        this.canAccessWorkflow(context, record) &&
-        (this.hasRole(context, "role-platform-admin") ||
-          this.hasRole(context, "role-org-admin") ||
-          record.createdBy === context.user?.id ||
-          record.assignedUserId === context.user?.id ||
-          (record.assignedRoleIds ?? []).some((roleId) =>
-            context.roleIds.includes(roleId as RoleId),
-          ))
+        this.canAccessWorkflow(context, record)
       );
     }
     if ("reason" in record) {

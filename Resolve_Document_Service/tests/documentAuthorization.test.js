@@ -173,6 +173,130 @@ describe("Document Service record authorization", () => {
         assert.equal(parentCaseLookedUp, true);
     });
 
+    it("requires organization administrator membership to add workflow attachments", async () => {
+        let resourceLookup;
+        let organizationAdmin = false;
+        const workflowId = "77777777-7777-4777-8777-777777777777";
+        const service = createDocumentAuthorizationService({
+            checkPermission: async () => true,
+            getDocumentResource: async (input) => {
+                resourceLookup = input;
+                return {
+                    resourceType: "workflow",
+                    resourceId: workflowId,
+                    organizationId: tenantId,
+                    caseId: null,
+                    organizationAdmin
+                };
+            },
+            getCaseAuthorizationContext: async () => null,
+            getCurrentTeamIds: async () => [],
+            checkRecordAccess: async () => false
+        });
+
+        const decision = await service.authorizeResource({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: {}
+        }, "DOCUMENT_UPLOAD", "workflow", workflowId);
+
+        assert.deepEqual(resourceLookup, {
+            resourceType: "workflow",
+            resourceId: workflowId,
+            tenantId,
+            userId
+        });
+        assert.equal(decision.status, 403);
+        assert.equal(decision.code, "ORG_ADMIN_REQUIRED");
+
+        organizationAdmin = true;
+        const adminDecision = await service.authorizeResource({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: {}
+        }, "DOCUMENT_UPLOAD", "workflow", workflowId);
+        assert.deepEqual(adminDecision, { allowed: true });
+    });
+
+    it("allows only organization administrators to modify workflow template task attachments", async () => {
+        let resourceLookup;
+        let organizationAdmin = false;
+        const workflowTaskId = "77777777-7777-4777-8777-777777777777";
+        const service = createDocumentAuthorizationService({
+            checkPermission: async ({ permission }) =>
+                permission === "DOCUMENT_UPLOAD" || permission === "WORKFLOW_READ",
+            getDocumentResource: async (input) => {
+                resourceLookup = input;
+                return {
+                    resourceType: "workflow_task",
+                    resourceId: workflowTaskId,
+                    organizationId: tenantId,
+                    caseId: null,
+                    organizationAdmin
+                };
+            },
+            getCaseAuthorizationContext: async () => null,
+            getCurrentTeamIds: async () => [],
+            checkRecordAccess: async () => false
+        });
+        const req = {
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: {}
+        };
+
+        const deniedDecision = await service.authorizeResource(
+            req,
+            "DOCUMENT_UPLOAD",
+            "workflow_task",
+            workflowTaskId
+        );
+        assert.deepEqual(resourceLookup, {
+            resourceType: "workflow_task",
+            resourceId: workflowTaskId,
+            tenantId,
+            userId
+        });
+        assert.equal(deniedDecision.status, 403);
+        assert.equal(deniedDecision.code, "ORG_ADMIN_REQUIRED");
+
+        organizationAdmin = true;
+        const adminDecision = await service.authorizeResource(
+            req,
+            "DOCUMENT_UPLOAD",
+            "workflow_task",
+            workflowTaskId
+        );
+        assert.deepEqual(adminDecision, { allowed: true });
+    });
+
+    it("keeps runtime workflow task uploads under their existing case authorization", async () => {
+        const workflowTaskId = "77777777-7777-4777-8777-777777777777";
+        const service = createDocumentAuthorizationService({
+            checkPermission: async () => true,
+            getDocumentResource: async () => ({
+                resourceType: "workflow_task",
+                resourceId: workflowTaskId,
+                organizationId: tenantId,
+                caseId
+            }),
+            getCaseAuthorizationContext: async () => caseContext(),
+            getCurrentTeamIds: async () => [teamId],
+            checkRecordAccess: async ({ permission, recordChain }) => {
+                assert.equal(permission, "DOCUMENT_UPLOAD");
+                assert.equal(recordChain[0].resourceId, caseId);
+                return true;
+            }
+        });
+
+        const decision = await service.authorizeResource({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: {}
+        }, "DOCUMENT_UPLOAD", "workflow_task", workflowTaskId);
+        assert.deepEqual(decision, { allowed: true });
+    });
+
     it("allows a directly assigned task user to read and download task files without parent-case visibility", async () => {
         let parentCaseLookedUp = false;
         const service = createDocumentAuthorizationService({

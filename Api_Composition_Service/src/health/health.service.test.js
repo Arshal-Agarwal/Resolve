@@ -33,8 +33,13 @@ test("service health aggregation exposes only sanitized service names and states
     assert.equal(result.complete, false);
     assert.deepEqual(result.services, [
         { name: "authentication", status: "operational" },
-        { name: "workflow", status: "degraded" },
-        { name: "audit", status: "unavailable" }
+        {
+            name: "workflow",
+            status: "degraded",
+            failureReason: "upstream_error",
+            upstreamStatus: 503
+        },
+        { name: "audit", status: "unavailable", failureReason: "unavailable" }
     ]);
     assert.equal(JSON.stringify(result).includes("secret.local"), false);
 });

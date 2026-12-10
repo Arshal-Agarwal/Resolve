@@ -25,7 +25,11 @@ import { FileUpload } from "@/components/files/FileUpload";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
 import { FileAttachmentList } from "@/components/files/FileAttachmentList";
 import { FilePreview } from "@/components/files/FilePreview";
-import { toStoredFileMetadata, type StoredFileMetadata } from "@/types/file.types";
+import {
+  toStoredFileMetadata,
+  type AttachmentRelationship,
+  type StoredFileMetadata,
+} from "@/types/file.types";
 import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/workflows/$id")({
@@ -50,6 +54,7 @@ function NodeTree({
   nodes,
   parentId,
   depth,
+  editable,
   onAddChild,
   onRename,
   onDelete,
@@ -58,6 +63,7 @@ function NodeTree({
   nodes: WorkflowNode[];
   parentId: string | null;
   depth: number;
+  editable: boolean;
   onAddChild: (parentId: string) => void;
   onRename: (node: WorkflowNode) => void;
   onDelete: (nodeId: string) => void;
@@ -85,47 +91,50 @@ function NodeTree({
             <span className="text-[11px] font-mono text-muted">
               {n.kind === "approval" ? "gate" : "task"}
             </span>
-            <div className="ml-auto flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-              <button
-                aria-label={`Move ${n.title} up`}
-                disabled={index === 0}
-                onClick={() => onMove(n.id, -1)}
-                className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded disabled:opacity-30"
-              >
-                ↑
-              </button>
-              <button
-                aria-label={`Move ${n.title} down`}
-                disabled={index === children.length - 1}
-                onClick={() => onMove(n.id, 1)}
-                className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded disabled:opacity-30"
-              >
-                ↓
-              </button>
-              <button
-                onClick={() => onAddChild(n.id)}
-                className="text-[11px] font-mono text-muted hover:text-primary px-1.5 py-0.5 rounded"
-              >
-                + sub
-              </button>
-              <button
-                onClick={() => onRename(n)}
-                className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded"
-              >
-                edit
-              </button>
-              <button
-                onClick={() => onDelete(n.id)}
-                className="text-[11px] font-mono text-muted hover:text-danger px-1.5 py-0.5 rounded"
-              >
-                del
-              </button>
-            </div>
+            {editable && (
+              <div className="ml-auto flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                <button
+                  aria-label={`Move ${n.title} up`}
+                  disabled={index === 0}
+                  onClick={() => onMove(n.id, -1)}
+                  className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded disabled:opacity-30"
+                >
+                  ↑
+                </button>
+                <button
+                  aria-label={`Move ${n.title} down`}
+                  disabled={index === children.length - 1}
+                  onClick={() => onMove(n.id, 1)}
+                  className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded disabled:opacity-30"
+                >
+                  ↓
+                </button>
+                <button
+                  onClick={() => onAddChild(n.id)}
+                  className="text-[11px] font-mono text-muted hover:text-primary px-1.5 py-0.5 rounded"
+                >
+                  + sub
+                </button>
+                <button
+                  onClick={() => onRename(n)}
+                  className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded"
+                >
+                  edit
+                </button>
+                <button
+                  onClick={() => onDelete(n.id)}
+                  className="text-[11px] font-mono text-muted hover:text-danger px-1.5 py-0.5 rounded"
+                >
+                  del
+                </button>
+              </div>
+            )}
           </div>
           <NodeTree
             nodes={nodes}
             parentId={n.id}
             depth={depth + 1}
+            editable={editable}
             onAddChild={onAddChild}
             onRename={onRename}
             onDelete={onDelete}
@@ -152,7 +161,7 @@ function WorkflowBuilder() {
     attachmentRelationships,
     ready,
   } = useResolve();
-  const { canEditRecord, canPerformAction, currentUser } = useAuthorization();
+  const { canPerformAction, currentUser } = useAuthorization();
   const { upload } = useFileAttachments();
   const navigate = useNavigate();
   const wf = workflows.find((w) => w.id === id);
@@ -207,13 +216,19 @@ function WorkflowBuilder() {
     );
   }
 
-  const setStages = (stages: WorkflowStage[]) => updateWorkflow(wf.id, { stages });
+  const canEditWorkflow = canPerformAction("workflows.edit", wf.organizationId);
+  const setStages = (stages: WorkflowStage[]) => {
+    if (!canEditWorkflow) {
+      return Promise.reject(new Error("Only organization administrators may edit workflows."));
+    }
+    return updateWorkflow(wf.id, { stages });
+  };
   const { tasks, gates } = countNodes(wf);
   const running = cases.filter((c) => c.workflowId === wf.id);
 
   const saveStage = async () => {
     if (!stageForm.name.trim()) return;
-    if (!canEditRecord(wf)) {
+    if (!canEditWorkflow) {
       window.alert("You do not have permission to edit this workflow.");
       return;
     }
@@ -246,6 +261,7 @@ function WorkflowBuilder() {
   };
 
   const moveStage = (index: number, dir: -1 | 1) => {
+    if (!canEditWorkflow) return;
     const next = [...wf.stages];
     const target = index + dir;
     if (target < 0 || target >= next.length) return;
@@ -256,7 +272,7 @@ function WorkflowBuilder() {
   };
 
   const deleteStage = async (stageId: string) => {
-    if (!canEditRecord(wf)) return;
+    if (!canEditWorkflow) return;
     const stage = wf.stages.find((item) => item.id === stageId);
     if (!stage) return;
     const nodeIds = new Set(stage.nodes.map((node) => node.id));
@@ -273,6 +289,7 @@ function WorkflowBuilder() {
   };
 
   const moveNode = (stageId: string, nodeId: string, direction: -1 | 1) => {
+    if (!canEditWorkflow) return;
     const stage = wf.stages.find((item) => item.id === stageId);
     const target = stage?.nodes.find((item) => item.id === nodeId);
     if (!stage || !target) return;
@@ -296,7 +313,7 @@ function WorkflowBuilder() {
 
   const saveNode = async () => {
     if (!nodeForm.title.trim()) return;
-    if (!canEditRecord(wf)) {
+    if (!canEditWorkflow) {
       window.alert("You do not have permission to manage workflow tasks.");
       return;
     }
@@ -311,15 +328,6 @@ function WorkflowBuilder() {
               rawConfig["priority"] === "high" || rawConfig["priority"] === "low"
                 ? rawConfig["priority"]
                 : "medium",
-            ...(rawConfig["assigneeRule"] &&
-            typeof rawConfig["assigneeRule"] === "object" &&
-            "type" in rawConfig["assigneeRule"] &&
-            "id" in rawConfig["assigneeRule"]
-              ? { assigneeRule: rawConfig["assigneeRule"] }
-              : {}),
-            ...(typeof rawConfig["durationDays"] === "number" && rawConfig["durationDays"] > 0
-              ? { dueDateRule: { durationDays: rawConfig["durationDays"] } }
-              : {}),
           }
         : {
             ...(rawConfig["approver"] &&
@@ -370,10 +378,21 @@ function WorkflowBuilder() {
       window.alert(error instanceof Error ? error.message : "Unable to save workflow node.");
       return;
     }
+    const persistedNodeId = nodeIds?.[`${nodeModal.stageId}:${nodeId}`] ?? nodeId;
+    setNodeModal((current) => ({
+      ...current,
+      node: {
+        id: persistedNodeId,
+        title: nodeForm.title,
+        kind: nodeForm.kind,
+        parentId: nodeModal.parentId,
+        config,
+      },
+    }));
     for (const file of selectedFiles) {
       try {
-        const persistedNodeId = nodeIds?.[`${nodeModal.stageId}:${nodeId}`] ?? nodeId;
         await upload(file, "workflow_task", persistedNodeId);
+        setSelectedFiles((pendingFiles) => pendingFiles.filter((pending) => pending !== file));
       } catch (error) {
         window.alert(error instanceof Error ? error.message : "Upload failed.");
         return;
@@ -384,7 +403,7 @@ function WorkflowBuilder() {
   };
 
   const deleteNode = async (stageId: string, nodeId: string) => {
-    if (!canEditRecord(wf)) return;
+    if (!canEditWorkflow) return;
     const stage = wf.stages.find((item) => item.id === stageId);
     if (!stage) return;
     const doomed = new Set([nodeId]);
@@ -426,31 +445,38 @@ function WorkflowBuilder() {
       breadcrumb={<Crumb parts={["Workflows", wf.name]} />}
       actions={
         <>
-          <Select
-            value={wf.status}
-            disabled={!canEditRecord(wf)}
-            onChange={(e) =>
-              void updateWorkflow(wf.id, {
-                status: e.target.value as Workflow["status"],
-              }).catch((error: unknown) =>
-                window.alert(error instanceof Error ? error.message : "Unable to update workflow."),
-              )
-            }
-            className="rounded-lg border border-border bg-white/70 px-2.5 py-1.5 text-sm outline-none"
-          >
-            <option value="draft">Draft</option>
-            <option value="active">Active</option>
-            <option value="archived">Archived</option>
-          </Select>
-          <GhostButton
-            onClick={() => {
-              setStageForm({ name: "", description: "" });
-              setStageModal({ open: true, stage: null });
-            }}
-          >
-            + Stage
-          </GhostButton>
-          {canPerformAction("workflows.manage", wf.organizationId) && canEditRecord(wf) && (
+          {canEditWorkflow ? (
+            <>
+              <Select
+                value={wf.status}
+                onChange={(e) =>
+                  void updateWorkflow(wf.id, {
+                    status: e.target.value as Workflow["status"],
+                  }).catch((error: unknown) =>
+                    window.alert(
+                      error instanceof Error ? error.message : "Unable to update workflow.",
+                    ),
+                  )
+                }
+                className="rounded-lg border border-border bg-white/70 px-2.5 py-1.5 text-sm outline-none"
+              >
+                <option value="draft">Draft</option>
+                <option value="active">Active</option>
+                <option value="archived">Archived</option>
+              </Select>
+              <GhostButton
+                onClick={() => {
+                  setStageForm({ name: "", description: "" });
+                  setStageModal({ open: true, stage: null });
+                }}
+              >
+                + Stage
+              </GhostButton>
+            </>
+          ) : (
+            <Tag tone={toneFor(wf.status)}>{wf.status.toUpperCase()}</Tag>
+          )}
+          {canEditWorkflow && canPerformAction("workflows.manage", wf.organizationId) && (
             <DangerButton onClick={() => setConfirmDelete(true)}>Delete workflow</DangerButton>
           )}
         </>
@@ -468,15 +494,17 @@ function WorkflowBuilder() {
               cases
             </p>
           </div>
-          <PrimaryButton
-            className="shrink-0"
-            onClick={() => {
-              setStageForm({ name: "", description: "" });
-              setStageModal({ open: true, stage: null });
-            }}
-          >
-            + New stage
-          </PrimaryButton>
+          {canEditWorkflow && (
+            <PrimaryButton
+              className="shrink-0"
+              onClick={() => {
+                setStageForm({ name: "", description: "" });
+                setStageModal({ open: true, stage: null });
+              }}
+            >
+              + New stage
+            </PrimaryButton>
+          )}
         </div>
 
         <div className="rise mt-6 rounded-xl bg-surface backdrop-blur-xl border border-border overflow-hidden">
@@ -484,15 +512,17 @@ function WorkflowBuilder() {
             <p className="text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
               Workflow Supporting Documents
             </p>
-            <GhostButton
-              className="text-xs"
-              onClick={() => {
-                setWorkflowSelectedFiles([]);
-                setWorkflowUploadOpen(true);
-              }}
-            >
-              + Upload
-            </GhostButton>
+            {canEditWorkflow && (
+              <GhostButton
+                className="text-xs"
+                onClick={() => {
+                  setWorkflowSelectedFiles([]);
+                  setWorkflowUploadOpen(true);
+                }}
+              >
+                + Upload
+              </GhostButton>
+            )}
           </div>
           <FileAttachmentList
             relationships={attachmentRelationships.filter(
@@ -500,15 +530,19 @@ function WorkflowBuilder() {
                 relationship.entityType === "workflow" && relationship.entityId === wf.id,
             )}
             metadata={metadata}
-            onRemove={(relationship) => {
-              if (window.confirm("Remove this attachment from the workflow?")) {
-                void removeAttachment(relationship.id).catch((error: unknown) =>
-                  window.alert(
-                    error instanceof Error ? error.message : "Unable to unlink document.",
-                  ),
-                );
-              }
-            }}
+            {...(canEditWorkflow
+              ? {
+                  onRemove: (relationship: AttachmentRelationship) => {
+                    if (window.confirm("Remove this attachment from the workflow?")) {
+                      void removeAttachment(relationship.id).catch((error: unknown) =>
+                        window.alert(
+                          error instanceof Error ? error.message : "Unable to unlink document.",
+                        ),
+                      );
+                    }
+                  },
+                }
+              : {})}
             onView={(fileId) => {
               setPreviewFile(metadata[fileId] ?? null);
             }}
@@ -566,49 +600,51 @@ function WorkflowBuilder() {
                   {s.description && <p className="text-[11px] text-muted">{s.description}</p>}
                 </div>
                 <span className="text-[11px] font-mono text-muted">{s.nodes.length} items</span>
-                <div className="ml-auto flex items-center gap-1">
-                  <button
-                    onClick={() => moveStage(i, -1)}
-                    className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded"
-                  >
-                    ↑
-                  </button>
-                  <button
-                    onClick={() => moveStage(i, 1)}
-                    className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded"
-                  >
-                    ↓
-                  </button>
-                  <button
-                    onClick={() => {
-                      setNodeForm({
-                        title: "",
-                        kind: "task",
-                        config: { description: "", required: false, priority: "medium" },
-                      });
-                      setSelectedFiles([]);
-                      setNodeModal({ open: true, stageId: s.id, parentId: null, node: null });
-                    }}
-                    className="text-[11px] font-mono text-muted hover:text-primary px-1.5 py-0.5 rounded"
-                  >
-                    + item
-                  </button>
-                  <button
-                    onClick={() => {
-                      setStageForm({ name: s.name, description: s.description });
-                      setStageModal({ open: true, stage: s });
-                    }}
-                    className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded"
-                  >
-                    edit
-                  </button>
-                  <button
-                    onClick={() => deleteStage(s.id)}
-                    className="text-[11px] font-mono text-muted hover:text-danger px-1.5 py-0.5 rounded"
-                  >
-                    del
-                  </button>
-                </div>
+                {canEditWorkflow && (
+                  <div className="ml-auto flex items-center gap-1">
+                    <button
+                      onClick={() => moveStage(i, -1)}
+                      className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      onClick={() => moveStage(i, 1)}
+                      className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded"
+                    >
+                      ↓
+                    </button>
+                    <button
+                      onClick={() => {
+                        setNodeForm({
+                          title: "",
+                          kind: "task",
+                          config: { description: "", required: false, priority: "medium" },
+                        });
+                        setSelectedFiles([]);
+                        setNodeModal({ open: true, stageId: s.id, parentId: null, node: null });
+                      }}
+                      className="text-[11px] font-mono text-muted hover:text-primary px-1.5 py-0.5 rounded"
+                    >
+                      + item
+                    </button>
+                    <button
+                      onClick={() => {
+                        setStageForm({ name: s.name, description: s.description });
+                        setStageModal({ open: true, stage: s });
+                      }}
+                      className="text-[11px] font-mono text-muted hover:text-foreground px-1.5 py-0.5 rounded"
+                    >
+                      edit
+                    </button>
+                    <button
+                      onClick={() => deleteStage(s.id)}
+                      className="text-[11px] font-mono text-muted hover:text-danger px-1.5 py-0.5 rounded"
+                    >
+                      del
+                    </button>
+                  </div>
+                )}
               </div>
               {s.nodes.length > 0 && (
                 <div className="px-4 pb-3 pt-1 border-t border-border">
@@ -616,6 +652,7 @@ function WorkflowBuilder() {
                     nodes={s.nodes}
                     parentId={null}
                     depth={0}
+                    editable={canEditWorkflow}
                     onAddChild={(parentId) => {
                       setNodeForm({
                         title: "",
@@ -650,7 +687,7 @@ function WorkflowBuilder() {
       </div>
 
       <Modal
-        open={stageModal.open}
+        open={canEditWorkflow && stageModal.open}
         title={stageModal.stage ? "Edit stage" : "New stage"}
         onClose={() => setStageModal({ open: false, stage: null })}
       >
@@ -678,7 +715,7 @@ function WorkflowBuilder() {
       </Modal>
 
       <Modal
-        open={workflowUploadOpen}
+        open={canEditWorkflow && workflowUploadOpen}
         title="Add workflow supporting documents"
         onClose={() => setWorkflowUploadOpen(false)}
       >
@@ -688,10 +725,13 @@ function WorkflowBuilder() {
         <div className="flex justify-end gap-2 pt-1">
           <GhostButton onClick={() => setWorkflowUploadOpen(false)}>Cancel</GhostButton>
           <PrimaryButton
-            disabled={workflowSelectedFiles.length === 0}
+            disabled={!canEditWorkflow || workflowSelectedFiles.length === 0}
             onClick={() => {
               void (async () => {
                 try {
+                  if (!canEditWorkflow) {
+                    throw new Error("Only organization administrators may edit workflows.");
+                  }
                   for (const file of workflowSelectedFiles) {
                     await upload(file, "workflow", wf.id);
                   }
@@ -709,7 +749,7 @@ function WorkflowBuilder() {
       </Modal>
 
       <Modal
-        open={nodeModal.open}
+        open={canEditWorkflow && nodeModal.open}
         title={nodeModal.node ? "Edit item" : nodeModal.parentId ? "New sub-item" : "New item"}
         onClose={() => setNodeModal({ open: false, stageId: "", parentId: null, node: null })}
       >
@@ -790,71 +830,6 @@ function WorkflowBuilder() {
               />
               Required for stage completion
             </label>
-            <Field label="Assign to">
-              <Select
-                value={(() => {
-                  const rule = nodeForm.config["assigneeRule"];
-                  if (
-                    rule &&
-                    typeof rule === "object" &&
-                    "type" in rule &&
-                    "id" in rule &&
-                    (rule.type === "user" || rule.type === "team") &&
-                    typeof rule.id === "string"
-                  ) {
-                    return `${rule.type}:${rule.id}`;
-                  }
-                  return "";
-                })()}
-                onChange={(event) => {
-                  const [type, id] = event.target.value.split(":");
-                  const config = { ...nodeForm.config };
-                  if ((type === "user" || type === "team") && id) {
-                    config["assigneeRule"] = { type, id };
-                  } else {
-                    delete config["assigneeRule"];
-                  }
-                  setNodeForm({ ...nodeForm, config });
-                }}
-              >
-                <option value="">Unassigned</option>
-                <optgroup label="Users">
-                  {users.map((user) => (
-                    <option key={user.id} value={`user:${user.id}`}>
-                      {user.name}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Teams">
-                  {teams.map((team) => (
-                    <option key={team.id} value={`team:${team.id}`}>
-                      {team.name}
-                    </option>
-                  ))}
-                </optgroup>
-              </Select>
-            </Field>
-            <Field label="Due in (days)">
-              <TextInput
-                type="number"
-                min={1}
-                max={3650}
-                value={
-                  typeof nodeForm.config["durationDays"] === "number"
-                    ? nodeForm.config["durationDays"]
-                    : ""
-                }
-                onChange={(event) =>
-                  setNodeForm({
-                    ...nodeForm,
-                    config: {
-                      ...nodeForm.config,
-                      durationDays: event.target.value ? Number(event.target.value) : undefined,
-                    },
-                  })
-                }
-              />
-            </Field>
           </>
         ) : (
           <>
@@ -929,7 +904,11 @@ function WorkflowBuilder() {
           </>
         )}
         <Field label="Task Supporting Files">
-          <FileUpload files={selectedFiles} onChange={setSelectedFiles} />
+          <FileUpload
+            files={selectedFiles}
+            onChange={setSelectedFiles}
+            disabled={!canEditWorkflow}
+          />
         </Field>
         {nodeModal.node && (
           <div className="rounded-lg border border-border">
@@ -940,15 +919,19 @@ function WorkflowBuilder() {
                   relationship.entityId === nodeModal.node?.id,
               )}
               metadata={metadata}
-              onRemove={(relationship) => {
-                if (window.confirm("Remove this attachment from the task?")) {
-                  void removeAttachment(relationship.id).catch((error: unknown) =>
-                    window.alert(
-                      error instanceof Error ? error.message : "Unable to unlink document.",
-                    ),
-                  );
-                }
-              }}
+              {...(canEditWorkflow
+                ? {
+                    onRemove: (relationship: AttachmentRelationship) => {
+                      if (window.confirm("Remove this attachment from the task?")) {
+                        void removeAttachment(relationship.id).catch((error: unknown) =>
+                          window.alert(
+                            error instanceof Error ? error.message : "Unable to unlink document.",
+                          ),
+                        );
+                      }
+                    },
+                  }
+                : {})}
               onView={(fileId) => {
                 setPreviewFile(metadata[fileId] ?? null);
               }}
@@ -962,7 +945,7 @@ function WorkflowBuilder() {
           >
             Cancel
           </GhostButton>
-          <PrimaryButton onClick={() => void saveNode()}>
+          <PrimaryButton disabled={!canEditWorkflow} onClick={() => void saveNode()}>
             {nodeModal.node ? "Save" : "Add"}
           </PrimaryButton>
         </div>
@@ -971,7 +954,11 @@ function WorkflowBuilder() {
         <FilePreview file={previewFile} />
       </Modal>
 
-      <Modal open={confirmDelete} title="Archive workflow" onClose={() => setConfirmDelete(false)}>
+      <Modal
+        open={canEditWorkflow && confirmDelete}
+        title="Archive workflow"
+        onClose={() => setConfirmDelete(false)}
+      >
         <p className="text-sm text-muted">
           Archive <span className="text-foreground font-medium">{wf.name}</span>? {running.length}{" "}
           related case{running.length === 1 ? "" : "s"} remain available on their pinned workflow
@@ -981,6 +968,11 @@ function WorkflowBuilder() {
           <GhostButton onClick={() => setConfirmDelete(false)}>Cancel</GhostButton>
           <button
             onClick={() => {
+              if (!canEditWorkflow || !canPerformAction("workflows.manage", wf.organizationId)) {
+                window.alert("Only organization administrators may archive workflows.");
+                setConfirmDelete(false);
+                return;
+              }
               void deleteWorkflow(wf.id)
                 .then(() => navigate({ to: "/workflows" }))
                 .catch((error: unknown) =>

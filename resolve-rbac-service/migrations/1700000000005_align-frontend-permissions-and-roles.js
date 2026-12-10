@@ -115,7 +115,9 @@ const ROLE_DEFINITIONS = [
     name: 'PLATFORM_ADMIN',
     description: 'Platform-wide administration and oversight.',
     dataScopes: ['platform'],
-    permissionCodes: PERMISSIONS.map(([code]) => code),
+    permissionCodes: PERMISSIONS.map(([code]) => code).filter((code) =>
+      !['WORKFLOW_CREATE', 'WORKFLOW_UPDATE', 'WORKFLOW_MANAGE'].includes(code),
+    ),
   },
   {
     frontendRoleId: 'role-org-admin',
@@ -143,6 +145,7 @@ const ROLE_DEFINITIONS = [
     permissionCodes: [
       'DASHBOARD_READ', 'CASE_READ',
       'TASK_READ', 'TASK_CREATE', 'TASK_UPDATE',
+      'USER_READ', 'ROLE_READ',
       'WORKFLOW_READ', 'DOCUMENT_READ', 'DOCUMENT_UPLOAD', 'DOCUMENT_DOWNLOAD',
       'APPROVAL_READ', 'APPROVAL_REQUEST', 'AUDIT_READ',
     ],
@@ -155,6 +158,7 @@ const ROLE_DEFINITIONS = [
     permissionCodes: [
       'DASHBOARD_READ', 'CASE_READ', 'CASE_CREATE', 'CASE_UPDATE', 'CASE_ASSIGN',
       'TASK_READ', 'TASK_CREATE', 'TASK_UPDATE', 'TASK_DELETE',
+      'USER_READ', 'ROLE_READ',
       'WORKFLOW_READ', 'DOCUMENT_READ', 'DOCUMENT_UPLOAD', 'DOCUMENT_DOWNLOAD',
       'APPROVAL_READ', 'APPROVAL_REQUEST', 'AUDIT_READ',
     ],
@@ -162,11 +166,11 @@ const ROLE_DEFINITIONS = [
   {
     frontendRoleId: 'role-workflow-manager',
     name: 'WORKFLOW_MANAGER',
-    description: 'Creates and manages workflows and workflow tasks.',
+    description: 'Views workflow definitions and workflow tasks.',
     dataScopes: ['organization', 'related'],
     permissionCodes: [
       'DASHBOARD_READ', 'CASE_READ',
-      'WORKFLOW_READ', 'WORKFLOW_CREATE', 'WORKFLOW_UPDATE', 'WORKFLOW_MANAGE',
+      'WORKFLOW_READ',
       'TASK_READ', 'DOCUMENT_READ', 'DOCUMENT_DOWNLOAD', 'AUDIT_READ',
     ],
   },
@@ -431,5 +435,4 @@ exports.down = async (pgm) => {
     'DELETE FROM permissions WHERE code = ANY($1::text[])',
     [ROLLBACK_NEW_PERMISSION_CODES],
   );
-
 };

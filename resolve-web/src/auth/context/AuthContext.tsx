@@ -18,8 +18,10 @@ import { useAuth } from "@/lib/auth-context";
 
 const backendRoleNames: Record<string, RoleId> = {
   platformadministrator: "role-platform-admin",
+  platformadmin: "role-platform-admin",
   organizationadministrator: "role-org-admin",
   orgadministrator: "role-org-admin",
+  orgadmin: "role-org-admin",
   securityanalyst: "role-security-analyst",
   casemanager: "role-case-manager",
   workflowmanager: "role-workflow-manager",

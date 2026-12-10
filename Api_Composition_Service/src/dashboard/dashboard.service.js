@@ -1,12 +1,28 @@
 function createDashboardService({ config, httpClient, healthService }) {
+    function failureDetails(error) {
+        const details = error && typeof error === "object" ? error : {};
+        if (details.status === 403) {
+            return { failureReason: "permission_denied" };
+        }
+        if (Number.isSafeInteger(details.upstreamStatus)) {
+            return { failureReason: "upstream_error", upstreamStatus: details.upstreamStatus };
+        }
+        if (details.code === "UPSTREAM_UNAVAILABLE") {
+            return { failureReason: "unavailable" };
+        }
+        return { failureReason: "invalid_response" };
+    }
+
     async function readSource(name, fetchValue, accessToken) {
         try {
             return { name, status: "available", value: await fetchValue(accessToken) };
         } catch (error) {
+            const status = error && typeof error === "object" ? error.status : undefined;
             return {
                 name,
-                status: error.status === 403 ? "restricted" : "unavailable",
-                value: null
+                status: status === 403 ? "restricted" : "unavailable",
+                value: null,
+                ...failureDetails(error)
             };
         }
     }
@@ -101,7 +117,12 @@ function createDashboardService({ config, httpClient, healthService }) {
             ];
             const outcomes = await Promise.all(requests);
             const values = Object.fromEntries(outcomes.map((item) => [item.name, item.value]));
-            const sourceStatuses = outcomes.map(({ name, status }) => ({ name, status }));
+            const sourceStatuses = outcomes.map(({ name, status, failureReason, upstreamStatus }) => ({
+                name,
+                status,
+                ...(failureReason ? { failureReason } : {}),
+                ...(upstreamStatus !== undefined ? { upstreamStatus } : {})
+            }));
             const caseSummary = values.cases;
             const services = await healthService.getServices();
 

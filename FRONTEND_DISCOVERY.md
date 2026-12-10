@@ -1,5 +1,14 @@
 # Resolve Frontend Discovery Audit
 
+> **Historical / superseded:** This audit is stale. It incorrectly says that
+> the frontend, Case Management and Notification are absent from this
+> repository. The current checkout contains `resolve-web` and runnable
+> Case Management, Workflow and Notification services. For the current
+> repository inventory and setup instructions, use
+> [PROJECT_SETUP_AND_AGENT_GUIDE.md](./PROJECT_SETUP_AND_AGENT_GUIDE.md).
+> Verify any architecture or feature claims below against current source code
+> before relying on them.
+
 ## Executive summary
 
 This repository is a multi-service backend ecosystem for Resolve, not a frontend application. There is no existing UI code, no route-based client app, and no React/Vue/Lovable-generated frontend in the repository snapshot. The codebase is primarily Node.js/TypeScript and JavaScript microservices with PostgreSQL/MySQL/Redis/Kafka dependencies.

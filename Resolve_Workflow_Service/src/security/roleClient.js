@@ -81,4 +81,13 @@ async function isUserAssignedToRole({ organizationId, userId, roleId }) {
     return payload.assigned;
 }
 
-module.exports = { resolveRoleReferences, isUserAssignedToRole };
+async function isOrganizationAdmin({ organizationId, userId }) {
+    const roles = await resolveRoleReferences(organizationId, ["ORG_ADMIN"]);
+    const roleId = roles.get("org_admin");
+    if (!roleId) {
+        return false;
+    }
+    return isUserAssignedToRole({ organizationId, userId, roleId });
+}
+
+module.exports = { resolveRoleReferences, isUserAssignedToRole, isOrganizationAdmin };
