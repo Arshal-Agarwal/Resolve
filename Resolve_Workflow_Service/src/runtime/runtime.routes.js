@@ -69,6 +69,12 @@ router.post(
 );
 
 router.get("/tasks/search", authorize("TASK_READ"), validation.validateTaskSearchQuery, asyncHandler(controller.searchTasks));
+router.get(
+    "/tasks/assigned",
+    authorize("TASK_READ"),
+    validation.validateAssignedTaskQuery,
+    asyncHandler(controller.listAssignedTasks)
+);
 router.get("/tasks", authorize("TASK_READ"), validation.validateListQuery, asyncHandler(controller.listTasks));
 router.post("/tasks", authorize("TASK_CREATE"), validation.validateCreateTask, asyncHandler(controller.createTask));
 router.get(

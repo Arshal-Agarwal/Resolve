@@ -15,7 +15,7 @@ import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/rbac/roles/")({ component: RolesPage });
 
-export default function RolesPage() {
+function RolesPage() {
   const {
     roles,
     permissions,

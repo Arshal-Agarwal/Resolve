@@ -285,6 +285,36 @@ test("global task search filters unauthorized cases before paging and totals", a
     assert.equal(secondPage.body.totalElements, 3);
 });
 
+test("assigned task listing is scoped to the authenticated user and tenant", async () => {
+    let received;
+    const controller = createRuntimeController({
+        repository: {
+            async listAssignedTasks(input) {
+                received = input;
+                return { content: [{ id: "assigned-task" }], page: 0, size: 20, totalElements: 1, totalPages: 1 };
+            }
+        }
+    });
+    const req = {
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        userId: "55555555-5555-4555-8555-555555555555",
+        permissions: ["TASK_READ"],
+        validatedQuery: { page: 0, size: 20 }
+    };
+    const res = response();
+
+    await controller.listAssignedTasks(req, res);
+
+    assert.deepEqual(received, {
+        tenantId: req.organizationId,
+        assigneeUserId: req.userId,
+        page: 0,
+        size: 20,
+        status: undefined
+    });
+    assert.equal(res.body.content[0].id, "assigned-task");
+});
+
 test("approval summary counts only visible cases", async () => {
     const hiddenCaseId = "99999999-9999-4999-8999-999999999999";
     const controller = createRuntimeController({

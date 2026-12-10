@@ -145,6 +145,34 @@ describe('record-level authorization policy', () => {
     ).toEqual([true]);
   });
 
+  test('allows standard users to read records directly assigned to them', () => {
+    const checks = [{
+      permission: 'CASE_READ',
+      recordChain: [caseRecord({
+        creatorUserId: userC,
+        assignedUserIds: [userB],
+        assignedTeamIds: [],
+      })],
+    }];
+    const standardUserGrant = grant({
+      name: 'STANDARD_USER',
+      scopes: ['self', 'assigned', 'related'],
+    });
+
+    expect(
+      evaluateRecordChecks(
+        { userId: userB, organizationId: tenantA, checks },
+        [standardUserGrant],
+      ),
+    ).toEqual([true]);
+    expect(
+      evaluateRecordChecks(
+        { userId: userA, organizationId: tenantA, checks },
+        [{ ...standardUserGrant, data_scopes: ['self', 'related'] }],
+      ),
+    ).toEqual([false]);
+  });
+
   test('keeps tenant isolation and permits cross-tenant access only through platform scope', () => {
     const otherTenantRecord = caseRecord({ organizationId: tenantB });
     const checks = [{ permission: 'CASE_READ', recordChain: [otherTenantRecord] }];

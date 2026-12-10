@@ -156,7 +156,7 @@ function RootComponent() {
 
 function AuthGate() {
   const { status } = useAuth();
-  const { loadErrors, reload } = useResolve();
+  const { loadErrors, reload, clearLoadErrors } = useResolve();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const search = useRouterState({ select: (state) => state.location.searchStr });
   const isPublicRoute = [
@@ -168,6 +168,12 @@ function AuthGate() {
   ].includes(pathname);
   const redirect = safeInternalRedirect(`${pathname}${search}`);
   const loginRedirect = new URLSearchParams(search).get("redirect") ?? undefined;
+
+  useEffect(() => {
+    if (loadErrors.length === 0) return;
+    const timeout = window.setTimeout(clearLoadErrors, 8000);
+    return () => window.clearTimeout(timeout);
+  }, [loadErrors, clearLoadErrors]);
 
   useEffect(() => {
     if (status === "unauthenticated" && !isPublicRoute) {
@@ -218,6 +224,14 @@ function AuthGate() {
               className="shrink-0 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-foreground/5"
             >
               Retry
+            </button>
+            <button
+              type="button"
+              onClick={clearLoadErrors}
+              className="shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium text-muted hover:bg-foreground/5 hover:text-foreground"
+              aria-label="Dismiss backend errors"
+            >
+              Dismiss
             </button>
           </div>
         </aside>

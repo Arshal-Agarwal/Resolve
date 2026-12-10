@@ -212,6 +212,64 @@ describe("AuthorizationService", () => {
     expect(service.canAccessCase(context("analyst"), cases[0]!)).toBe(true);
   });
 
+  it("allows access when the user appears after the first entry in a case assignment list", () => {
+    const multiAssignedCase: CaseRecord = {
+      ...cases[0]!,
+      assignedUserId: undefined,
+      assignedUserIds: ["someone-else", "analyst"],
+    };
+
+    expect(service.canAccessCase(context("analyst"), multiAssignedCase)).toBe(true);
+  });
+
+  it("allows cases already authorized by the backend even when role assignments are unavailable", () => {
+    const employee = users.find((item) => item.id === "employee")!;
+    const authorizedContext: AuthorizationContext = {
+      user: employee,
+      roleIds: [],
+      permissionCodes: new Set(["CASE_READ"]),
+      authorizedCaseIds: new Set(["case-sec"]),
+    };
+
+    expect(service.canAccessCase(authorizedContext, cases[0]!)).toBe(true);
+  });
+
+  it("allows an assigned task under a case authorized by the backend", () => {
+    const analyst = users.find((item) => item.id === "analyst")!;
+    const authorizedContext: AuthorizationContext = {
+      user: analyst,
+      roleIds: [],
+      permissionCodes: new Set(["CASE_READ", "TASK_READ"]),
+      authorizedCaseIds: new Set(["case-sec"]),
+    };
+
+    expect(service.canAccessTask(authorizedContext, tasks[0]!)).toBe(true);
+  });
+
+  it("allows a directly assigned task without exposing its inaccessible parent case", () => {
+    const analyst = users.find((item) => item.id === "analyst")!;
+    const assignedTaskContext: AuthorizationContext = {
+      user: analyst,
+      roleIds: [],
+      permissionCodes: new Set(["TASK_READ"]),
+    };
+
+    expect(service.canAccessTask(assignedTaskContext, tasks[0]!)).toBe(true);
+  });
+
+  it("recognizes the case owner as an authorized related user", () => {
+    const ownedCase: CaseRecord = {
+      ...cases[0]!,
+      assignedUserId: undefined,
+      assignedUserIds: [],
+      ownerUserId: "approver",
+      assignedRoleId: undefined,
+      assignedRoleIds: [],
+    };
+
+    expect(service.canAccessCase(context("approver"), ownedCase)).toBe(true);
+  });
+
   it("denies an unrelated standard employee restricted case access", () => {
     expect(service.canAccessCase(context("employee"), cases[0]!)).toBe(false);
   });
@@ -223,6 +281,58 @@ describe("AuthorizationService", () => {
   it("limits approval access to its assigned approver", () => {
     expect(service.canAccessApproval(context("approver"), approvals[0]!)).toBe(true);
     expect(service.canAccessApproval(context("employee"), approvals[0]!)).toBe(false);
+  });
+
+  it("only lets the assigned user or role decide an approval", () => {
+    expect(service.canDecideApproval(context("approver"), approvals[0]!)).toBe(true);
+    expect(service.canDecideApproval(context("employee"), approvals[0]!)).toBe(false);
+    expect(service.canDecideApproval(context("super"), approvals[0]!)).toBe(false);
+    expect(
+      service.canDecideApproval(context("approver"), {
+        ...approvals[0]!,
+        approverUserId: "",
+      }),
+    ).toBe(true);
+  });
+
+  it("does not grant case edit access to a security analyst", () => {
+    expect(service.canEditRecord(context("analyst"), cases[0]!)).toBe(false);
+  });
+
+  it("does not let an assigned case owner edit a case created by an administrator", () => {
+    const assignedCase = {
+      ...cases[0]!,
+      createdBy: "super",
+      ownerUserId: "analyst",
+      assignedUserId: undefined,
+      assignedUserIds: [],
+      assignedRoleId: undefined,
+      assignedRoleIds: [],
+    };
+    const analystWithUpdatePermission: AuthorizationContext = {
+      ...context("analyst"),
+      permissionCodes: new Set(["CASE_UPDATE"]),
+    };
+
+    expect(service.canEditRecord(analystWithUpdatePermission, assignedCase)).toBe(false);
+  });
+
+  it("recognizes membership in a custom approval role", () => {
+    const customRoleService = new AuthorizationService({
+      ...snapshot,
+      userRoleAssignments: [
+        ...snapshot.userRoleAssignments,
+        { userId: "approver", roleId: "custom-approval-role" },
+      ],
+    });
+    const roleApproval = {
+      ...approvals[0]!,
+      approverUserId: "",
+      approvalRoleId: "custom-approval-role",
+    };
+
+    expect(customRoleService.canAccessApproval(context("approver"), roleApproval)).toBe(true);
+    expect(customRoleService.canDecideApproval(context("approver"), roleApproval)).toBe(true);
   });
 
   it("provides auditors with permitted read-only case access", () => {

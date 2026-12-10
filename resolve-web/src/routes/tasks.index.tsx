@@ -12,7 +12,7 @@ import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/tasks/")({ component: TasksPage });
 
-export default function TasksPage() {
+function TasksPage() {
   const {
     tasks,
     cases,
@@ -231,11 +231,11 @@ export default function TasksPage() {
                     <Tag tone={toneForStatus(task.status)}>
                       {task.status.replace("_", " ").toUpperCase()}
                     </Tag>
-                    {task.requiredForStage && <Tag tone="warn">REQUIRED</Tag>}
+                    {task.requiredForStage && <Tag tone="warn">REQUIRED FOR STAGE</Tag>}
                   </div>
                   <p className="mt-1 text-sm text-muted">{task.description}</p>
                   <div className="mt-2 flex flex-wrap gap-3 font-mono text-[10px] text-muted">
-                    <span>{caseById.get(task.caseId)?.ref ?? "Unlinked case"}</span>
+                    <span>{caseById.get(task.caseId)?.ref ?? "Restricted case"}</span>
                     <span>Assignee: {task.assignee}</span>
                     {task.assigneeTeamId && (
                       <span>Team: {teamById.get(task.assigneeTeamId)?.name}</span>

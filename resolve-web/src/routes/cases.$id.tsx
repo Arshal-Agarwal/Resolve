@@ -19,6 +19,7 @@ import {
   useResolve,
   type ApprovalRequest,
   type CaseRecord,
+  type TaskRecord,
   type WorkflowNode,
 } from "@/lib/resolve-store";
 import { FileUpload } from "@/components/files/FileUpload";
@@ -72,6 +73,45 @@ const toneForPriority = (p: CaseRecord["priority"]) => {
       return "muted";
   }
 };
+
+function CaseTasksPanel({ tasks }: { tasks: TaskRecord[] }) {
+  return (
+    <section className="mt-4 rounded-xl border border-border bg-surface px-4 py-4">
+      <div className="mb-3 flex items-center gap-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Case tasks</h3>
+        <span className="font-mono text-[10px] text-muted">{tasks.length}</span>
+      </div>
+      {tasks.length === 0 ? (
+        <p className="text-sm text-muted">No tasks have been added to this case.</p>
+      ) : (
+        <ul className="space-y-2">
+          {tasks.map((task) => (
+            <li key={task.id} className="rounded-lg border border-border px-3 py-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium">{task.title}</span>
+                <Tag
+                  tone={
+                    task.status === "completed"
+                      ? "success"
+                      : task.status === "in_progress"
+                        ? "primary"
+                        : task.status === "cancelled"
+                          ? "danger"
+                          : "muted"
+                  }
+                >
+                  {task.status.replace("_", " ")}
+                </Tag>
+                {task.requiredForStage && <Tag tone="warn">Required for stage completion</Tag>}
+              </div>
+              {task.description && <p className="mt-1 text-xs text-muted">{task.description}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 const initials = (name: string) =>
   name
@@ -619,6 +659,7 @@ function DocumentsTab({ caseId }: { caseId: string }) {
 function ApprovalsTab({ caseId }: { caseId: string }) {
   const { approvals, documents, approveRequest, rejectRequest, attachmentRelationships } =
     useResolve();
+  const { canDecideApproval, canPerformAction } = useAuthorization();
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [metadata, setMetadata] = useState<Record<string, StoredFileMetadata>>({});
   const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
@@ -640,6 +681,13 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
   );
 
   const decide = async (a: ApprovalRequest, decision: "approved" | "rejected") => {
+    if (
+      !canDecideApproval(a.id) ||
+      !canPerformAction(decision === "approved" ? "approvals.approve" : "approvals.reject")
+    ) {
+      window.alert("You are not assigned or authorized to decide this approval.");
+      return;
+    }
     const note = (notes[a.id] ?? "").trim();
     try {
       if (decision === "approved") await approveRequest(a.id, note);
@@ -703,7 +751,10 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
                     </div>
                   </section>
 
-                  {a.status === "pending" ? (
+                  {a.status === "pending" &&
+                  canDecideApproval(a.id) &&
+                  (canPerformAction("approvals.approve") ||
+                    canPerformAction("approvals.reject")) ? (
                     <div className="mt-3 space-y-2">
                       <TextArea
                         value={notes[a.id] ?? ""}
@@ -711,8 +762,14 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
                         onChange={(e) => setNotes((n) => ({ ...n, [a.id]: e.target.value }))}
                       />
                       <div className="flex gap-2">
-                        <PrimaryButton onClick={() => decide(a, "approved")}>Approve</PrimaryButton>
-                        <DangerButton onClick={() => decide(a, "rejected")}>Reject</DangerButton>
+                        {canDecideApproval(a.id) && canPerformAction("approvals.approve") && (
+                          <PrimaryButton onClick={() => decide(a, "approved")}>
+                            Approve
+                          </PrimaryButton>
+                        )}
+                        {canDecideApproval(a.id) && canPerformAction("approvals.reject") && (
+                          <DangerButton onClick={() => decide(a, "rejected")}>Reject</DangerButton>
+                        )}
                       </div>
                     </div>
                   ) : (
@@ -755,11 +812,12 @@ function CaseDetail() {
     documents,
     approvals,
     updateCase,
+    createTask,
     deleteCase,
     toggleNode,
     ready,
   } = useResolve();
-  const { canEditRecord, canPerformAction } = useAuthorization();
+  const { currentUser, canEditRecord, canPerformAction } = useAuthorization();
   const navigate = useNavigate();
   const caseRecord = cases.find((c) => c.id === id);
   const workflow = workflows.find((w) => w.id === caseRecord?.workflowId);
@@ -770,6 +828,13 @@ function CaseDetail() {
   const [stageConviction, setStageConviction] = useState("");
   const [stageIdempotencyKey, setStageIdempotencyKey] = useState("");
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
+  const [addTaskOpen, setAddTaskOpen] = useState(false);
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskDescription, setTaskDescription] = useState("");
+  const [taskPriority, setTaskPriority] = useState<"low" | "medium" | "high">("medium");
+  const [taskDueDate, setTaskDueDate] = useState("");
+  const [taskRequiredForStage, setTaskRequiredForStage] = useState(false);
+  const [creatingTask, setCreatingTask] = useState(false);
 
   const [form, setForm] = useState({
     title: "",
@@ -792,6 +857,10 @@ function CaseDetail() {
       </Shell>
     );
   }
+
+  const caseTasks = tasks.filter((task) => task.caseId === caseRecord.id);
+  const currentStage = workflow?.stages[caseRecord.stageIndex];
+  const canRequireStageCompletion = Boolean(caseRecord.workflowInstanceId && currentStage?.id);
 
   const openEdit = () => {
     setForm({
@@ -849,6 +918,41 @@ function CaseDetail() {
     }
   };
 
+  const canCreateCaseTask = Boolean(
+    currentUser &&
+    caseRecord.createdBy?.toLowerCase() === currentUser.id.toLowerCase() &&
+    canEditRecord(caseRecord) &&
+    canPerformAction("case_tasks.create", caseRecord.organizationId),
+  );
+  const submitCaseTask = async () => {
+    if (!canCreateCaseTask || !taskTitle.trim()) return;
+    setCreatingTask(true);
+    try {
+      await createTask({
+        caseId: caseRecord.id,
+        title: taskTitle.trim(),
+        description: taskDescription.trim(),
+        status: "pending",
+        priority: taskPriority,
+        assignee: "",
+        assigneeTeamId: null,
+        dueDate: taskDueDate ? new Date(`${taskDueDate}T12:00:00`).toISOString() : null,
+        requiredForStage: taskRequiredForStage,
+        dependsOnTaskIds: [],
+      });
+      setAddTaskOpen(false);
+      setTaskTitle("");
+      setTaskDescription("");
+      setTaskPriority("medium");
+      setTaskDueDate("");
+      setTaskRequiredForStage(false);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Unable to add task to this case.");
+    } finally {
+      setCreatingTask(false);
+    }
+  };
+
   // Counts for tab badges
   const commentCount = comments.filter((c) => c.caseId === caseRecord.id).length;
   const docCount = documents.filter((d) => d.caseId === caseRecord.id).length;
@@ -876,6 +980,20 @@ function CaseDetail() {
       breadcrumb={<Crumb parts={["Cases", caseRecord.ref]} />}
       actions={
         <>
+          {canCreateCaseTask && (
+            <PrimaryButton
+              onClick={() => {
+                setTaskTitle("");
+                setTaskDescription("");
+                setTaskPriority("medium");
+                setTaskDueDate("");
+                setTaskRequiredForStage(false);
+                setAddTaskOpen(true);
+              }}
+            >
+              + Add task
+            </PrimaryButton>
+          )}
           <Select
             value={caseRecord.status}
             disabled={!canEditRecord(caseRecord)}
@@ -1024,78 +1142,86 @@ function CaseDetail() {
 
           {/* Tab content */}
           <div className="mt-4">
-            {activeTab === "overview" &&
-              (workflow ? (
-                <div
-                  className="rise rounded-xl bg-surface backdrop-blur-xl border border-border overflow-hidden"
-                  style={{ animationDelay: "120ms" }}
-                >
-                  <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-surface-solid">
-                    <span className="size-6 rounded-full bg-primary text-primary-foreground grid place-items-center text-[11px] font-bold">
-                      {caseRecord.stageIndex + 1}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold">
-                        {workflow.stages[caseRecord.stageIndex]?.name || "Unknown stage"}
-                      </p>
-                      {workflow.stages[caseRecord.stageIndex]?.description && (
-                        <p className="text-[11px] text-muted">
-                          {workflow.stages[caseRecord.stageIndex]?.description}
+            {activeTab === "overview" && (
+              <>
+                {workflow ? (
+                  <div
+                    className="rise rounded-xl bg-surface backdrop-blur-xl border border-border overflow-hidden"
+                    style={{ animationDelay: "120ms" }}
+                  >
+                    <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-surface-solid">
+                      <span className="size-6 rounded-full bg-primary text-primary-foreground grid place-items-center text-[11px] font-bold">
+                        {caseRecord.stageIndex + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold">
+                          {workflow.stages[caseRecord.stageIndex]?.name || "Unknown stage"}
                         </p>
+                        {workflow.stages[caseRecord.stageIndex]?.description && (
+                          <p className="text-[11px] text-muted">
+                            {workflow.stages[caseRecord.stageIndex]?.description}
+                          </p>
+                        )}
+                      </div>
+                      <div className="ml-auto flex items-center gap-2">
+                        <button
+                          onClick={() => advanceStage(1)}
+                          disabled={caseRecord.stageIndex === workflow.stages.length - 1}
+                          className="text-[11px] font-mono text-primary hover:text-primary px-2 py-1 rounded disabled:opacity-30 disabled:hover:text-primary bg-primary/10 hover:bg-primary/20 transition-colors"
+                        >
+                          Next stage →
+                        </button>
+                      </div>
+                    </div>
+                    <div className="px-4 pb-4 pt-2 min-h-[200px]">
+                      {workflow.stages[caseRecord.stageIndex]?.nodes.length === 0 ? (
+                        <p className="text-sm text-muted text-center mt-8">
+                          No workflow checklist items in this stage.
+                        </p>
+                      ) : (
+                        <ChecklistTree
+                          nodes={workflow.stages[caseRecord.stageIndex]?.nodes || []}
+                          parentId={null}
+                          depth={0}
+                          caseRecord={caseRecord}
+                          toggleableNodeIds={
+                            new Set(
+                              tasks
+                                .filter(
+                                  (task) =>
+                                    task.caseId === caseRecord.id &&
+                                    task.status !== "completed" &&
+                                    typeof task.templateNodeId === "string",
+                                )
+                                .map((task) => task.templateNodeId as string),
+                            )
+                          }
+                          onToggle={(nodeId) => {
+                            if (!canEditRecord(caseRecord)) {
+                              window.alert("You do not have permission to update this case.");
+                              return;
+                            }
+                            void toggleNode(caseRecord.id, nodeId).catch((error: unknown) =>
+                              window.alert(
+                                error instanceof Error ? error.message : "Unable to complete task.",
+                              ),
+                            );
+                          }}
+                        />
                       )}
                     </div>
-                    <div className="ml-auto flex items-center gap-2">
-                      <button
-                        onClick={() => advanceStage(1)}
-                        disabled={caseRecord.stageIndex === workflow.stages.length - 1}
-                        className="text-[11px] font-mono text-primary hover:text-primary px-2 py-1 rounded disabled:opacity-30 disabled:hover:text-primary bg-primary/10 hover:bg-primary/20 transition-colors"
-                      >
-                        Next stage →
-                      </button>
-                    </div>
                   </div>
-                  <div className="px-4 pb-4 pt-2 min-h-[200px]">
-                    {workflow.stages[caseRecord.stageIndex]?.nodes.length === 0 ? (
-                      <p className="text-sm text-muted text-center mt-8">No items in this stage.</p>
-                    ) : (
-                      <ChecklistTree
-                        nodes={workflow.stages[caseRecord.stageIndex]?.nodes || []}
-                        parentId={null}
-                        depth={0}
-                        caseRecord={caseRecord}
-                        toggleableNodeIds={new Set(
-                          tasks
-                            .filter(
-                              (task) =>
-                                task.caseId === caseRecord.id &&
-                                task.status !== "completed" &&
-                                typeof task.templateNodeId === "string",
-                            )
-                            .map((task) => task.templateNodeId as string),
-                        )}
-                        onToggle={(nodeId) => {
-                          if (!canEditRecord(caseRecord)) {
-                            window.alert("You do not have permission to update this case.");
-                            return;
-                          }
-                          void toggleNode(caseRecord.id, nodeId).catch((error: unknown) =>
-                            window.alert(
-                              error instanceof Error ? error.message : "Unable to complete task.",
-                            ),
-                          );
-                        }}
-                      />
-                    )}
+                ) : (
+                  <div className="rounded-xl bg-surface backdrop-blur-xl border border-border p-8 text-center">
+                    <p className="text-sm font-medium">Workflow missing</p>
+                    <p className="text-sm text-muted mt-1">
+                      The workflow for this case is unavailable or has been deleted.
+                    </p>
                   </div>
-                </div>
-              ) : (
-                <div className="rounded-xl bg-surface backdrop-blur-xl border border-border p-8 text-center">
-                  <p className="text-sm font-medium">Workflow missing</p>
-                  <p className="text-sm text-muted mt-1">
-                    The workflow for this case has been deleted.
-                  </p>
-                </div>
-              ))}
+                )}
+                <CaseTasksPanel tasks={caseTasks} />
+              </>
+            )}
 
             {activeTab === "comments" && <CommentsTab caseId={caseRecord.id} />}
             {activeTab === "audit" && <AuditTab caseId={caseRecord.id} />}
@@ -1142,6 +1268,74 @@ function CaseDetail() {
         <div className="flex justify-end gap-2 pt-1">
           <GhostButton onClick={() => setEditModal(false)}>Cancel</GhostButton>
           <PrimaryButton onClick={saveEdit}>Save</PrimaryButton>
+        </div>
+      </Modal>
+
+      <Modal
+        open={addTaskOpen}
+        title={`Add task · ${caseRecord.ref}`}
+        onClose={() => {
+          if (!creatingTask) setAddTaskOpen(false);
+        }}
+      >
+        <Field label="Task title">
+          <TextInput
+            autoFocus
+            value={taskTitle}
+            onChange={(event) => setTaskTitle(event.target.value)}
+            placeholder="Describe the work to be done"
+            maxLength={255}
+          />
+        </Field>
+        <Field label="Description">
+          <TextArea
+            value={taskDescription}
+            onChange={(event) => setTaskDescription(event.target.value)}
+            placeholder="Optional details"
+            maxLength={10000}
+          />
+        </Field>
+        <Field label="Priority">
+          <Select
+            value={taskPriority}
+            onChange={(event) => setTaskPriority(event.target.value as "low" | "medium" | "high")}
+          >
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </Select>
+        </Field>
+        <Field label="Due date (optional)">
+          <TextInput
+            type="date"
+            value={taskDueDate}
+            onChange={(event) => setTaskDueDate(event.target.value)}
+          />
+        </Field>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={taskRequiredForStage}
+            disabled={!canRequireStageCompletion}
+            onChange={(event) => setTaskRequiredForStage(event.target.checked)}
+          />
+          Required for stage completion
+        </label>
+        {!canRequireStageCompletion && (
+          <p className="text-xs text-muted">
+            This case needs an active workflow stage before a task can block stage completion.
+          </p>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          <GhostButton onClick={() => setAddTaskOpen(false)} disabled={creatingTask}>
+            Cancel
+          </GhostButton>
+          <PrimaryButton
+            onClick={() => void submitCaseTask()}
+            disabled={!taskTitle.trim() || creatingTask || !canCreateCaseTask}
+          >
+            {creatingTask ? "Adding..." : "Add task"}
+          </PrimaryButton>
         </div>
       </Modal>
 

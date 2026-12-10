@@ -9,7 +9,7 @@ import { searchAudit } from "@/services/auditApi";
 
 export const Route = createFileRoute("/audit/")({ component: AuditPage });
 
-export default function AuditPage() {
+function AuditPage() {
   const { users, ready } = useResolve();
   const { canAccessCase, hasRole } = useAuthorization();
   const { accessToken } = useAuth();

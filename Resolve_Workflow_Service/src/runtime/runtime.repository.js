@@ -1289,6 +1289,50 @@ async function listTasks({ tenantId, caseId, page, size, status }) {
     };
 }
 
+async function listAssignedTasks({ tenantId, assigneeUserId, page, size, status }) {
+    const values = [tenantId, assigneeUserId];
+    const filters = ["tenant_id = $1", "assignee_user_id = $2"];
+    if (status) {
+        values.push(status);
+        filters.push(`status = $${values.length}`);
+    }
+    const where = filters.join(" AND ");
+    const count = await pool.query(
+        `SELECT count(*)::int AS total FROM runtime_tasks WHERE ${where}`,
+        values
+    );
+    values.push(size, page * size);
+    const result = await pool.query(
+        `SELECT id, tenant_id, case_id, workflow_instance_id, workflow_id, workflow_version,
+                stage_id, template_node_id, title, description, status, priority,
+                assignee_user_id, assignee_team_id, due_at, required_for_stage,
+                created_by, completed_at, cancelled_at, created_at, updated_at
+           FROM runtime_tasks
+          WHERE ${where}
+          ORDER BY created_at DESC, id
+          LIMIT $${values.length - 1} OFFSET $${values.length}`,
+        values
+    );
+    const taskIds = result.rows.map((row) => row.id);
+    const dependenciesResult = taskIds.length ? await pool.query(
+        `SELECT task_id, depends_on_task_id
+           FROM task_dependencies
+          WHERE tenant_id = $1 AND task_id = ANY($2::uuid[])`,
+        [tenantId, taskIds]
+    ) : { rows: [] };
+    const dependenciesByTask = new Map(taskIds.map((id) => [id, []]));
+    for (const dependency of dependenciesResult.rows) {
+        dependenciesByTask.get(dependency.task_id).push(dependency.depends_on_task_id);
+    }
+    return {
+        content: result.rows.map((row) => mapTask(row, dependenciesByTask.get(row.id))),
+        page,
+        size,
+        totalElements: count.rows[0].total,
+        totalPages: Math.ceil(count.rows[0].total / size)
+    };
+}
+
 async function countSearchTaskCandidates({ tenantId, q, status }) {
     const values = [tenantId, `%${q.replace(/[\\%_]/g, '\\$&')}%`];
     const filters = [
@@ -1518,6 +1562,7 @@ module.exports = {
     createTask,
     getTask,
     listTasks,
+    listAssignedTasks,
     countSearchTaskCandidates,
     searchTaskBatch,
     updateTask,

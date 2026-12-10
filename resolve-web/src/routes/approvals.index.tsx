@@ -19,7 +19,7 @@ import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/approvals/")({ component: ApprovalsPage });
 
-export default function ApprovalsPage() {
+function ApprovalsPage() {
   const {
     approvals,
     cases,
@@ -32,7 +32,7 @@ export default function ApprovalsPage() {
     attachmentRelationships,
     ready,
   } = useResolve();
-  const { hasPermission, canAccessApproval, canPerformAction } = useAuthorization();
+  const { canAccessApproval, canDecideApproval, canPerformAction } = useAuthorization();
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [requestForm, setRequestForm] = useState({
@@ -73,6 +73,7 @@ export default function ApprovalsPage() {
   const decide = (approval: ApprovalRequest, decision: "approved" | "rejected") => {
     if (
       !canAccessApproval(approval.id) ||
+      !canDecideApproval(approval.id) ||
       (decision === "approved"
         ? !canPerformAction("approvals.approve")
         : !canPerformAction("approvals.reject"))
@@ -243,12 +244,12 @@ export default function ApprovalsPage() {
                       placeholder="Decision notes (optional)"
                     />
                     <div className="flex gap-2">
-                      {canPerformAction("approvals.approve") && (
+                      {canDecideApproval(approval.id) && canPerformAction("approvals.approve") && (
                         <PrimaryButton onClick={() => decide(approval, "approved")}>
                           Approve
                         </PrimaryButton>
                       )}
-                      {canPerformAction("approvals.reject") && (
+                      {canDecideApproval(approval.id) && canPerformAction("approvals.reject") && (
                         <DangerButton onClick={() => decide(approval, "rejected")}>
                           Reject
                         </DangerButton>
@@ -277,8 +278,12 @@ export default function ApprovalsPage() {
       </Modal>
       <Modal open={createOpen} title="Request approval" onClose={() => setCreateOpen(false)}>
         {requestableCases.length === 0 && (
-          <p role="status" className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-sm">
-            No cases have an active workflow stage. Start a case workflow before requesting approval.
+          <p
+            role="status"
+            className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-sm"
+          >
+            No cases have an active workflow stage. Start a case workflow before requesting
+            approval.
           </p>
         )}
         <Field label="Case and current stage">
@@ -323,9 +328,9 @@ export default function ApprovalsPage() {
               ? users
                   .filter((user) => user.status === "active")
                   .map((user) => (
-                  <option key={user.id} value={user.id}>
-                    {user.name}
-                  </option>
+                    <option key={user.id} value={user.id}>
+                      {user.name}
+                    </option>
                   ))
               : roles.map((role) => (
                   <option key={role.id} value={role.id}>

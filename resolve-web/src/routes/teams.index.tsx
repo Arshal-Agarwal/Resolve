@@ -16,7 +16,7 @@ import { newIdempotencyKey } from "@/services/backendApi";
 
 export const Route = createFileRoute("/teams/")({ component: TeamsPage });
 
-export default function TeamsPage() {
+function TeamsPage() {
   const {
     teams,
     users,

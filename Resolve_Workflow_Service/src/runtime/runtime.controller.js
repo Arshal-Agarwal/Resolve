@@ -229,6 +229,19 @@ function createRuntimeController({
             return res.status(200).json(result);
         },
 
+        async listAssignedTasks(req, res) {
+            requirePermission(req, "TASK_READ");
+            const { page, size, status } = req.validatedQuery;
+            const result = await repository.listAssignedTasks({
+                tenantId: req.organizationId,
+                assigneeUserId: req.userId,
+                page,
+                size,
+                status
+            });
+            return res.status(200).json(result);
+        },
+
         async searchTasks(req, res) {
             requirePermission(req, "CASE_READ");
             const { q, page, size, status } = req.validatedQuery;

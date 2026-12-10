@@ -19,7 +19,7 @@ import { useAuth } from "@/lib/auth-context";
 
 export const Route = createFileRoute("/documents/")({ component: DocumentsPage });
 
-export default function DocumentsPage() {
+function DocumentsPage() {
   const { documents, cases, deleteDocument, reload, ready } = useResolve();
   const { hasPermission, canAccessDocument, canAccessFile, canPerformAction } = useAuthorization();
   const { accessToken } = useAuth();

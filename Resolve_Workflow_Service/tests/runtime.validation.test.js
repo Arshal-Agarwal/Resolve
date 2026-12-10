@@ -29,6 +29,15 @@ test("global task search requires a bounded non-trivial query", async () => {
     );
 });
 
+test("assigned task list accepts only paging and status filters", async () => {
+    const parsed = await parseQuery(validation.validateAssignedTaskQuery, { size: "10" });
+    assert.deepEqual(parsed, { page: 0, size: 10 });
+    await assert.rejects(
+        parseQuery(validation.validateAssignedTaskQuery, { caseId: uuidA }),
+        { code: "TASK_VALIDATION_ERROR" }
+    );
+});
+
 test("runtime task validation requires a case and a complete stage link for gated tasks", async () => {
     await assert.rejects(parseBody(validation.validateCreateTask, {
         caseId: uuidA,

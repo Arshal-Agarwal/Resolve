@@ -84,6 +84,7 @@ const taskListFields = {
 };
 const listTaskQuerySchema = z.object({ caseId: uuid, ...taskListFields }).strict();
 const listCaseTaskQuerySchema = z.object(taskListFields).strict();
+const listAssignedTaskQuerySchema = z.object(taskListFields).strict();
 const listTaskSearchQuerySchema = z.object({
     q: z.string().trim().min(2).max(120),
     page: z.coerce.number().int().min(0).max(1000000).default(0),
@@ -218,6 +219,7 @@ module.exports = {
     validateIdempotencyKey,
     validateListQuery,
     validateTaskSearchQuery,
+    validateAssignedTaskQuery: validateListQueryWith(listAssignedTaskQuerySchema),
     validateCaseListQuery: validateListQueryWith(listCaseTaskQuerySchema),
     validateTaskId: validateUuidParam("taskId", "Task", "TASK_NOT_FOUND"),
     validateCaseId: validateUuidParam("caseId", "Case", "CASE_NOT_FOUND"),

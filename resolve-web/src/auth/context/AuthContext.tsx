@@ -38,6 +38,7 @@ interface AuthContextValue {
   canAccessTask: (taskId: string) => boolean;
   canAccessWorkflow: (workflowId: string) => boolean;
   canAccessApproval: (approvalId: string) => boolean;
+  canDecideApproval: (approvalId: string) => boolean;
   canAccessDocument: (documentId: string) => boolean;
   canAccessFile: (fileId: string) => boolean;
   canPerformAction: (permission: Permission, organizationId?: string) => boolean;
@@ -99,6 +100,7 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
       user: currentUser,
       roleIds,
       permissionCodes: new Set(authenticatedUser?.permissions ?? []),
+      authorizedCaseIds: new Set(state.cases.map((caseRecord) => caseRecord.id)),
     };
 
     return {
@@ -121,6 +123,10 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
       canAccessApproval: (approvalId) => {
         const item = state.approvals.find((approval) => approval.id === approvalId);
         return item ? service.canAccessApproval(authorization, item) : false;
+      },
+      canDecideApproval: (approvalId) => {
+        const item = state.approvals.find((approval) => approval.id === approvalId);
+        return item ? service.canDecideApproval(authorization, item) : false;
       },
       canAccessDocument: (documentId) => {
         const item = state.documents.find((document) => document.id === documentId);

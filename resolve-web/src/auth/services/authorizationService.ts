@@ -14,6 +14,7 @@ export interface AuthorizationContext {
   user: User | null;
   roleIds: RoleId[];
   permissionCodes?: ReadonlySet<string>;
+  authorizedCaseIds?: ReadonlySet<string>;
 }
 
 const backendPermissionCodes: Record<Permission, string[]> = {
@@ -56,6 +57,19 @@ const backendPermissionCodes: Record<Permission, string[]> = {
 export class AuthorizationService {
   constructor(private readonly snapshot: AuthorizationSnapshot) {}
 
+  private isAssignedRole(context: AuthorizationContext, roleId: string): boolean {
+    if (!context.user) return false;
+    const normalizedRoleId = roleId.toLowerCase();
+    return (
+      context.roleIds.some((assignedRoleId) => assignedRoleId.toLowerCase() === normalizedRoleId) ||
+      this.snapshot.userRoleAssignments.some(
+        (assignment) =>
+          assignment.userId.toLowerCase() === context.user?.id.toLowerCase() &&
+          assignment.roleId.toLowerCase() === normalizedRoleId,
+      )
+    );
+  }
+
   getRoleIds(userId: string): RoleId[] {
     const ids = this.snapshot.userRoleAssignments
       .filter((assignment) => assignment.userId === userId)
@@ -96,6 +110,7 @@ export class AuthorizationService {
     ) {
       return false;
     }
+    if (context.authorizedCaseIds?.has(caseRecord.id)) return true;
     if (
       this.hasRole(context, "role-auditor") &&
       caseRecord.organizationId &&
@@ -111,8 +126,11 @@ export class AuthorizationService {
       return true;
     }
     const matchedAssignment =
+      (!!caseRecord.ownerUserId && caseRecord.ownerUserId === context.user.id) ||
       (!!caseRecord.assignedUserId && caseRecord.assignedUserId === context.user.id) ||
+      (caseRecord.assignedUserIds ?? []).includes(context.user.id) ||
       (!!caseRecord.assignedTeamId && caseRecord.assignedTeamId === context.user.teamId) ||
+      (caseRecord.assignedTeamIds ?? []).includes(context.user.teamId ?? "") ||
       (!!caseRecord.assignedRoleId &&
         context.roleIds.includes(caseRecord.assignedRoleId as RoleId)) ||
       (caseRecord.assignedRoleIds ?? []).some((roleId) =>
@@ -123,8 +141,11 @@ export class AuthorizationService {
         context.roleIds.includes(roleId as RoleId),
       );
     if (
+      caseRecord.ownerUserId ||
       caseRecord.assignedUserId ||
+      (caseRecord.assignedUserIds?.length ?? 0) > 0 ||
       caseRecord.assignedTeamId ||
+      (caseRecord.assignedTeamIds?.length ?? 0) > 0 ||
       caseRecord.assignedRoleId ||
       (caseRecord.assignedRoleIds?.length ?? 0) > 0 ||
       (caseRecord.relatedUserIds?.length ?? 0) > 0 ||
@@ -139,6 +160,13 @@ export class AuthorizationService {
 
   canAccessTask(context: AuthorizationContext, task: TaskRecord): boolean {
     if (!this.hasPermission(context, "case_tasks.view")) return false;
+    if (
+      context.user &&
+      task.organizationId === context.user.organizationId &&
+      task.assigneeUserId === context.user.id
+    ) {
+      return true;
+    }
     const parent = this.snapshot.cases.find((caseRecord) => caseRecord.id === task.caseId);
     if (!parent || !this.canAccessCase(context, parent)) return false;
     if (this.hasRole(context, "role-platform-admin") || this.hasRole(context, "role-org-admin")) {
@@ -209,15 +237,29 @@ export class AuthorizationService {
       return true;
     }
     if (
-      (!!approval.approvalRoleId && context.roleIds.includes(approval.approvalRoleId as RoleId)) ||
-      (approval.assignedRoleIds ?? []).some((roleId) =>
-        context.roleIds.includes(roleId as RoleId),
-      ) ||
-      (approval.relatedRoleIds ?? []).some((roleId) => context.roleIds.includes(roleId as RoleId))
+      (!!approval.approvalRoleId && this.isAssignedRole(context, approval.approvalRoleId)) ||
+      (approval.assignedRoleIds ?? []).some((roleId) => this.isAssignedRole(context, roleId)) ||
+      (approval.relatedRoleIds ?? []).some((roleId) => this.isAssignedRole(context, roleId))
     ) {
       return true;
     }
     return false;
+  }
+
+  canDecideApproval(context: AuthorizationContext, approval: ApprovalRequest): boolean {
+    if (!context.user) return false;
+    const userId = context.user.id.toLowerCase();
+    if (
+      [approval.approverUserId, approval.assignedUserId].some(
+        (assignedUserId) => assignedUserId?.toLowerCase() === userId,
+      )
+    ) {
+      return true;
+    }
+    const roleIds = [approval.approvalRoleId, ...(approval.assignedRoleIds ?? [])].filter(
+      (roleId): roleId is string => Boolean(roleId),
+    );
+    return roleIds.some((roleId) => this.isAssignedRole(context, roleId));
   }
 
   canAccessDocument(context: AuthorizationContext, document: DocumentRecord): boolean {
@@ -265,6 +307,7 @@ export class AuthorizationService {
           this.hasRole(context, "role-org-admin") ||
           record.createdBy === context.user?.id ||
           record.assignedUserId === context.user?.id ||
+          (record.assignedUserIds ?? []).includes(context.user.id) ||
           record.assignedRoleIds?.some((roleId) => context.roleIds.includes(roleId as RoleId)) ||
           (!!record.assignedRoleId && context.roleIds.includes(record.assignedRoleId as RoleId)))
       );

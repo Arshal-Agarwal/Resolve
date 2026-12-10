@@ -60,7 +60,8 @@ type StatusTab = (typeof STATUS_TABS)[number];
 
 function CasesPage() {
   const { workflows, cases, users, createCase, updateCase, deleteCase, ready } = useResolve();
-  const { currentUser, hasPermission, canAccessCase, canPerformAction } = useAuthorization();
+  const { currentUser, hasPermission, canAccessCase, canEditRecord, canPerformAction } =
+    useAuthorization();
   const { upload } = useFileAttachments();
   const navigate = useNavigate();
 
@@ -160,7 +161,7 @@ function CasesPage() {
     setUploading(true);
     try {
       if (editing) {
-        if (!canPerformAction("cases.edit", editing.organizationId)) {
+        if (!canEditRecord(editing)) {
           throw new Error("You do not have permission to edit this case.");
         }
         await updateCase(editing.id, {
@@ -356,7 +357,7 @@ function CasesPage() {
                   >
                     Open
                   </Link>
-                  {canPerformAction("cases.edit", c.organizationId) && (
+                  {canEditRecord(c) && (
                     <button
                       onClick={() => openEdit(c)}
                       className="px-3 py-1.5 rounded-lg text-sm font-medium text-foreground/70 hover:bg-foreground/5"
@@ -429,15 +430,12 @@ function CasesPage() {
           </Select>
         </Field>
         <Field label="Owner">
-          <Select
-            value={form.owner}
-            onChange={(e) => setForm({ ...form, owner: e.target.value })}
-          >
+          <Select value={form.owner} onChange={(e) => setForm({ ...form, owner: e.target.value })}>
             <option value="">Unassigned</option>
             {availableOwners.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.name} ({user.email})
-                </option>
+              <option key={user.id} value={user.id}>
+                {user.name} ({user.email})
+              </option>
             ))}
           </Select>
         </Field>

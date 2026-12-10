@@ -57,8 +57,11 @@ export interface CaseRecord {
   title: string;
   summary: string;
   organizationId?: string;
+  ownerUserId?: string | null;
   assignedRoleId?: string;
   assignedRoleIds?: string[];
+  assignedUserIds?: string[];
+  assignedTeamIds?: string[];
   relatedUserIds?: string[];
   relatedRoleIds?: string[];
   assignedUserId?: string;
@@ -354,6 +357,47 @@ function mapWorkflowEntity(item: BackendEntity, organizationId?: string): Workfl
   };
 }
 
+function mapTaskEntity(
+  item: BackendEntity,
+  caseId: string,
+  organizationId: string,
+  users: User[],
+  teams: Team[],
+  currentUser: { id: string; name: string },
+): TaskRecord {
+  const assigneeUserId = typeof item.assigneeUserId === "string" ? item.assigneeUserId : null;
+  const assigneeTeamId = typeof item.assigneeTeamId === "string" ? item.assigneeTeamId : null;
+  return {
+    id: String(item.id),
+    caseId,
+    ...(typeof item.templateNodeId === "string" ? { templateNodeId: item.templateNodeId } : {}),
+    ...(typeof item.workflowInstanceId === "string"
+      ? { workflowInstanceId: item.workflowInstanceId }
+      : {}),
+    ...(typeof item.stageId === "string" ? { stageId: item.stageId } : {}),
+    organizationId,
+    ...(assigneeUserId ? { assigneeUserId } : {}),
+    ...(typeof item.createdBy === "string" ? { createdBy: item.createdBy } : {}),
+    title: String(item.title),
+    description: String(item.description || ""),
+    status: item.status as TaskRecord["status"],
+    priority: item.priority as TaskRecord["priority"],
+    assignee:
+      users.find((user) => user.id === assigneeUserId)?.name ||
+      teams.find((team) => team.id === assigneeTeamId)?.name ||
+      (assigneeUserId === currentUser.id ? currentUser.name : ""),
+    assigneeTeamId,
+    dueDate: typeof item.dueDate === "string" ? item.dueDate : null,
+    requiredForStage: Boolean(item.requiredForStage),
+    dependsOnTaskIds: Array.isArray(item.dependsOnTaskIds) ? item.dependsOnTaskIds.map(String) : [],
+    dependsOnTaskId: Array.isArray(item.dependsOnTaskIds)
+      ? String(item.dependsOnTaskIds[0] || "") || null
+      : null,
+    completedAt: typeof item.completedAt === "string" ? item.completedAt : null,
+    createdAt: String(item.createdAt || ""),
+  };
+}
+
 async function persistWorkflowStages(
   workflowId: string,
   currentStages: WorkflowStage[],
@@ -536,6 +580,7 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 interface StoreApi extends StoreShape {
   ready: boolean;
   loadErrors: string[];
+  clearLoadErrors: () => void;
   reload: () => Promise<void>;
   updateOrganizationStatus: (id: string, status: Organization["status"]) => Promise<void>;
   updateOrganization: (id: string, patch: Pick<Organization, "name" | "slug">) => Promise<void>;
@@ -669,6 +714,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
   });
   const [ready, setReady] = useState(false);
   const [loadErrors, setLoadErrors] = useState<string[]>([]);
+  const clearLoadErrors = useCallback(() => setLoadErrors([]), []);
   const approvalIdempotencyKeys = useRef(new Map<string, string>());
 
   const reload = useCallback(async () => {
@@ -730,6 +776,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     const [
       casePage,
       workflowPage,
+      assignedTaskPage,
       userPage,
       teamPage,
       roleResponse,
@@ -740,25 +787,42 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       organizationPage,
     ] = await Promise.all([
       read("Cases", () => getAllPages<BackendEntity>("cases", "/api/v1/cases", accessToken)),
-      read("Workflows", () =>
-        getAllPages<BackendEntity>("workflows", "/api/v1/workflows", accessToken),
-      ),
-      read("Users", () => getAllPages<BackendEntity>("userTeam", "/api/v1/users", accessToken)),
-      read("Teams", () => getAllPages<BackendEntity>("userTeam", "/api/v1/teams", accessToken)),
-      read("Roles", () =>
-        apiRequest<{ roles: BackendEntity[] }>("rbac", "/api/v1/rbac/roles", accessToken),
-      ),
-      read("Permissions", () =>
-        apiRequest<{ permissions: BackendEntity[] }>(
-          "rbac",
-          "/api/v1/rbac/permissions",
-          accessToken,
-        ),
-      ),
+      authenticatedUser.permissions.includes("WORKFLOW_READ")
+        ? read("Workflows", () =>
+            getAllPages<BackendEntity>("workflows", "/api/v1/workflows", accessToken),
+          )
+        : Promise.resolve(null),
+      authenticatedUser.permissions.includes("TASK_READ")
+        ? read("Assigned tasks", () =>
+            getAllPages<BackendEntity>("workflows", "/api/v1/tasks/assigned", accessToken),
+          )
+        : Promise.resolve(null),
+      authenticatedUser.permissions.includes("USER_READ")
+        ? read("Users", () => getAllPages<BackendEntity>("userTeam", "/api/v1/users", accessToken))
+        : Promise.resolve(null),
+      authenticatedUser.permissions.includes("TEAM_READ")
+        ? read("Teams", () => getAllPages<BackendEntity>("userTeam", "/api/v1/teams", accessToken))
+        : Promise.resolve(null),
+      authenticatedUser.permissions.includes("ROLE_READ")
+        ? read("Roles", () =>
+            apiRequest<{ roles: BackendEntity[] }>("rbac", "/api/v1/rbac/roles", accessToken),
+          )
+        : Promise.resolve(null),
+      authenticatedUser.permissions.includes("ROLE_READ")
+        ? read("Permissions", () =>
+            apiRequest<{ permissions: BackendEntity[] }>(
+              "rbac",
+              "/api/v1/rbac/permissions",
+              accessToken,
+            ),
+          )
+        : Promise.resolve(null),
       read("Documents", () =>
         getAllPages<BackendEntity>("documents", "/api/v1/documents", accessToken),
       ),
-      read("Audit", () => getAllPages<BackendEntity>("audit", "/api/v1/audit", accessToken)),
+      authenticatedUser.permissions.includes("AUDIT_READ")
+        ? read("Audit", () => getAllPages<BackendEntity>("audit", "/api/v1/audit", accessToken))
+        : Promise.resolve(null),
       read("Organization", () =>
         apiRequest<BackendEntity>(
           "organization",
@@ -841,8 +905,15 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         title: String(item.title || ""),
         summary: String(item.summary || ""),
         organizationId: String(item.organizationId || authenticatedUser.organizationId),
+        ...(typeof item.ownerUserId === "string" ? { ownerUserId: item.ownerUserId } : {}),
         assignedRoleIds: Array.isArray(item.assignedRoleIds)
           ? item.assignedRoleIds.map(String)
+          : [],
+        assignedUserIds: Array.isArray(item.assignedUserIds)
+          ? item.assignedUserIds.map(String)
+          : [],
+        assignedTeamIds: Array.isArray(item.assignedTeamIds)
+          ? item.assignedTeamIds.map(String)
           : [],
         relatedUserIds: Array.isArray(item.relatedUserIds) ? item.relatedUserIds.map(String) : [],
         relatedRoleIds: Array.isArray(item.relatedRoleIds) ? item.relatedRoleIds.map(String) : [],
@@ -900,43 +971,12 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           ),
         ]);
         for (const item of taskPage?.content || []) {
-          const assigneeUserId =
-            typeof item.assigneeUserId === "string" ? item.assigneeUserId : null;
-          const assigneeTeamId =
-            typeof item.assigneeTeamId === "string" ? item.assigneeTeamId : null;
-          tasks.push({
-            id: String(item.id),
-            caseId: caseRecord.id,
-            ...(typeof item.templateNodeId === "string"
-              ? { templateNodeId: item.templateNodeId }
-              : {}),
-            ...(typeof item.workflowInstanceId === "string"
-              ? { workflowInstanceId: item.workflowInstanceId }
-              : {}),
-            ...(typeof item.stageId === "string" ? { stageId: item.stageId } : {}),
-            organizationId: authenticatedUser.organizationId,
-            ...(assigneeUserId ? { assigneeUserId } : {}),
-            ...(typeof item.createdBy === "string" ? { createdBy: item.createdBy } : {}),
-            title: String(item.title),
-            description: String(item.description || ""),
-            status: item.status as TaskRecord["status"],
-            priority: item.priority as TaskRecord["priority"],
-            assignee:
-              users.find((user) => user.id === assigneeUserId)?.name ||
-              teams.find((team) => team.id === assigneeTeamId)?.name ||
-              "",
-            assigneeTeamId,
-            dueDate: typeof item.dueDate === "string" ? item.dueDate : null,
-            requiredForStage: Boolean(item.requiredForStage),
-            dependsOnTaskIds: Array.isArray(item.dependsOnTaskIds)
-              ? item.dependsOnTaskIds.map(String)
-              : [],
-            dependsOnTaskId: Array.isArray(item.dependsOnTaskIds)
-              ? String(item.dependsOnTaskIds[0] || "") || null
-              : null,
-            completedAt: typeof item.completedAt === "string" ? item.completedAt : null,
-            createdAt: String(item.createdAt || ""),
-          });
+          tasks.push(
+            mapTaskEntity(item, caseRecord.id, authenticatedUser.organizationId, users, teams, {
+              id: authenticatedUser.id,
+              name: authenticatedUser.fullName || authenticatedUser.email,
+            }),
+          );
         }
         for (const item of approvalPage?.content || []) {
           approvals.push({
@@ -996,6 +1036,18 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         caseRecord.completed = completedNodeIds;
       }),
     );
+
+    for (const item of assignedTaskPage?.content || []) {
+      const task = mapTaskEntity(
+        item,
+        String(item.caseId || ""),
+        authenticatedUser.organizationId,
+        users,
+        teams,
+        { id: authenticatedUser.id, name: authenticatedUser.fullName || authenticatedUser.email },
+      );
+      if (!tasks.some((existing) => existing.id === task.id)) tasks.push(task);
+    }
 
     fresh.cases = cases;
     fresh.workflows = workflows || [];
@@ -1062,17 +1114,19 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
             },
           ]
         : [];
-    const userRoleResponses = await Promise.all(
-      users.map((user) =>
-        read(`Roles for ${user.name}`, () =>
-          apiRequest<{ roles: BackendEntity[] }>(
-            "userTeam",
-            `/api/v1/users/${encodeURIComponent(user.id)}/roles`,
-            accessToken,
+    const userRoleResponses = authenticatedUser.permissions.includes("ROLE_READ")
+      ? await Promise.all(
+          users.map((user) =>
+            read(`Roles for ${user.name}`, () =>
+              apiRequest<{ roles: BackendEntity[] }>(
+                "userTeam",
+                `/api/v1/users/${encodeURIComponent(user.id)}/roles`,
+                accessToken,
+              ),
+            ),
           ),
-        ),
-      ),
-    );
+        )
+      : [];
     fresh.userRoleAssignments = userRoleResponses.flatMap((response, index) => {
       const user = users[index];
       return user
@@ -1110,11 +1164,6 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
 
   const recordMutationError = useCallback((label: string, error: unknown) => {
     const message = error instanceof Error ? error.message : "The request failed.";
-    setLoadErrors((current) =>
-      [...current.filter((item) => !item.startsWith(`${label}:`)), `${label}: ${message}`].slice(
-        -10,
-      ),
-    );
     setState((current) => ({
       ...current,
       busyAction: null,
@@ -1197,9 +1246,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
   );
 
   const clearToast = useCallback((toastId?: string) => {
-    setState((s) =>
-      !toastId || s.toast?.id === toastId ? { ...s, toast: null } : s,
-    );
+    setState((s) => (!toastId || s.toast?.id === toastId ? { ...s, toast: null } : s));
   }, []);
 
   const createWorkflow: StoreApi["createWorkflow"] = useCallback(
@@ -2050,6 +2097,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       ...state,
       ready,
       loadErrors,
+      clearLoadErrors,
       reload,
       updateOrganizationStatus,
       updateOrganization,
@@ -2091,6 +2139,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       state,
       ready,
       loadErrors,
+      clearLoadErrors,
       reload,
       updateOrganizationStatus,
       updateOrganization,

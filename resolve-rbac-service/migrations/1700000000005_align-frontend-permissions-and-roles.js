@@ -139,9 +139,9 @@ const ROLE_DEFINITIONS = [
     frontendRoleId: 'role-security-analyst',
     name: 'SECURITY_ANALYST',
     description: 'Works assigned security cases and supporting evidence.',
-    dataScopes: ['organization', 'team', 'assigned'],
+    dataScopes: ['team', 'assigned'],
     permissionCodes: [
-      'DASHBOARD_READ', 'CASE_READ', 'CASE_UPDATE',
+      'DASHBOARD_READ', 'CASE_READ',
       'TASK_READ', 'TASK_CREATE', 'TASK_UPDATE',
       'WORKFLOW_READ', 'DOCUMENT_READ', 'DOCUMENT_UPLOAD', 'DOCUMENT_DOWNLOAD',
       'APPROVAL_READ', 'APPROVAL_REQUEST', 'AUDIT_READ',
@@ -174,7 +174,7 @@ const ROLE_DEFINITIONS = [
     frontendRoleId: 'role-approval-manager',
     name: 'APPROVAL_MANAGER',
     description: 'Approves or rejects requests assigned to the user or approval role.',
-    dataScopes: ['organization', 'assigned', 'related'],
+    dataScopes: ['assigned', 'related'],
     permissionCodes: [
       'DASHBOARD_READ', 'CASE_READ', 'APPROVAL_READ', 'APPROVAL_APPROVE', 'APPROVAL_REJECT',
       'DOCUMENT_READ', 'DOCUMENT_DOWNLOAD', 'AUDIT_READ',
@@ -204,8 +204,8 @@ const ROLE_DEFINITIONS = [
   {
     frontendRoleId: 'role-standard-user',
     name: 'STANDARD_USER',
-    description: 'Access limited to self-service and explicitly related records.',
-    dataScopes: ['self', 'related'],
+    description: 'Access limited to self-service, assigned, and explicitly related records.',
+    dataScopes: ['self', 'assigned', 'related'],
     permissionCodes: ['DASHBOARD_READ', 'CASE_READ', 'TASK_READ', 'DOCUMENT_READ', 'DOCUMENT_DOWNLOAD'],
   },
 ];

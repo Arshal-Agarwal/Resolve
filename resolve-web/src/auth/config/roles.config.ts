@@ -61,7 +61,6 @@ export const ROLE_CATALOG: readonly RoleDefinition[] = [
     permissions: [
       "dashboard.view",
       "cases.view",
-      "cases.edit",
       "case_tasks.view",
       "case_tasks.create",
       "case_tasks.edit",
@@ -73,7 +72,7 @@ export const ROLE_CATALOG: readonly RoleDefinition[] = [
       "approvals.request",
       "audit.view",
     ],
-    dataScopes: ["organization", "team", "assigned"],
+    dataScopes: ["team", "assigned"],
   },
   {
     id: "role-case-manager",
@@ -131,7 +130,7 @@ export const ROLE_CATALOG: readonly RoleDefinition[] = [
       "documents.download",
       "audit.view",
     ],
-    dataScopes: ["organization", "assigned", "related"],
+    dataScopes: ["assigned", "related"],
   },
   {
     id: "role-compliance-analyst",
@@ -170,7 +169,7 @@ export const ROLE_CATALOG: readonly RoleDefinition[] = [
   {
     id: "role-standard-user",
     name: "Standard Employee",
-    description: "Access limited to self-service and explicitly related records.",
+    description: "Access limited to self-service, assigned, and explicitly related records.",
     permissions: [
       "dashboard.view",
       "cases.view",
@@ -178,7 +177,7 @@ export const ROLE_CATALOG: readonly RoleDefinition[] = [
       "documents.view",
       "documents.download",
     ],
-    dataScopes: ["self", "related"],
+    dataScopes: ["self", "assigned", "related"],
   },
 ] as const;
 

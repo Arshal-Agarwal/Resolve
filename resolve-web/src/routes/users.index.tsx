@@ -8,10 +8,11 @@ import { useAuthorization } from "@/auth/context/AuthContext";
 
 export const Route = createFileRoute("/users/")({ component: UsersPage });
 
-export default function UsersPage() {
+function UsersPage() {
   const {
     users,
     teams,
+    organizations,
     roles,
     userRoleAssignments,
     updateUserStatus,
@@ -20,6 +21,9 @@ export default function UsersPage() {
     ready,
   } = useResolve();
   const { currentUser, hasPermission, hasRole } = useAuthorization();
+  const organizationSlug =
+    organizations.find((organization) => organization.id === currentUser?.organizationId)?.slug ??
+    "";
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [team, setTeam] = useState("all");
@@ -32,6 +36,10 @@ export default function UsersPage() {
   const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState("role-standard-user");
   const [newTeam, setNewTeam] = useState("");
+  const [sentInvitation, setSentInvitation] = useState<{
+    email: string;
+    organizationSlug: string;
+  } | null>(null);
   const createIdempotencyKey = useRef(newIdempotencyKey());
   const rotateCreateKey = () => {
     createIdempotencyKey.current = newIdempotencyKey();
@@ -171,6 +179,18 @@ export default function UsersPage() {
       </div>
 
       <Modal open={createOpen} title="Create user" onClose={() => setCreateOpen(false)}>
+        <p className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs leading-5 text-muted">
+          We&apos;ll email a one-time password setup link to this user. After setting a password,
+          they can sign in with this email
+          {organizationSlug ? (
+            <>
+              {" "}
+              and organization slug{" "}
+              <span className="font-mono text-foreground">{organizationSlug}</span>
+            </>
+          ) : null}
+          .
+        </p>
         <Field label="Full name">
           <TextInput
             value={newName}
@@ -233,6 +253,7 @@ export default function UsersPage() {
                 idempotencyKey: createIdempotencyKey.current,
               })
                 .then(() => {
+                  setSentInvitation({ email: newEmail.trim(), organizationSlug });
                   setCreateOpen(false);
                   setNewName("");
                   setNewEmail("");
@@ -245,6 +266,31 @@ export default function UsersPage() {
             Create user
           </PrimaryButton>
         </div>
+      </Modal>
+
+      <Modal
+        open={!!sentInvitation}
+        title="Invitation sent"
+        onClose={() => setSentInvitation(null)}
+      >
+        {sentInvitation && (
+          <>
+            <p className="text-sm text-muted">
+              A one-time password setup link was emailed to{" "}
+              <span className="font-medium text-foreground">{sentInvitation.email}</span>.
+            </p>
+            <p className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs leading-5 text-muted">
+              After setting their password, they can sign in using this email and organization slug{" "}
+              <span className="font-mono text-foreground">
+                {sentInvitation.organizationSlug || "shown by your administrator"}
+              </span>
+              .
+            </p>
+            <div className="flex justify-end">
+              <PrimaryButton onClick={() => setSentInvitation(null)}>Done</PrimaryButton>
+            </div>
+          </>
+        )}
       </Modal>
 
       <Modal open={!!selected} title="Manage user" onClose={() => setSelected(null)}>
