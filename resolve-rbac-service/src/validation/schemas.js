@@ -63,7 +63,7 @@ const recordSnapshotSchema = z.object({
   resourceId: z.string().uuid().optional(),
   organizationId: z.string().uuid(),
   creatorUserId: z.string().uuid().optional(),
-  ownerUserId: z.string().uuid().optional(),
+  ownerUserId: z.string().uuid().nullable().optional(),
   selfUserId: z.string().uuid().optional(),
   assignedUserIds: z.array(z.string().uuid()).max(100).optional(),
   assignedTeamIds: z.array(z.string().uuid()).max(100).optional(),

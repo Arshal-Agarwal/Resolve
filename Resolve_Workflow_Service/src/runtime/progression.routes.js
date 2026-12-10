@@ -25,7 +25,7 @@ router.post(
     authenticateCaseManagement,
     validation.validateCaseId,
     validation.validateWorkflowInstanceProvision,
-    asyncHandler(require("./runtime.controller").provisionWorkflowInstance)
+    asyncHandler(controller.provisionWorkflowInstance)
 );
 
 module.exports = { router };

@@ -271,12 +271,13 @@ function NotificationBell() {
 
 function PrototypeToast() {
   const { toast, clearToast } = useResolve();
+  const toastId = toast?.id;
 
   useEffect(() => {
-    if (!toast) return;
-    const timeout = window.setTimeout(clearToast, 4200);
+    if (!toastId) return;
+    const timeout = window.setTimeout(() => clearToast(toastId), 4200);
     return () => window.clearTimeout(timeout);
-  }, [toast, clearToast]);
+  }, [toastId, clearToast]);
 
   if (!toast) return null;
 
@@ -298,7 +299,7 @@ function PrototypeToast() {
           {toast.description && <p className="mt-1 text-xs text-muted">{toast.description}</p>}
         </div>
         <button
-          onClick={clearToast}
+          onClick={() => clearToast(toast.id)}
           className="text-muted hover:text-foreground"
           aria-label="Dismiss notification"
         >

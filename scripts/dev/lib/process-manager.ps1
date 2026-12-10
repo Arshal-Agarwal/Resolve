@@ -249,7 +249,11 @@ function Stop-ResolveDevOwnedProcesses {
             while ([DateTime]::UtcNow -lt $deadline -and (Test-ResolveDevProcess -ProcessId ([int]$item.pid) -StartedUtc $item.startedUtc)) { Start-Sleep -Milliseconds 250 }
             if (Test-ResolveDevProcess -ProcessId ([int]$item.pid) -StartedUtc $item.startedUtc) {
                 # The job handle is the final safety net for any descendants.
-                $null = & taskkill.exe /PID ([int]$item.pid) /T /F 2>$null
+                $killOutput = @(& taskkill.exe /PID ([int]$item.pid) /T /F 2>&1)
+                $killExitCode = $LASTEXITCODE
+                if ($killExitCode -ne 0) {
+                    Write-Warning "Could not force-stop $($item.name) process tree (exit $killExitCode): $(@($killOutput | ForEach-Object { [string]$_ }) -join ' | ')"
+                }
             }
         }
     }

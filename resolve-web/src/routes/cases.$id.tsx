@@ -90,12 +90,14 @@ function ChecklistTree({
   parentId,
   depth,
   caseRecord,
+  toggleableNodeIds,
   onToggle,
 }: {
   nodes: WorkflowNode[];
   parentId: string | null;
   depth: number;
   caseRecord: CaseRecord;
+  toggleableNodeIds: Set<string>;
   onToggle: (nodeId: string) => void;
 }) {
   const children = nodes.filter((n) => n.parentId === parentId);
@@ -106,10 +108,20 @@ function ChecklistTree({
     >
       {children.map((n) => {
         const isDone = caseRecord.completed.includes(n.id);
+        const canToggle = n.kind === "task" && toggleableNodeIds.has(n.id) && !isDone;
         return (
           <div key={n.id}>
-            <div
-              className="group flex items-center gap-2.5 cursor-pointer hover:bg-foreground/5 p-1.5 -ml-1.5 rounded transition-colors"
+            <button
+              type="button"
+              disabled={!canToggle}
+              title={
+                n.kind === "approval"
+                  ? "Approval gates are managed from the Approvals section."
+                  : !toggleableNodeIds.has(n.id)
+                    ? "No active runtime task is linked to this workflow node."
+                    : undefined
+              }
+              className={`group flex w-full items-center gap-2.5 p-1.5 -ml-1.5 rounded text-left transition-colors disabled:cursor-default disabled:opacity-100 ${canToggle ? "cursor-pointer hover:bg-foreground/5" : "cursor-default"}`}
               onClick={() => onToggle(n.id)}
             >
               {n.kind === "approval" ? (
@@ -133,12 +145,13 @@ function ChecklistTree({
               <span className="text-[11px] font-mono text-muted select-none shrink-0">
                 {n.kind === "approval" ? "gate" : "task"}
               </span>
-            </div>
+            </button>
             <ChecklistTree
               nodes={nodes}
               parentId={n.id}
               depth={depth + 1}
               caseRecord={caseRecord}
+              toggleableNodeIds={toggleableNodeIds}
               onToggle={onToggle}
             />
           </div>
@@ -737,6 +750,7 @@ function CaseDetail() {
   const {
     workflows,
     cases,
+    tasks,
     comments,
     documents,
     approvals,
@@ -1049,12 +1063,26 @@ function CaseDetail() {
                         parentId={null}
                         depth={0}
                         caseRecord={caseRecord}
+                        toggleableNodeIds={new Set(
+                          tasks
+                            .filter(
+                              (task) =>
+                                task.caseId === caseRecord.id &&
+                                task.status !== "completed" &&
+                                typeof task.templateNodeId === "string",
+                            )
+                            .map((task) => task.templateNodeId as string),
+                        )}
                         onToggle={(nodeId) => {
                           if (!canEditRecord(caseRecord)) {
                             window.alert("You do not have permission to update this case.");
                             return;
                           }
-                          toggleNode(caseRecord.id, nodeId);
+                          void toggleNode(caseRecord.id, nodeId).catch((error: unknown) =>
+                            window.alert(
+                              error instanceof Error ? error.message : "Unable to complete task.",
+                            ),
+                          );
                         }}
                       />
                     )}

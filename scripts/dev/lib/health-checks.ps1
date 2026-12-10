@@ -143,14 +143,22 @@ function Test-ResolveInfrastructureProbe {
         'redis' {
             $exe = $native.executables.redisCli
             if (-not (Test-ResolveReadableFile $exe)) { return [pscustomobject]@{ Ready = $false; Detail = 'redis-cli executable not configured or inaccessible' } }
+            $output = @()
+            $exitCode = 'not available'
             try {
                 $oldErrorAction = $ErrorActionPreference
                 $ErrorActionPreference = 'Continue'
-                $reply = (& $exe -h $hostName -p $Component.port --raw ping 2>$null | Select-Object -First 1)
-                $ok = ($LASTEXITCODE -eq 0 -and $reply -eq 'PONG')
-            } catch { $ok = $false }
+                $output = @(& $exe -h $hostName -p $Component.port --raw ping 2>&1 | ForEach-Object { [string]$_ })
+                $exitCode = $LASTEXITCODE
+                $ok = ($exitCode -eq 0 -and @($output | Where-Object { $_.Trim() -eq 'PONG' }).Count -gt 0)
+            } catch { $output += $_.Exception.Message; $ok = $false }
             finally { if ($null -ne $oldErrorAction) { $ErrorActionPreference = $oldErrorAction } }
-            return [pscustomobject]@{ Ready = $ok; Detail = $(if ($ok) { 'PONG' } else { 'Redis PING failed' }) }
+            $detail = if ($ok) { 'PONG' } else {
+                $response = (@($output | Where-Object { $_.Trim() }) -join ' | ')
+                if (-not $response) { $response = 'no output' }
+                "Redis PING failed (exit $exitCode; $response)"
+            }
+            return [pscustomobject]@{ Ready = $ok; Detail = $detail }
         }
         'kafka' {
             return Test-ResolveKafkaApiVersions -HostName $hostName -Port ([int]$Component.port)
@@ -159,8 +167,18 @@ function Test-ResolveInfrastructureProbe {
             $exe = $native.executables.clamdscan
             $configFile = $native.files.clamavConfig
             if (-not (Test-ResolveReadableFile $exe) -or -not (Test-ResolveReadableFile $configFile)) { return [pscustomobject]@{ Ready = $false; Detail = 'clamdscan or clamd configuration not found or inaccessible' } }
-            $reply = & $exe "--config-file=$configFile" --ping=1 2>$null
-            $ok = ($LASTEXITCODE -eq 0 -and ($reply -join "`n") -match 'PONG')
+            try {
+                $reply = & $exe "--config-file=$configFile" --ping=1 2>$null
+                $clamExitCode = $LASTEXITCODE
+            } catch {
+                # PowerShell treats native stderr as a terminating error when
+                # ErrorActionPreference=Stop. A stopped daemon is an ordinary
+                # not-ready result during preflight; startup must still be able
+                # to launch clamd instead of aborting before component startup.
+                $reply = @()
+                $clamExitCode = 1
+            }
+            $ok = ($clamExitCode -eq 0 -and ($reply -join "`n") -match 'PONG')
             return [pscustomobject]@{ Ready = $ok; Detail = $(if ($ok) { 'PONG' } else { 'ClamAV ping failed' }) }
         }
         'seaweed-master' { return Test-ResolveHttpProbe -Url "http://${hostName}:$($Component.port)/cluster/status" }

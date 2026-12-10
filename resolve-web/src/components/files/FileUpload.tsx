@@ -9,7 +9,7 @@ interface Props {
   disabled?: boolean;
 }
 
-export function FileUpload({ files, onChange, maxSizeBytes = 25 * 1024 * 1024, disabled }: Props) {
+export function FileUpload({ files, onChange, maxSizeBytes = 10 * 1024 * 1024, disabled }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,7 +41,10 @@ export function FileUpload({ files, onChange, maxSizeBytes = 25 * 1024 * 1024, d
         multiple
         className="hidden"
         disabled={disabled}
-        onChange={(event) => addFiles(event.target.files)}
+        onChange={(event) => {
+          addFiles(event.target.files);
+          event.target.value = "";
+        }}
       />
       <button
         type="button"

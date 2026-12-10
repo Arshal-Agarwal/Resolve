@@ -49,9 +49,11 @@ function Add-ManifestItem($Id, $Name, $Kind, $Port, $HealthPath, $Probe, $Owner,
 }
 function Wait-ForInfra($Component, $Item, $Runtime, $Config) {
     $until = [DateTime]::UtcNow.AddSeconds([int]$Component.timeoutSeconds)
+    $lastProbeDetail = 'no probe result'
     while ([DateTime]::UtcNow -lt $until) {
         if ([ResolveDev.ProcessManager]::IsCancelRequested()) { throw 'Startup cancelled by Ctrl+C.' }
         $probe = Test-ResolveInfrastructureProbe -Component $Component -Config $Config
+        $lastProbeDetail = $probe.Detail
         if ($probe.Ready) {
             $listener = Get-ResolveDevOwnedListener $Item
             if ($listener) { $Item.servicePid = $listener.pid; $Item.serviceParentPid = $listener.parentPid; $Item.serviceProcessName = $listener.name }
@@ -59,10 +61,10 @@ function Wait-ForInfra($Component, $Item, $Runtime, $Config) {
             Write-ResolveDevManifest $manifest $paths.Manifest
             return
         }
-        if ($Runtime.process.HasExited) { throw "$($Component.name) process exited before readiness. Logs: $($Item.stdoutLog) and $($Item.stderrLog)" }
+        if ($Runtime.process.HasExited) { throw "$($Component.name) process exited before readiness ($lastProbeDetail). Logs: $($Item.stdoutLog) and $($Item.stderrLog)" }
         Start-Sleep -Seconds 2
     }
-    throw "$($Component.name) did not become ready within $($Component.timeoutSeconds)s. Logs: $($Item.stdoutLog) and $($Item.stderrLog)"
+    throw "$($Component.name) did not become ready within $($Component.timeoutSeconds)s ($lastProbeDetail). Logs: $($Item.stdoutLog) and $($Item.stderrLog)"
 }
 function Wait-ForService($Service, $Item, $Runtime) {
     $until = [DateTime]::UtcNow.AddSeconds([int]$Service.timeoutSeconds)

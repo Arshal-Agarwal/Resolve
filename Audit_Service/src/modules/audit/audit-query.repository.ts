@@ -36,6 +36,11 @@ export function createAuditQueryRepository(
 ): AuditQueryRepository {
   return {
     async findPage(tenantId, query) {
+      const searchIsUuid =
+        query.search !== undefined &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          query.search,
+        );
       const where: Prisma.AuditLogWhereInput = {
         tenantId,
         ...(query.id ? { id: query.id } : {}),
@@ -52,9 +57,8 @@ export function createAuditQueryRepository(
               OR: [
                 { action: { contains: query.search, mode: 'insensitive' } },
                 { resourceType: { contains: query.search, mode: 'insensitive' } },
-                { resourceId: query.search },
-                { actorId: query.search },
                 { details: { contains: query.search, mode: 'insensitive' } },
+                ...(searchIsUuid ? [{ resourceId: query.search }, { actorId: query.search }] : []),
               ],
             }
           : {}),

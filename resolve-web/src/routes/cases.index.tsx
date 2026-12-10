@@ -59,7 +59,7 @@ const STATUS_TABS = ["all", "open", "in_review", "blocked", "resolved"] as const
 type StatusTab = (typeof STATUS_TABS)[number];
 
 function CasesPage() {
-  const { workflows, cases, createCase, updateCase, deleteCase, ready } = useResolve();
+  const { workflows, cases, users, createCase, updateCase, deleteCase, ready } = useResolve();
   const { currentUser, hasPermission, canAccessCase, canPerformAction } = useAuthorization();
   const { upload } = useFileAttachments();
   const navigate = useNavigate();
@@ -79,6 +79,13 @@ function CasesPage() {
   const [uploading, setUploading] = useState(false);
   const createKey = useRef(newIdempotencyKey());
   const activeWorkflows = workflows.filter((workflow) => workflow.status === "active");
+  const availableOwners = users
+    .filter(
+      (user) =>
+        user.status === "active" &&
+        (!currentUser?.organizationId || user.organizationId === currentUser.organizationId),
+    )
+    .sort((left, right) => left.name.localeCompare(right.name));
   const selectedWorkflow = activeWorkflows.find((workflow) => workflow.id === form.workflowId);
   const approvalNodes =
     selectedWorkflow?.stages.flatMap((stage) =>
@@ -133,7 +140,7 @@ function CasesPage() {
       summary: c.summary,
       workflowId: c.workflowId,
       priority: c.priority,
-      owner: c.owner,
+      owner: users.find((user) => user.name === c.owner)?.id ?? "",
     });
     setApprovalReasons({});
     setSelectedFiles([]);
@@ -389,7 +396,10 @@ function CasesPage() {
             onChange={(e) => setForm({ ...form, workflowId: e.target.value })}
             disabled={!!editing}
           >
-            {workflows.map((w) => (
+            {(editing
+              ? workflows.filter((workflow) => workflow.id === editing.workflowId)
+              : activeWorkflows
+            ).map((w) => (
               <option key={w.id} value={w.id}>
                 {w.name}
               </option>
@@ -419,11 +429,17 @@ function CasesPage() {
           </Select>
         </Field>
         <Field label="Owner">
-          <TextInput
+          <Select
             value={form.owner}
-            placeholder="Unassigned"
             onChange={(e) => setForm({ ...form, owner: e.target.value })}
-          />
+          >
+            <option value="">Unassigned</option>
+            {availableOwners.map((user) => (
+                <option key={user.id} value={user.id}>
+                  {user.name} ({user.email})
+                </option>
+            ))}
+          </Select>
         </Field>
         <Field label="Supporting Documents & Attachments">
           <FileUpload files={selectedFiles} onChange={setSelectedFiles} disabled={uploading} />

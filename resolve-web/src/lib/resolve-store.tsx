@@ -540,7 +540,7 @@ interface StoreApi extends StoreShape {
   updateOrganizationStatus: (id: string, status: Organization["status"]) => Promise<void>;
   updateOrganization: (id: string, patch: Pick<Organization, "name" | "slug">) => Promise<void>;
   notify: (title: string, description?: string, tone?: PrototypeToast["tone"]) => void;
-  clearToast: () => void;
+  clearToast: (toastId?: string) => void;
   createWorkflow: (
     input: Pick<Workflow, "name" | "description" | "status"> &
       Partial<
@@ -1196,8 +1196,10 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const clearToast = useCallback(() => {
-    setState((s) => ({ ...s, toast: null }));
+  const clearToast = useCallback((toastId?: string) => {
+    setState((s) =>
+      !toastId || s.toast?.id === toastId ? { ...s, toast: null } : s,
+    );
   }, []);
 
   const createWorkflow: StoreApi["createWorkflow"] = useCallback(

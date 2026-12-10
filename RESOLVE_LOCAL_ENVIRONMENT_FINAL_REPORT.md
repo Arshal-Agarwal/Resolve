@@ -24,6 +24,8 @@ During final validation, the frontend's Node process later exited with code 134;
 
 Service manifests and status output now identify the actual listener process and its parent launcher. The process manager uses a cached Windows process snapshot to map managed listener ancestry. The process safety tests passed, including descendant cleanup and preservation of an unrelated process. Mailpit readiness now checks both its HTTP API and SMTP port.
 
+While restoring the stack for account setup, a stopped ClamAV daemon caused PowerShell's strict native-stderr handling to abort the prerequisite probe before startup could launch ClamAV. The probe now treats that expected not-ready response as a failed health result; the orchestrator then starts ClamAV normally. The subsequent restart brought ClamAV and all other components to ready.
+
 The local ignored Auth `.env` had a duplicate loopback origin. `WEB_ORIGINS` was corrected to `http://localhost:5173,http://127.0.0.1:5173`; this resolved the local Auth browser-origin integration assertion. Credentials were not included in this report.
 
 ## Restart, persistence, and safety evidence

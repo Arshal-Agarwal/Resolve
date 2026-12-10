@@ -3,10 +3,18 @@ import type { ReactNode } from "react";
 import { AuthContext } from "@/lib/auth-context";
 import type { AuthenticatedUser, AuthContextValue, AuthStatus } from "@/lib/auth-context";
 
-const AUTH_API_URL = (import.meta.env["VITE_AUTH_API_URL"] || "http://localhost:4001").replace(
-  /\/$/,
-  "",
-);
+// Keep the refresh cookie on the same site as the frontend. Localhost and
+// 127.0.0.1 are different cookie sites, even though they reach the same
+// machine; a fixed API host can therefore make login succeed and then lose the
+// session on the full-page redirect.
+const localAuthApiUrl =
+  typeof window !== "undefined" &&
+  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+    ? `${window.location.protocol}//${window.location.hostname}:4001`
+    : undefined;
+const AUTH_API_URL = (
+  localAuthApiUrl || import.meta.env["VITE_AUTH_API_URL"] || "http://localhost:4001"
+).replace(/\/$/, "");
 const CLIENT_HEADER = { "X-Resolve-Client": "web" };
 
 interface TokenPair {

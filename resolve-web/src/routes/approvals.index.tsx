@@ -139,10 +139,13 @@ export default function ApprovalsPage() {
       actions={
         canPerformAction("approvals.request") ? (
           <PrimaryButton
-            disabled={requestableCases.length === 0}
             onClick={() => {
               const firstCase = requestableCases[0];
-              setRequestForm((form) => ({ ...form, caseId: firstCase?.id ?? "" }));
+              setRequestForm((form) => ({
+                ...form,
+                caseId: firstCase?.id ?? "",
+                approverId: "",
+              }));
               setCreateOpen(true);
             }}
           >
@@ -273,11 +276,18 @@ export default function ApprovalsPage() {
         <FilePreview file={previewFile} />
       </Modal>
       <Modal open={createOpen} title="Request approval" onClose={() => setCreateOpen(false)}>
+        {requestableCases.length === 0 && (
+          <p role="status" className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-sm">
+            No cases have an active workflow stage. Start a case workflow before requesting approval.
+          </p>
+        )}
         <Field label="Case and current stage">
           <Select
             value={requestForm.caseId}
+            disabled={requestableCases.length === 0}
             onChange={(event) => setRequestForm({ ...requestForm, caseId: event.target.value })}
           >
+            {requestableCases.length === 0 && <option value="">No eligible cases</option>}
             {requestableCases.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.ref} · {item.title}
@@ -310,11 +320,13 @@ export default function ApprovalsPage() {
           >
             <option value="">Select an approver</option>
             {requestForm.approverType === "user"
-              ? users.map((user) => (
+              ? users
+                  .filter((user) => user.status === "active")
+                  .map((user) => (
                   <option key={user.id} value={user.id}>
                     {user.name}
                   </option>
-                ))
+                  ))
               : roles.map((role) => (
                   <option key={role.id} value={role.id}>
                     {role.name}
@@ -347,6 +359,7 @@ export default function ApprovalsPage() {
           <PrimaryButton
             disabled={
               creating ||
+              requestableCases.length === 0 ||
               !requestForm.caseId ||
               !requestForm.approverId ||
               !requestForm.reason.trim()
