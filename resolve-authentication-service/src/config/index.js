@@ -12,6 +12,10 @@ function toBool(value) {
   return String(value).toLowerCase() === 'true';
 }
 
+const emailPort = Number(process.env.SMTP_PORT || 587);
+const emailSecure = toBool(process.env.SMTP_SECURE ?? String(emailPort === 465));
+const emailUser = process.env.SMTP_USER || '';
+
 const config = {
   env: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 4001),
@@ -80,12 +84,15 @@ const config = {
   },
 
   email: {
-    host: process.env.SMTP_HOST || 'localhost',
-    port: Number(process.env.SMTP_PORT || 1025),
-    secure: toBool(process.env.SMTP_SECURE ?? 'false'),
-    user: process.env.SMTP_USER || '',
+    host: process.env.SMTP_HOST || 'smtp.gmail.com',
+    port: emailPort,
+    secure: emailSecure,
+    requireTLS: !emailSecure,
+    user: emailUser,
     password: process.env.SMTP_PASSWORD || '',
-    from: process.env.EMAIL_FROM || 'Resolve <no-reply@resolve.local>',
+    from:
+      process.env.EMAIL_FROM ||
+      (emailUser ? `Resolve <${emailUser}>` : 'Resolve <no-reply@resolve.local>'),
   },
 };
 

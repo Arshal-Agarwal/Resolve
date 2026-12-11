@@ -32,7 +32,6 @@ function Get-ResolveDevConfig {
         redisServer = 'RESOLVE_REDIS_SERVER_PATH'; redisCli = 'RESOLVE_REDIS_CLI_PATH'
         java = 'RESOLVE_JAVA_PATH'; seaweedfs = 'RESOLVE_SEAWEEDFS_PATH'
         clamd = 'RESOLVE_CLAMD_PATH'; clamdscan = 'RESOLVE_CLAMDSCAN_PATH'
-        mailpit = 'RESOLVE_MAILPIT_PATH'
     }
     foreach ($key in $environmentOverrides.Keys) {
         $override = [Environment]::GetEnvironmentVariable($environmentOverrides[$key])
@@ -44,12 +43,12 @@ function Get-ResolveDevConfig {
             mysqlConfig = 'mysql\my.ini'; postgresData = 'postgres\data'
             kafkaConfig = 'kafka\server.properties'; kafkaData = 'kafka-data'
             clamavConfig = 'clamav\clamd.conf'; seaweedS3Config = 'seaweedfs\s3-config.json'
-            mailpitDatabase = 'mailpit\mailpit.db'; redisData = 'redis'
+            redisData = 'redis'
             seaweedMaster = 'seaweedfs\master'; seaweedVolume = 'seaweedfs\volume'
             seaweedFiler = 'seaweedfs\filer'
         }
         foreach ($key in $derivedFiles.Keys) {
-            $group = if ($key -in @('mysqlConfig','postgresData','kafkaConfig','kafkaData','clamavConfig','seaweedS3Config','mailpitDatabase')) { 'files' } else { 'directories' }
+            $group = if ($key -in @('mysqlConfig','postgresData','kafkaConfig','kafkaData','clamavConfig','seaweedS3Config')) { 'files' } else { 'directories' }
             if (-not $native[$group][$key]) { $native[$group][$key] = Join-Path $root $derivedFiles[$key] }
         }
         if (-not $native.executables.seaweedfs) { $native.executables.seaweedfs = Join-Path $root 'seaweedfs\weed.exe' }
@@ -60,7 +59,7 @@ function Get-ResolveDevConfig {
     $commandNames = @{
         mysqld = 'mysqld.exe'; mysqlAdmin = 'mysqladmin.exe'; postgres = 'postgres.exe'
         pgIsReady = 'pg_isready.exe'; redisServer = 'redis-server.exe'; redisCli = 'redis-cli.exe'
-        java = 'java.exe'; clamd = 'clamd.exe'; clamdscan = 'clamdscan.exe'; mailpit = 'mailpit.exe'
+        java = 'java.exe'; clamd = 'clamd.exe'; clamdscan = 'clamdscan.exe'
     }
     foreach ($key in $commandNames.Keys) {
         if (-not $native.executables[$key]) {

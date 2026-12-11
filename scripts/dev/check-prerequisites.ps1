@@ -58,7 +58,6 @@ Check-Executable 'Kafka broker API probe' $native.executables.kafkaApiVersions
 Check-Executable 'SeaweedFS' $native.executables.seaweedfs
 Check-Executable 'ClamAV daemon' $native.executables.clamd
 Check-Executable 'ClamAV readiness probe' $native.executables.clamdscan
-Check-Executable 'Mailpit' $native.executables.mailpit
 
 Check-File 'MySQL configuration' $native.files.mysqlConfig
 Check-File 'PostgreSQL data directory' $native.files.postgresData
@@ -74,11 +73,6 @@ Check-File 'Redis data directory' $native.directories.redisData
 Check-File 'SeaweedFS master directory' $native.directories.seaweedMaster -Optional
 Check-File 'SeaweedFS volume directory' $native.directories.seaweedVolume -Optional
 Check-File 'SeaweedFS filer directory' $native.directories.seaweedFiler -Optional
-if ($native.files.mailpitDatabase) {
-    $mailpitDirectory = Split-Path -Parent $native.files.mailpitDatabase
-    if (Test-Path -LiteralPath $mailpitDirectory -PathType Container) { Write-Host '[OK] Mailpit data directory' -ForegroundColor Green }
-    else { Write-Host '[ERROR] Mailpit data directory is missing.' -ForegroundColor Red; $errors.Add('Mailpit data directory unavailable') }
-}
 
 foreach ($service in $config.services) {
     $directory = Get-ResolveDevServicePath -Config $config -Service $service
@@ -108,6 +102,10 @@ foreach ($service in $config.services) {
                     Write-Host "[ERROR] $($service.name): required variable $key is blank or still a placeholder." -ForegroundColor Red
                     $errors.Add("$($service.name) missing configuration: $key")
                 }
+            }
+            if ($service.id -eq 'authentication' -and
+                (-not $values['SMTP_USER'] -or -not $values['SMTP_PASSWORD'])) {
+                Write-Host '[WARN] Authentication email delivery is disabled until SMTP_USER and SMTP_PASSWORD are configured.' -ForegroundColor Yellow
             }
             if ($service.id -eq 'organization') {
                 $algorithm = $values['JWT_ALGORITHM']

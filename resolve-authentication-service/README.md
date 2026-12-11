@@ -69,6 +69,20 @@ Or the whole stack in one shot:
 docker compose up --build
 ```
 
+## Gmail SMTP
+
+Invitation and password-reset emails are sent through Gmail SMTP. In the
+ignored `.env` file, set `SMTP_USER` to the Gmail account, `SMTP_PASSWORD` to
+its 16-character Google App Password without display spaces (not the account
+password), and `EMAIL_FROM` to that account or a Gmail-verified sender
+address. Never commit these values.
+
+For TLS on port 587, use `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, and
+`SMTP_SECURE=false`; the service requires STARTTLS. To use implicit SSL on port
+465, set `SMTP_PORT=465` and `SMTP_SECURE=true`. Restart Authentication after
+changing the environment. Gmail must have 2-Step Verification enabled before
+you can create an App Password.
+
 ## Scripts
 
 | Command                                  | Purpose                                      |
@@ -124,11 +138,8 @@ Phase 4 (Could-have) item.
 including rate limiting (previously missing) and full session invalidation
 on a successful reset (previously missing) — both found and fixed during a
 documentation cross-check against the schema doc's edge-case table.
-**Known cross-team gap, still open:** there's no synchronous email/notification
-endpoint documented anywhere in this doc set (Notification Service is
-consumer-only per `kafka.md`), so reset tokens are generated and stored
-correctly but not actually delivered to users yet — see the comment in
-`src/services/passwordResetService.js`.
+Password-reset links are delivered through the configured SMTP transport;
+see [Gmail SMTP](#gmail-smtp) to enable real delivery.
 
 **Secrets-manager readiness: complete.** JWT key storage now goes through
 `src/keys/secretsProvider.js`, an explicit interface (`load()`/`persist()`)

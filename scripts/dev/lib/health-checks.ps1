@@ -232,15 +232,6 @@ function Test-ResolveInfrastructureProbe {
         'seaweed-master' { return Test-ResolveHttpProbe -Url "http://${hostName}:$($Component.port)/cluster/status" }
         'seaweed-filer' { return Test-ResolveHttpProbe -Url "http://${hostName}:$($Component.port)/" }
         'seaweed-s3' { return Test-ResolveHttpProbe -Url "http://${hostName}:$($Component.port)/" -AllowForbidden }
-        'mailpit' {
-            $http = Test-ResolveHttpProbe -Url "http://${hostName}:$($Component.port)/api/v1/info"
-            if (-not $http.Ready) { return $http }
-            $smtpPort = [int]$Component.smtpPort
-            if (-not $smtpPort -or -not (Test-ResolveTcpPort $hostName $smtpPort)) {
-                return [pscustomobject]@{ Ready = $false; Detail = "$($http.Detail); SMTP port $smtpPort unavailable" }
-            }
-            return [pscustomobject]@{ Ready = $true; Detail = "$($http.Detail); SMTP listening on $smtpPort" }
-        }
         default {
             $ok = Test-ResolveTcpPort $hostName $Component.port
             return [pscustomobject]@{ Ready = $ok; Detail = $(if ($ok) { 'TCP accepting connections' } else { 'TCP unavailable' }) }

@@ -34,14 +34,14 @@ While `npm run dev` is running, the local supervisor exposes a loopback-only JSO
 ## Configuration and data safety
 
 - Keep existing service `.env` files. If one is missing, copy that service's `.env.example`, configure it locally, then rerun `npm run dev:check`. Preflight reports variable names only and never displays values.
-- The local path file is `scripts/dev/config.local.json` and is ignored by Git. It can also be configured through `RESOLVE_NATIVE_ROOT`, `RESOLVE_MYSQLD_PATH`, `RESOLVE_MYSQLADMIN_PATH`, `RESOLVE_POSTGRES_PATH`, `RESOLVE_PG_ISREADY_PATH`, `RESOLVE_REDIS_SERVER_PATH`, `RESOLVE_REDIS_CLI_PATH`, `RESOLVE_JAVA_PATH`, `RESOLVE_SEAWEEDFS_PATH`, `RESOLVE_CLAMD_PATH`, `RESOLVE_CLAMDSCAN_PATH`, and `RESOLVE_MAILPIT_PATH`.
+- The local path file is `scripts/dev/config.local.json` and is ignored by Git. It can also be configured through `RESOLVE_NATIVE_ROOT`, `RESOLVE_MYSQLD_PATH`, `RESOLVE_MYSQLADMIN_PATH`, `RESOLVE_POSTGRES_PATH`, `RESOLVE_PG_ISREADY_PATH`, `RESOLVE_REDIS_SERVER_PATH`, `RESOLVE_REDIS_CLI_PATH`, `RESOLVE_JAVA_PATH`, `RESOLVE_SEAWEEDFS_PATH`, `RESOLVE_CLAMD_PATH`, and `RESOLVE_CLAMDSCAN_PATH`.
 - MySQL/PostgreSQL/Kafka data directories and existing Redis storage must already exist. The orchestrator never formats databases or Kafka storage and never resets/deletes data. It may create missing, empty SeaweedFS master/volume/filer directories only.
 - Case Management, Workflow, User-Team, and Notification already run their numbered SQL migrations from their existing service startup code. The orchestrator does not run migration commands or reset schemas separately. Review newly added migrations before starting services against any valuable data.
 - S3 bucket creation is not automatic. Document readiness checks the configured object store/bucket. If that check fails for a missing bucket, first verify the configured bucket name and that the local S3 account has the intended ownership; then create only that bucket with an S3-compatible admin tool using the credentials from the private local configuration. Do not recreate storage or overwrite an existing bucket.
 
 ## Dependency order
 
-1. MySQL, PostgreSQL, Redis, Kafka, SeaweedFS master/volume/filer/S3, ClamAV, Mailpit.
+1. MySQL, PostgreSQL, Redis, Kafka, SeaweedFS master/volume/filer/S3 and ClamAV.
 2. Authentication, RBAC, Organization, User-Team.
 3. Case Management, Workflow, Document, Notification, API Composition. Audit starts in the background when available and is optional.
 4. Resolve Web.
@@ -85,7 +85,7 @@ This guide describes the validated Windows development topology. It uses native 
 - Windows PowerShell.
 - Node.js 24 and npm 11.
 - Java 21 for Kafka.
-- Native PostgreSQL 17, MySQL 8, Kafka 4.4.0, a Redis-compatible server, SeaweedFS, ClamAV and Mailpit.
+- Native PostgreSQL 17, MySQL 8, Kafka 4.4.0, a Redis-compatible server, SeaweedFS and ClamAV.
 - Repository at `D:\Frontend\Resolve` for the commands below. Adjust paths if the checkout is elsewhere.
 - Each service's local `.env` populated from its `.env.example`; do not commit `.env` files or credentials.
 - Service dependencies installed with `npm ci` in each service directory when setting up a clean checkout.
@@ -165,26 +165,26 @@ Set-Location 'D:\ResolveNative\seaweedfs'
 
 Create the configured S3 bucket once before Document Service readiness can pass. The bucket name and credentials must match `Resolve_Document_Service/.env`; keep the S3 identity configuration outside Git.
 
-### ClamAV and Mailpit
+### ClamAV and SMTP email
 
 ```powershell
 & 'C:\Program Files\ClamAV\clamd.exe' `
   --config-file='D:\ResolveNative\clamav\clamd.conf'
 ```
 
-Refresh ClamAV signature data before a first run and whenever the database is stale. The Mailpit command used by the validated instance was:
+Refresh ClamAV signature data before a first run and whenever the database is stale.
 
-```powershell
-& '<path-to-mailpit.exe>' --database 'D:\ResolveNative\mailpit\mailpit.db' `
-  --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025 --disable-version-check
-```
-
-Open Mailpit at `http://127.0.0.1:8025/`. SMTP is at `127.0.0.1:1025`.
+Authentication sends invitation and password-reset emails using Gmail SMTP.
+Configure `SMTP_USER`, `SMTP_PASSWORD`, and `EMAIL_FROM` in the ignored
+`resolve-authentication-service/.env` file. Use a Gmail App Password, never
+the account password. Port 587 uses mandatory STARTTLS (`SMTP_SECURE=false`);
+port 465 uses SSL (`SMTP_SECURE=true`). See the Authentication Service README
+for the exact settings.
 
 ### Dependency check
 
 ```powershell
-3307,5433,6379,9092,9333,8083,8888,8334,3310,8025,1025 |
+3307,5433,6379,9092,9333,8083,8888,8334,3310 |
   ForEach-Object {
     $listener = Get-NetTCPConnection -LocalPort $_ -State Listen -ErrorAction SilentlyContinue
     if ($listener) { "$_: listening" } else { "$_: NOT LISTENING" }
@@ -250,7 +250,7 @@ Use `http://127.0.0.1:5173/` consistently for browser testing. Set `WEB_ORIGINS`
 
 This guide documents a working local startup configuration, not a claim that the entire product has passed functional acceptance. See the [Task 25 report](./TASK_25_FINAL_ACCEPTANCE_REPORT.md) for executed tests and unverified lifecycle/reliability criteria.
 
-In the 2026-12-10 implementation session, MySQL, PostgreSQL, Redis, Kafka, SeaweedFS, ClamAV and Mailpit started successfully. Auth, RBAC, Organization, User-Team, Document, Audit, Case, Workflow, Notification and API Composition returned ready; the frontend returned HTTP 200. Case startup applied migration 005 to the configured isolated `resolve_case` database without resetting it. The full browser lifecycle was not run. Confirm test fixtures and data safety before running mutating acceptance scenarios.
+In the 2026-12-10 implementation session, MySQL, PostgreSQL, Redis, Kafka, SeaweedFS, ClamAV and Mailpit started successfully. That historical run used Mailpit; current email delivery uses Gmail SMTP as configured above. Auth, RBAC, Organization, User-Team, Document, Audit, Case, Workflow, Notification and API Composition returned ready; the frontend returned HTTP 200. Case startup applied migration 005 to the configured isolated `resolve_case` database without resetting it. The full browser lifecycle was not run. Confirm test fixtures and data safety before running mutating acceptance scenarios.
 
 Case Management migration 005_workflow_instance_provisioning.sql stores initial Workflow instance work in the same transaction as case creation. Its worker retries the Workflow request with a stable key after timeouts or restarts; the browser request uses the same key. The authorized Case route /api/v1/cases/{caseId}/workflow-instance/provisioning exposes current state.
 

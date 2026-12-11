@@ -21,8 +21,13 @@ function validateProductionConfig() {
   if (config.dependencies.internalJwtSecret.length < 32) {
     throw new Error('Production INTERNAL_JWT_SECRET must be at least 32 characters');
   }
-  if (!process.env.SMTP_HOST || !process.env.EMAIL_FROM || !config.email.secure) {
-    throw new Error('Production requires a configured TLS email transport');
+  if (
+    !process.env.SMTP_HOST ||
+    !config.email.user ||
+    !config.email.password ||
+    !(config.email.secure || config.email.requireTLS)
+  ) {
+    throw new Error('Production requires authenticated SMTP with TLS');
   }
   if (!['Strict', 'Lax', 'None'].includes(config.sessionCookie.sameSite)) {
     throw new Error('REFRESH_COOKIE_SAME_SITE must be Strict, Lax, or None');

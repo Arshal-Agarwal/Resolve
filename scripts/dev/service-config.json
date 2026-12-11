@@ -17,8 +17,7 @@
     { "id": "seaweed-master", "name": "SeaweedFS Master", "port": 9333, "probe": "seaweed-master", "timeoutSeconds": 90 },
     { "id": "seaweed-volume", "name": "SeaweedFS Volume", "port": 8083, "probe": "tcp", "timeoutSeconds": 90 },
     { "id": "seaweed-filer", "name": "SeaweedFS Filer", "port": 8888, "probe": "seaweed-filer", "timeoutSeconds": 90 },
-    { "id": "seaweed-s3", "name": "SeaweedFS S3", "port": 8334, "probe": "seaweed-s3", "timeoutSeconds": 90 },
-    { "id": "mailpit", "name": "Mailpit", "port": 8025, "smtpPort": 1025, "probe": "mailpit", "timeoutSeconds": 60 }
+    { "id": "seaweed-s3", "name": "SeaweedFS S3", "port": 8334, "probe": "seaweed-s3", "timeoutSeconds": 90 }
   ],
   "services": [
     { "id": "authentication", "name": "Authentication", "directory": "resolve-authentication-service", "script": "dev", "port": 4001, "healthPath": "/health/ready", "timeoutSeconds": 90, "requiredEnv": ["REDIS_URL", "JWT_ISSUER", "JWT_PRIVATE_KEY_PATH", "JWT_PUBLIC_KEY_PATH", "INTERNAL_SERVICE_TOKEN", "INTERNAL_JWT_SECRET", "USER_TEAM_SERVICE_URL", "ORGANIZATION_SERVICE_URL", "RBAC_SERVICE_URL"] },

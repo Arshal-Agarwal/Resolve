@@ -478,7 +478,7 @@ An unrecognized, suspended, or unassociated target is rejected. Membership can o
 
 ### Email and signing configuration
 
-- SMTP uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, optional `SMTP_USER`/`SMTP_PASSWORD`, and `EMAIL_FROM`. Production requires TLS email transport.
+- SMTP uses `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `EMAIL_FROM`. Gmail defaults to `smtp.gmail.com:587` and requires authenticated STARTTLS; port 465 uses implicit SSL. Use a Gmail App Password, not the account password. Production requires authenticated TLS email transport.
 - Production signing keys are injected as `JWT_PRIVATE_KEY_PEM` and `JWT_PUBLIC_KEY_PEM` from a secret manager; local development may generate and persist a key pair at the configured key paths.
 - `INTERNAL_JWT_SECRET` signs short-lived Auth-to-service JWTs. It must be shared only by trusted services and be distinct from JWT signing keys and the RBAC internal service token.
 

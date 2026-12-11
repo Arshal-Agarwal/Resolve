@@ -7,6 +7,7 @@ const transport = nodemailer.createTransport({
   host: config.email.host,
   port: config.email.port,
   secure: config.email.secure,
+  requireTLS: config.email.requireTLS,
   ...(config.email.user
     ? { auth: { user: config.email.user, pass: config.email.password } }
     : {}),

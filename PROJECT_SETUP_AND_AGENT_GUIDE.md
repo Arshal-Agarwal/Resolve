@@ -63,7 +63,9 @@ Kafka topics, or the S3 bucket, and it does not run every service migration.
 
 The root `docker-compose.yml` provisions the backend services and their
 dependencies, including separate database containers, Kafka-compatible
-Redpanda, SeaweedFS, ClamAV and Mailpit. It also has one-shot migration/topic/
+Redpanda, SeaweedFS and ClamAV. Authentication sends mail through configured
+Gmail SMTP. Compose requires SMTP credentials in the ignored root `.env`. It
+also has one-shot migration/topic/
 bucket setup services. It does **not** contain a `resolve-web` container; run
 the frontend separately with Vite.
 
@@ -87,7 +89,7 @@ official releases/installers:
   newer.
 - Java 21 or newer for Kafka 4.4.0 in KRaft mode. ZooKeeper is not used.
 - MySQL 8, PostgreSQL 17, a Redis-protocol-compatible server, Kafka 4.4.0,
-  SeaweedFS, ClamAV, and Mailpit.
+  SeaweedFS and ClamAV.
 - Sufficient disk space for separate database, Kafka, Redis and object-store
   data directories. Do not point these at existing valuable databases or
   shared storage.
@@ -109,7 +111,7 @@ Ports required by native mode:
 | Kafka | `127.0.0.1:9092` |
 | SeaweedFS master / volume / filer / S3 | `9333 / 8083 / 8888 / 8334` |
 | ClamAV | `127.0.0.1:3310` |
-| Mailpit SMTP / web UI | `127.0.0.1:1025 / 8025` |
+| Gmail SMTP | `smtp.gmail.com:587` (outbound TLS) |
 
 Check for port conflicts before setup. Do not stop or kill an unknown process
 because it owns a required port.
@@ -174,8 +176,13 @@ PostgreSQL-backed services at `127.0.0.1:5433` and Organization at
 `127.0.0.1:3307`; some `.env.example` defaults use port 5432 and are not the
 validated native setup. Use database names and credentials for the correct
 service owner. Configure Redis, Kafka, service URLs, JWT issuer/JWKS settings,
-internal service credentials, S3 credentials/bucket, ClamAV and Mailpit as
+internal service credentials, S3 credentials/bucket, ClamAV and Gmail SMTP as
 required by each example and `scripts/dev/service-config.json`.
+
+For Gmail SMTP, create an App Password after enabling 2-Step Verification.
+Set `SMTP_USER`, `SMTP_PASSWORD`, and `EMAIL_FROM` in the ignored root `.env`
+for Compose and in `resolve-authentication-service/.env` for native startup.
+Port 587 uses mandatory STARTTLS; port 465 uses SSL. Do not commit credentials.
 
 Also:
 
@@ -250,10 +257,9 @@ npm run dev:check
 npm run dev
 ```
 
-When startup succeeds, use `http://127.0.0.1:5173/`. Mailpit's local inbox UI
-is `http://127.0.0.1:8025/`. The supervisor first checks readiness and reuses
-healthy services. A process using a required port but failing the expected
-probe is reported as a conflict and left untouched.
+When startup succeeds, use `http://127.0.0.1:5173/`. The supervisor first
+checks readiness and reuses healthy services. A process using a required port
+but failing the expected probe is reported as a conflict and left untouched.
 
 Useful operations, also from the root:
 

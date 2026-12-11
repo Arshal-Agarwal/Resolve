@@ -21,12 +21,6 @@ services:
       - '4200:4200'
       - '4300:4300'
 
-  mailpit:
-    image: axllent/mailpit:v1.21
-    ports:
-      - '127.0.0.1:1025:1025'
-      - '127.0.0.1:8025:8025'
-
   auth-service:
     build:
       context: .
@@ -53,19 +47,17 @@ services:
       - WEB_ORIGINS=${WEB_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       - WEB_BASE_URL=${WEB_BASE_URL:-http://localhost:5173}
       - REFRESH_COOKIE_SECURE=${REFRESH_COOKIE_SECURE:-false}
-      - SMTP_HOST=mailpit
-      - SMTP_PORT=1025
-      - SMTP_SECURE=false
-      - SMTP_USER=${SMTP_USER:-}
-      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
-      - EMAIL_FROM=${EMAIL_FROM:-Resolve <no-reply@resolve.local>}
+      - SMTP_HOST=${SMTP_HOST:-smtp.gmail.com}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_SECURE=${SMTP_SECURE:-false}
+      - SMTP_USER=${SMTP_USER:?Set SMTP_USER in .env}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:?Set SMTP_PASSWORD in .env}
+      - EMAIL_FROM=${EMAIL_FROM:?Set EMAIL_FROM in .env}
       - INVITATION_TOKEN_TTL_SECONDS=${INVITATION_TOKEN_TTL_SECONDS:-259200}
     depends_on:
       redis:
         condition: service_healthy
       mocks:
-        condition: service_started
-      mailpit:
         condition: service_started
     volumes:
       - auth_signing_keys:/usr/src/app/src/keys

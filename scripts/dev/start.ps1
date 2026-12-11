@@ -38,7 +38,6 @@ function Get-LaunchCommand($Component, $Config) {
         'seaweed-filer' { return (Get-QuotedArgument $n.executables.seaweedfs) + " filer -ip=$ip -master=${ip}:9333 -port=8888 -defaultStoreDir=$(Get-QuotedArgument $n.directories.seaweedFiler)" }
         'seaweed-s3' { return (Get-QuotedArgument $n.executables.seaweedfs) + " s3 -ip=$ip -filer=${ip}:8888 -port=8334 -config=$(Get-QuotedArgument $n.files.seaweedS3Config)" }
         'clamav' { return (Get-QuotedArgument $n.executables.clamd) + " --config-file=$(Get-QuotedArgument $n.files.clamavConfig)" }
-        'mailpit' { return (Get-QuotedArgument $n.executables.mailpit) + " --database $(Get-QuotedArgument $n.files.mailpitDatabase) --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025 --disable-version-check" }
         default { throw "No native launch configuration for $($Component.id)." }
     }
 }
@@ -287,7 +286,6 @@ try {
         if ($component.id -like 'seaweed-*') { $workingDirectory = Split-Path -Parent $config.native.executables.seaweedfs }
         if ($component.id -eq 'kafka') { $workingDirectory = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $config.native.executables.kafkaServerStart)) }
         if ($component.id -eq 'clamav') { $workingDirectory = Split-Path -Parent $config.native.executables.clamd }
-        if ($component.id -eq 'mailpit') { $workingDirectory = Split-Path -Parent $config.native.executables.mailpit }
         Start-Component $component 'infrastructure' $order $command $environment $workingDirectory $config
     }
 
@@ -319,7 +317,6 @@ try {
     Write-Host '             RESOLVE IS RUNNING' -ForegroundColor Green
     Write-Host '====================================================' -ForegroundColor Green
     Write-Host "Frontend: $($config.frontendUrl)" -ForegroundColor Cyan
-    Write-Host 'Mailpit:  http://127.0.0.1:8025' -ForegroundColor Cyan
     Write-Host "Logs:     $($paths.Logs)"
     Write-Host 'Press Ctrl+C or run npm run dev:stop to stop processes owned by this orchestrator.'
 

@@ -13,8 +13,7 @@
     "kafkaApiVersions": "",
     "seaweedfs": "",
     "clamd": "",
-    "clamdscan": "",
-    "mailpit": ""
+    "clamdscan": ""
   },
   "files": {
     "mysqlConfig": "",
@@ -22,8 +21,7 @@
     "kafkaConfig": "",
     "kafkaData": "",
     "clamavConfig": "",
-    "seaweedS3Config": "",
-    "mailpitDatabase": ""
+    "seaweedS3Config": ""
   },
   "directories": {
     "redisData": "",

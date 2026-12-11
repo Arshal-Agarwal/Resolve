@@ -23,7 +23,7 @@ This is the validated native Windows configuration. It intentionally contains no
 | Kafka broker | `127.0.0.1:9092` | Kafka 4.4.0 KRaft. |
 | SeaweedFS master / volume / filer / S3 | `9333 / 8083 / 8888 / 8334` | Local S3 endpoint is `http://127.0.0.1:8334`. |
 | ClamAV daemon | `127.0.0.1:3310` | Document scanning dependency. |
-| Mailpit SMTP / UI | `127.0.0.1:1025 / 8025` | Local email capture; UI at port 8025. |
+| Gmail SMTP | `smtp.gmail.com:587` | Authenticated Gmail delivery using TLS; credentials belong in the ignored Authentication `.env`. |
 
 All service readiness probes use `GET /health/ready`. The frontend API service defaults are defined in `resolve-web/src/services/backendApi.ts`; set explicit `VITE_*_API_URL` values to the `127.0.0.1` URLs above if the local `.env` overrides defaults.
 
@@ -31,7 +31,7 @@ All service readiness probes use `GET /health/ready`. The frontend API service d
 
 | Owner | Database / store | Required dependencies |
 |---|---|---|
-| Authentication | Redis keyspace | Redis, Authentication signing/JWKS configuration, User-Team and Organization URLs, SMTP/Mailpit for invitations. |
+| Authentication | Redis keyspace | Redis, Authentication signing/JWKS configuration, User-Team and Organization URLs, authenticated Gmail SMTP for invitations and password resets. |
 | Organization | MySQL database `resolve_organization` | Redis, Kafka, User-Team, Authentication, RBAC. |
 | RBAC | PostgreSQL database `resolve_rbac` | Redis, Authentication JWKS, Kafka configuration. |
 | User & Team | PostgreSQL database `resolve_user_team` | Redis, RBAC, Authentication, Organization, Kafka. |
@@ -60,7 +60,7 @@ Use each service's `.env.example` as the authoritative list of required variable
 | Browser CORS | `WEB_ORIGINS` | Allow `http://127.0.0.1:5173` and `http://localhost:5173`; never use wildcard origin with credentials. |
 | Document storage | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Endpoint `http://127.0.0.1:8334`; bucket must exist before `/health/ready` succeeds. |
 | Document scanning | `CLAMAV_HOST`, `CLAMAV_PORT`, scan timeout/retry settings | Host `127.0.0.1`, port `3310`; retain `SCAN_STALE_AFTER_MS > SCAN_TIMEOUT_MS`. |
-| Email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, sender | Mailpit `127.0.0.1:1025`, non-TLS for local development. |
+| Email | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | Gmail `smtp.gmail.com:587`, mandatory STARTTLS. Use port 465 with `SMTP_SECURE=true` for implicit SSL. Store a Gmail App Password only in an ignored `.env`; never commit it. |
 | Browser API URLs | `VITE_AUTH_API_URL`, `VITE_ORGANIZATION_API_URL`, `VITE_RBAC_API_URL`, `VITE_USER_TEAM_API_URL`, `VITE_CASE_API_URL`, `VITE_WORKFLOW_API_URL`, `VITE_DOCUMENT_API_URL`, `VITE_AUDIT_API_URL`, `VITE_NOTIFICATION_API_URL`, `VITE_API_COMPOSITION_URL` | Point each at its local service URL; keep the frontend origin consistent with CORS configuration. |
 
 The browser API client sends `X-Resolve-Client: web`; all configured service CORS allowlists must include this header together with `Authorization` and `Content-Type`.
@@ -79,7 +79,7 @@ The browser API client sends `X-Resolve-Client: web`; all configured service COR
 
 The process manifest records whether each ready dependency/service is managed by this supervisor or reused from the environment. The stop command only stops manifest entries it owns. A listener on a documented port that fails that component's readiness probe is reported as a conflict and is left running. Case Management, Workflow, User-Team and Notification retain their existing versioned migration-on-start behavior; the orchestrator does not invoke a separate migration/reset command. Database/Kafka data directories must already exist; missing data is never initialized by the orchestrator.
 
-Latest startup check (2026-12-10): MySQL 8, PostgreSQL 17, Redis, Kafka, SeaweedFS, ClamAV, Mailpit, all application APIs and the frontend started on the documented ports. All application readiness endpoints returned ready. Case migration 005 applied to the configured `resolve_case` database; no database reset was performed. See `RESOLVE_FINAL_ACCEPTANCE_REPORT.md` for the remaining functional acceptance work.
+Historical startup check (2026-12-10): MySQL 8, PostgreSQL 17, Redis, Kafka, SeaweedFS, ClamAV, Mailpit, all application APIs and the frontend started on the documented ports. Email delivery has since been switched to Gmail SMTP. All application readiness endpoints returned ready. Case migration 005 applied to the configured `resolve_case` database; no database reset was performed. See `RESOLVE_FINAL_ACCEPTANCE_REPORT.md` for the remaining functional acceptance work.
 
 Audit case timeline access also requires CASE_SERVICE_URL=http://127.0.0.1:3003 and the same private INTERNAL_SERVICE_TOKEN used by Case Management and Workflow. Audit forwards the user's verified access token to Case Management for record-level CASE_READ authorization; missing dependencies fail closed.
 
