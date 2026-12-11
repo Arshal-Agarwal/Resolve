@@ -265,6 +265,24 @@ async function listUsers({
   return { rows: rows.rows.map(toPublicUser), totalElements: count.rows[0].total };
 }
 
+async function listApprovalApprovers({ organizationId, limit, offset }) {
+  const [count, rows] = await Promise.all([
+    pool.query(
+      "SELECT COUNT(*)::int AS total FROM users WHERE organization_id = $1 AND status = 'ACTIVE'",
+      [organizationId],
+    ),
+    pool.query(
+      `SELECT id, full_name AS name
+       FROM users
+       WHERE organization_id = $1 AND status = 'ACTIVE'
+       ORDER BY full_name, id
+       LIMIT $2 OFFSET $3`,
+      [organizationId, limit, offset],
+    ),
+  ]);
+  return { rows: rows.rows, totalElements: count.rows[0].total };
+}
+
 async function updateUser(id, organizationId, fields, auditContext) {
   const columns = {
     email: 'email',
@@ -425,6 +443,7 @@ module.exports = {
   provisionInitialAdmin,
   findByIdInOrg,
   listUsers,
+  listApprovalApprovers,
   updateUser,
   findForInternalLookup,
   findCredentialRecordById,

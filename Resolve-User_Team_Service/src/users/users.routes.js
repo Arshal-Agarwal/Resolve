@@ -15,6 +15,7 @@ const {
 const router = express.Router();
 router.post('/', authenticate, authorize('USER_CREATE'), validateCreateUser, idempotencyMiddleware, asyncHandler(controller.createUser));
 router.get('/', authenticate, authorize('USER_READ'), validateUserListQuery, asyncHandler(controller.listUsers));
+router.get('/approval-approvers', authenticate, authorize('APPROVAL_REQUEST'), asyncHandler(controller.listApprovalApprovers));
 router.get('/:id/roles', authenticate, validateUserIdParam, asyncHandler(controller.getUserRoles));
 router.post('/:id/roles', authenticate, authorize('ROLE_MANAGE'), validateUserIdParam, validateAssignRole, asyncHandler(controller.assignUserRole));
 router.delete('/:id/roles/:roleId', authenticate, authorize('ROLE_MANAGE'), validateUserIdParam, validateRoleIdParam, asyncHandler(controller.revokeUserRole));

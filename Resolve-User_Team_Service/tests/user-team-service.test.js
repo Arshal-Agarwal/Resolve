@@ -8,6 +8,7 @@ const authClient = require('../src/clients/authClient');
 
 const ORG_A = '11111111-1111-1111-1111-111111111111';
 const ORG_B = '22222222-2222-2222-2222-222222222222';
+const TEST_ORGANIZATION_IDS = [ORG_A, ORG_B];
 let sequence = 0;
 function key(prefix) { sequence += 1; return `${prefix}-${Date.now()}-${sequence}`; }
 function tenant(req, organizationId = ORG_A) { return req.set('x-test-organization-id', organizationId); }
@@ -31,9 +32,15 @@ beforeAll(async () => { await runMigrations(pool); });
 afterEach(async () => {
   jest.restoreAllMocks();
   resetIdempotencyStore();
-  await pool.query('DELETE FROM team_members');
-  await pool.query('DELETE FROM teams');
-  await pool.query('DELETE FROM users');
+  await pool.query(
+    `DELETE FROM team_members
+     WHERE team_id IN (
+       SELECT id FROM teams WHERE organization_id = ANY($1::uuid[])
+     )`,
+    [TEST_ORGANIZATION_IDS],
+  );
+  await pool.query('DELETE FROM teams WHERE organization_id = ANY($1::uuid[])', [TEST_ORGANIZATION_IDS]);
+  await pool.query('DELETE FROM users WHERE organization_id = ANY($1::uuid[])', [TEST_ORGANIZATION_IDS]);
 });
 afterAll(async () => { await pool.end(); });
 
@@ -83,6 +90,33 @@ describe('public user API', () => {
     expect(response.status).toBe(200);
     expect(response.body.totalElements).toBe(1);
     expect(response.body.content[0].organizationId).toBe(ORG_A);
+  });
+  test('lists minimal active approvers without requiring user-directory access', async () => {
+    const active = await createUser({ email: 'active-approver@resolve.test', username: 'active-approver', fullName: 'Active Approver' });
+    const inactive = await createUser({ email: 'inactive-approver@resolve.test', username: 'inactive-approver', fullName: 'Inactive Approver' });
+    await tenant(request(app).patch(`/api/v1/users/${inactive.id}`), ORG_A)
+      .set('x-test-permissions', 'USER_ARCHIVE')
+      .send({ status: 'INACTIVE' });
+    await createUser({ email: 'other-tenant-approver@resolve.test', username: 'other-tenant' }, ORG_B);
+
+    const response = await tenant(
+      request(app).get('/api/v1/users/approval-approvers?size=100')
+        .set('x-test-permissions', 'APPROVAL_REQUEST'),
+      ORG_A,
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.content).toEqual([{ id: active.id, name: 'Active Approver' }]);
+    expect(response.body.content[0]).not.toHaveProperty('email');
+    expect(response.body.content[0]).not.toHaveProperty('status');
+  });
+  test('requires approval-request permission for the approver directory', async () => {
+    const response = await tenant(
+      request(app).get('/api/v1/users/approval-approvers')
+        .set('x-test-permissions', 'USER_READ'),
+      ORG_A,
+    );
+    expect(response.status).toBe(403);
   });
   test('supports teamId filter', async () => {
     const user = await createUser({ email: 'team-filter@resolve.test', username: 'team-filter' });

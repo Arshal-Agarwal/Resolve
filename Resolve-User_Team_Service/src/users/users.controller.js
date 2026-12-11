@@ -86,6 +86,21 @@ async function listUsers(req, res) {
   }));
 }
 
+async function listApprovalApprovers(req, res) {
+  const pagination = parsePagination(req.query);
+  const { rows, totalElements } = await usersRepository.listApprovalApprovers({
+    organizationId: req.organizationId,
+    limit: pagination.size,
+    offset: pagination.offset,
+  });
+  return res.status(200).json(paginatedResponse({
+    content: rows,
+    page: pagination.page,
+    size: pagination.size,
+    totalElements,
+  }));
+}
+
 async function getUserById(req, res) {
   const user = await usersRepository.findByIdInOrg(req.params.id, req.organizationId);
   if (!user) throw notFound();
@@ -199,6 +214,7 @@ async function inviteUser(req, res) {
 module.exports = {
   createUser,
   listUsers,
+  listApprovalApprovers,
   getUserById,
   patchUser,
   getUserRoles,
