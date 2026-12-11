@@ -142,6 +142,8 @@ export interface Team {
   id: string;
   name: string;
   description: string;
+  organizationId?: string;
+  status?: "active" | "disabled";
   memberIds?: string[];
 }
 
@@ -175,8 +177,20 @@ export interface ApprovalRequest {
   relatedRoleIds?: string[];
   requestedBy: string;
   approver: string;
-  status: "pending" | "approved" | "rejected" | "expired";
+  status: "pending" | "approved" | "rejected" | "expired" | "changes_requested";
   reason: string;
+  requestSubmissions?: {
+    id: string;
+    requesterUserId: string;
+    requestText: string;
+    createdAt: string;
+  }[];
+  feedback?: {
+    id: string;
+    reviewerUserId: string;
+    feedbackText: string;
+    createdAt: string;
+  }[];
   decisionNotes: string | null;
   createdAt: string;
   decidedAt: string | null;
@@ -305,10 +319,16 @@ interface BackendEntity {
   permissionIds?: unknown;
   priority?: unknown;
   reason?: unknown;
+  feedback?: unknown;
+  feedbackText?: unknown;
   ref?: unknown;
   relatedRoleIds?: unknown;
   relatedUserIds?: unknown;
   requestedBy?: unknown;
+  reviewerUserId?: unknown;
+  requestSubmissions?: unknown;
+  requesterUserId?: unknown;
+  requestText?: unknown;
   requiredForStage?: unknown;
   resourceId?: unknown;
   resourceType?: unknown;
@@ -355,6 +375,18 @@ function mapWorkflowEntity(item: BackendEntity, organizationId?: string): Workfl
       })),
     })),
   };
+}
+
+export function getWorkflowStageIndex(
+  workflow: Workflow | undefined,
+  currentStage: Pick<BackendEntity, "id" | "order">,
+): number {
+  const stageId = typeof currentStage.id === "string" ? currentStage.id : "";
+  const stageIndex = workflow?.stages.findIndex((stage) => stage.id === stageId) ?? -1;
+  if (stageIndex >= 0) return stageIndex;
+
+  const order = Number(currentStage.order);
+  return Number.isInteger(order) && order >= 0 ? order : 0;
 }
 
 function mapTaskEntity(
@@ -614,15 +646,17 @@ interface StoreApi extends StoreShape {
           CaseRecord,
           | "organizationId"
           | "createdBy"
+          | "ownerUserId"
           | "assignedUserId"
+          | "assignedUserIds"
           | "assignedRoleId"
           | "assignedRoleIds"
           | "assignedTeamId"
+          | "assignedTeamIds"
           | "relatedUserIds"
           | "relatedRoleIds"
         >
       > & {
-        approvalReasons?: Record<string, string>;
         idempotencyKey?: string;
       },
   ) => Promise<CaseRecord>;
@@ -642,7 +676,7 @@ interface StoreApi extends StoreShape {
     parentId?: string | null,
   ) => Promise<void>;
   approveRequest: (id: string, notes: string) => Promise<void>;
-  rejectRequest: (id: string, notes: string) => Promise<void>;
+  requestApprovalChanges: (id: string, feedback: string) => Promise<void>;
   createApproval: (input: {
     caseId: string;
     workflowInstanceId: string;
@@ -652,6 +686,7 @@ interface StoreApi extends StoreShape {
     reason: string;
     expiresAt: string | null;
   }) => Promise<void>;
+  submitApprovalRequest: (approvalId: string, requestText: string) => Promise<void>;
   createTask: (
     input: Omit<TaskRecord, "id" | "createdAt" | "completedAt" | "dependsOnTaskId"> & {
       dependsOnTaskIds?: string[];
@@ -854,6 +889,8 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         id: String(item.id),
         name: String(item.name),
         description: String(item.description || ""),
+        ...(typeof item.organizationId === "string" ? { organizationId: item.organizationId } : {}),
+        status: item.status === "ACTIVE" ? ("active" as const) : ("disabled" as const),
       })) ?? [];
     const teamMemberPages = await Promise.all(
       teams.map((team) =>
@@ -1000,6 +1037,22 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
                 : roles.find((role) => role.id === item.approverId)?.name || "",
             status: item.status as ApprovalRequest["status"],
             reason: String(item.reason || ""),
+            requestSubmissions: Array.isArray(item.requestSubmissions)
+              ? (item.requestSubmissions as BackendEntity[]).map((submission) => ({
+                  id: String(submission.id),
+                  requesterUserId: String(submission.requesterUserId || ""),
+                  requestText: String(submission.requestText || ""),
+                  createdAt: String(submission.createdAt || ""),
+                }))
+              : [],
+            feedback: Array.isArray(item.feedback)
+              ? (item.feedback as BackendEntity[]).map((feedback) => ({
+                  id: String(feedback.id),
+                  reviewerUserId: String(feedback.reviewerUserId || ""),
+                  feedbackText: String(feedback.feedbackText || ""),
+                  createdAt: String(feedback.createdAt || ""),
+                }))
+              : [],
             decisionNotes: typeof item.decisionNote === "string" ? item.decisionNote : null,
             createdAt: String(item.createdAt || ""),
             decidedAt: typeof item.decidedAt === "string" ? item.decidedAt : null,
@@ -1019,7 +1072,10 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         }
         if (instance?.currentStage && typeof instance.currentStage === "object") {
           const current = instance.currentStage as BackendEntity;
-          caseRecord.stageIndex = Math.max(0, Number(current.order || 1) - 1);
+          caseRecord.stageIndex = getWorkflowStageIndex(
+            workflows.find((workflow) => workflow.id === caseRecord.workflowId),
+            current,
+          );
           if (typeof current.id === "string") caseRecord.currentStageId = current.id;
         }
         if (typeof instance?.id === "string") caseRecord.workflowInstanceId = instance.id;
@@ -1165,33 +1221,36 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
   }, [reload]);
 
   const recordMutationError = useCallback((label: string, error: unknown) => {
-    const message = error instanceof Error ? error.message : "The request failed.";
-    setState((current) => ({
-      ...current,
-      busyAction: null,
-      toast: { id: uid(), title: `${label} failed`, description: message, tone: "danger" },
-    }));
+    console.error(`${label} failed`, error);
+    setState((current) => ({ ...current, busyAction: null }));
   }, []);
 
   const runBackendMutation = useCallback(
     async <T,>(label: string, operation: () => Promise<T>): Promise<T> => {
       setState((current) => ({ ...current, busyAction: label }));
+      let result: T;
       try {
-        const result = await operation();
-        await reload();
-        setState((current) => ({
-          ...current,
-          busyAction: null,
-          toast: { id: uid(), title: label, description: "Saved to the service.", tone: "success" },
-        }));
-        return result;
+        result = await operation();
       } catch (error) {
-        await reload();
         recordMutationError(label, error);
+        try {
+          await reload();
+        } catch (refreshError) {
+          console.error(`State refresh after ${label} failed`, refreshError);
+        }
         throw error;
-      } finally {
-        setState((current) => ({ ...current, busyAction: null }));
       }
+      try {
+        await reload();
+      } catch (refreshError) {
+        console.error(`State refresh after ${label} succeeded, but failed`, refreshError);
+      }
+      setState((current) => ({
+        ...current,
+        busyAction: null,
+        toast: { id: uid(), title: label, description: "Saved to the service.", tone: "success" },
+      }));
+      return result;
     },
     [recordMutationError, reload],
   );
@@ -1340,9 +1399,12 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           title: input.title,
           summary: input.summary,
           workflowId: input.workflowId || null,
-          workflowApprovalReasons: input.approvalReasons ?? {},
           priority: input.priority,
-          ...(owner ? { ownerUserId: owner.id } : {}),
+          ...(input.ownerUserId || owner?.id
+            ? { ownerUserId: input.ownerUserId || owner?.id }
+            : {}),
+          ...(input.assignedUserIds ? { assignedUserIds: input.assignedUserIds } : {}),
+          ...(input.assignedTeamIds ? { assignedTeamIds: input.assignedTeamIds } : {}),
         };
         const caseIdempotencyKey = input.idempotencyKey || newIdempotencyKey();
         const response = await apiRequest<BackendEntity>(
@@ -1368,7 +1430,6 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
               headers: { "Idempotency-Key": workflowInstanceKey },
               body: {
                 workflowId: input.workflowId,
-                approvalReasons: input.approvalReasons ?? {},
               },
             });
           } catch (creationError) {
@@ -1423,6 +1484,25 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           summary: String(response.summary || input.summary),
           organizationId: String(response.organizationId || input.organizationId || ""),
           ...(typeof response.createdBy === "string" ? { createdBy: response.createdBy } : {}),
+          ...(typeof response.ownerUserId === "string"
+            ? { ownerUserId: response.ownerUserId }
+            : response.ownerUserId === null
+              ? { ownerUserId: null }
+              : input.ownerUserId
+                ? { ownerUserId: input.ownerUserId }
+                : {}),
+          assignedUserIds: Array.isArray(response.assignedUserIds)
+            ? response.assignedUserIds.map(String)
+            : (input.assignedUserIds ?? []),
+          assignedTeamIds: Array.isArray(response.assignedTeamIds)
+            ? response.assignedTeamIds.map(String)
+            : (input.assignedTeamIds ?? []),
+          ...(typeof response.assignedUserId === "string"
+            ? { assignedUserId: response.assignedUserId }
+            : {}),
+          ...(typeof response.assignedTeamId === "string"
+            ? { assignedTeamId: response.assignedTeamId }
+            : {}),
           workflowId: typeof response.workflowId === "string" ? response.workflowId : "",
           workflowProvisioningState,
           stageIndex: 0,
@@ -1433,13 +1513,17 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
           priority: String(
             response.priority || input.priority,
           ).toLowerCase() as CaseRecord["priority"],
-          owner: owner?.name || "",
+          owner:
+            owner?.name ||
+            (input.ownerUserId === authenticatedUser.id
+              ? authenticatedUser.fullName || authenticatedUser.email
+              : ""),
           completed: [],
           createdAt: String(response.createdAt || ""),
           version: Number(response.version || 1),
         };
       }),
-    [accessToken, runBackendMutation, state.users],
+    [accessToken, authenticatedUser, runBackendMutation, state.users],
   );
 
   const updateCase: StoreApi["updateCase"] = useCallback(
@@ -1623,19 +1707,19 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     [accessToken, getApprovalIdempotencyKey, runBackendMutation],
   );
 
-  const rejectRequest: StoreApi["rejectRequest"] = useCallback(
-    (id, notes) =>
-      runBackendMutation("Approval rejected", () =>
+  const requestApprovalChanges: StoreApi["requestApprovalChanges"] = useCallback(
+    (id, feedback) =>
+      runBackendMutation("Changes requested", () =>
         apiRequest(
           "workflows",
-          `/api/v1/approvals/${encodeURIComponent(id)}/reject`,
+          `/api/v1/approvals/${encodeURIComponent(id)}/request-changes`,
           accessToken ?? "",
           {
             method: "POST",
             headers: {
-              "Idempotency-Key": getApprovalIdempotencyKey(id, "rejected", notes),
+              "Idempotency-Key": getApprovalIdempotencyKey(id, "changes_requested", feedback),
             },
-            body: { decisionNote: notes },
+            body: { decisionNote: feedback },
           },
         ),
       ),
@@ -1663,6 +1747,19 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         ),
       );
     },
+    [accessToken, runBackendMutation],
+  );
+
+  const submitApprovalRequest: StoreApi["submitApprovalRequest"] = useCallback(
+    (approvalId, requestText) =>
+      runBackendMutation("Approval request submitted", () =>
+        apiRequest(
+          "workflows",
+          `/api/v1/approvals/${encodeURIComponent(approvalId)}/submissions`,
+          accessToken ?? "",
+          { method: "POST", body: { requestText } },
+        ),
+      ),
     [accessToken, runBackendMutation],
   );
 
@@ -2118,8 +2215,9 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       toggleNode,
       addComment,
       approveRequest,
-      rejectRequest,
+      requestApprovalChanges,
       createApproval,
+      submitApprovalRequest,
       createTask,
       updateTask,
       deleteTask,
@@ -2160,8 +2258,9 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       toggleNode,
       addComment,
       approveRequest,
-      rejectRequest,
+      requestApprovalChanges,
       createApproval,
+      submitApprovalRequest,
       createTask,
       updateTask,
       deleteTask,

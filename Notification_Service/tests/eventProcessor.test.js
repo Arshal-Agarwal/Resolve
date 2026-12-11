@@ -71,3 +71,33 @@ test("does not create rejected-case notifications for other statuses", async () 
     });
     assert.deepEqual(persisted, []);
 });
+
+test("validates and notifies submitters when approval changes are requested", async () => {
+    const changesRequested = {
+        ...event,
+        eventType: "ApprovalChangesRequested",
+        resourceType: "APPROVAL",
+        resourceId: "66666666-6666-4666-8666-666666666666",
+        metadata: {
+            approvalId: "66666666-6666-4666-8666-666666666666",
+            caseId,
+            recipientUserIds: [assigneeId],
+            feedbackText: "Please attach the updated report."
+        }
+    };
+    let persisted;
+    const processor = createNotificationEventProcessor({
+        repository: { async persistEvent(_event, notifications) { persisted = notifications; } },
+        async resolveRecipients(value) {
+            return value.metadata.recipientUserIds;
+        }
+    });
+    await processor.process("resolve.approval.changes_requested", JSON.stringify(changesRequested), {
+        topic: "resolve.approval.changes_requested",
+        partition: 0,
+        offset: "8"
+    });
+    assert.equal(persisted.length, 1);
+    assert.equal(persisted[0].userId, assigneeId);
+    assert.equal(persisted[0].type, "approval_changes_requested");
+});

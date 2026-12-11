@@ -83,7 +83,7 @@ test("workflow instances must use the case's assigned workflow", async () => {
     assert.equal(res.statusCode, 201);
 });
 
-test("workflow approval nodes require reasons and store resolved role assignments", async () => {
+test("workflow instance creation defers gate requests without requiring case-creation reasons", async () => {
     const approvalNodeId = "99999999-9999-4999-8999-999999999999";
     const roleId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const createCalls = [];
@@ -126,10 +126,8 @@ test("workflow approval nodes require reasons and store resolved role assignment
     assert.equal(createCalls[0].idempotencyKey, req.idempotencyKey);
 
     req.validatedBody.approvalReasons = {};
-    await assert.rejects(controller.createWorkflowInstance(req, response()), {
-        status: 400,
-        code: "APPROVAL_REASON_REQUIRED"
-    });
+    await controller.createWorkflowInstance(req, response());
+    assert.deepEqual(createCalls[1].approvalReasons, {});
 });
 
 test("approval decisions require the assigned user or role", async () => {
@@ -208,6 +206,94 @@ test("approval requests persist the requester and canonical role assignment", as
     assert.equal(created.actorId, req.userId);
     assert.equal(created.input.approver.id, roleId);
     assert.equal(res.statusCode, 201);
+});
+
+test("assigned case members can submit request details for a pending approval", async () => {
+    const approvalId = "66666666-6666-4666-8666-666666666666";
+    let submission;
+    const controller = createRuntimeController({
+        authorizeCaseRecord: async (_req, requestedCaseId, permission) => {
+            assert.equal(requestedCaseId, caseId);
+            assert.equal(permission, "CASE_READ");
+            return { id: caseId };
+        },
+        repository: {
+            async getApprovalReference() {
+                return { caseId };
+            },
+            async createApprovalSubmission(input) {
+                submission = input;
+                return { id: "submission-id", requestText: input.requestText };
+            }
+        }
+    });
+    const req = {
+        params: { approvalId },
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        userId: "55555555-5555-4555-8555-555555555555",
+        permissions: ["APPROVAL_REQUEST", "CASE_READ"],
+        validatedBody: { requestText: "Please review the attached evidence." }
+    };
+    const res = response();
+    await controller.submitApprovalRequest(req, res);
+    assert.deepEqual(submission, {
+        tenantId: req.organizationId,
+        approvalId,
+        requesterUserId: req.userId,
+        requestText: req.validatedBody.requestText
+    });
+    assert.equal(res.statusCode, 201);
+});
+
+test("only the assigned approver can request changes with feedback", async () => {
+    const approvalId = "66666666-6666-4666-8666-666666666666";
+    const approverId = "55555555-5555-4555-8555-555555555555";
+    let decision;
+    const controller = createRuntimeController({
+        authorizeCaseRecord: async () => ({ id: caseId }),
+        repository: {
+            async getApprovalReference() {
+                return { caseId };
+            },
+            async getApproval() {
+                return {
+                    id: approvalId,
+                    approverType: "user",
+                    approverId
+                };
+            },
+            async decideApproval(input) {
+                decision = input;
+                return { id: approvalId, status: input.decision };
+            }
+        }
+    });
+    const req = {
+        params: { approvalId },
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        userId: approverId,
+        permissions: ["APPROVAL_REJECT", "CASE_READ"],
+        validatedBody: { decisionNote: "Please attach the updated report." },
+        idempotencyKey: "request-updates-1"
+    };
+    const res = response();
+    await controller.requestApprovalChanges(req, res);
+    assert.deepEqual(decision, {
+        tenantId: req.organizationId,
+        approvalId,
+        actorId: approverId,
+        decision: "changes_requested",
+        decisionNote: req.validatedBody.decisionNote,
+        idempotencyKey: req.idempotencyKey,
+        requestId: undefined,
+        traceId: undefined
+    });
+    assert.equal(res.body.status, "changes_requested");
+
+    req.userId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    await assert.rejects(controller.requestApprovalChanges(req, response()), {
+        code: "APPROVAL_NOT_ASSIGNED"
+    });
 });
 
 test("role-based approval decisions check current RBAC role membership", async () => {

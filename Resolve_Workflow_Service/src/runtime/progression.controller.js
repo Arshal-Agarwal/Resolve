@@ -15,6 +15,33 @@ function createProgressionController({
     return {
         async advanceStage(req, res) {
             const body = req.validatedBody;
+            const instance = await repository.getWorkflowInstanceByCase(
+                body.organizationId,
+                body.caseId
+            );
+            if (instance.workflowId.toLowerCase() !== body.workflowId.toLowerCase()) {
+                throw new HttpError(409, "CASE_WORKFLOW_MISMATCH", "Workflow instance does not match the case workflow");
+            }
+            const definition = await definitionRepository.getVersion(
+                body.organizationId,
+                body.workflowId,
+                instance.workflowVersion
+            );
+            const stages = [...definition.stages].sort((left, right) => left.order - right.order);
+            const currentStageIndex = stages.findIndex(
+                (stage) => stage.id === instance.currentStage?.id
+            );
+            const nextStage = currentStageIndex >= 0 ? stages[currentStageIndex + 1] : null;
+            const targets = nextStage
+                ? getAssignmentTargets({ ...definition, stages: [nextStage] })
+                : { userIds: [], teamIds: [], roleReferences: [] };
+            await validateAssignmentTargets(body.organizationId, {
+                userIds: targets.userIds,
+                teamIds: targets.teamIds
+            });
+            const approvalRoleIds = Object.fromEntries(
+                await resolveRoles(body.organizationId, targets.roleReferences)
+            );
             const result = await repository.advanceWorkflowStage({
                 tenantId: body.organizationId,
                 caseId: body.caseId,
@@ -23,6 +50,7 @@ function createProgressionController({
                 requestedBy: body.requestedBy,
                 expectedCaseVersion: body.expectedCaseVersion,
                 convictionNote: body.convictionNote,
+                approvalRoleIds,
                 idempotencyKey: req.idempotencyKey
             });
             return res.status(200).json(result);
@@ -56,9 +84,6 @@ function createProgressionController({
                 for (const node of stage.nodes) {
                     if (node.kind !== "approval") continue;
                     approvalNodeIds.add(node.id.toLowerCase());
-                    if ((node.config || {}).reasonRequired !== false && !reasons.has(node.id.toLowerCase())) {
-                        throw new HttpError(400, "APPROVAL_REASON_REQUIRED", "A reason is required for every approval request");
-                    }
                 }
             }
             if (reasonEntries.some(([nodeId]) => !approvalNodeIds.has(nodeId))) {

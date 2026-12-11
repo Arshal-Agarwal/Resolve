@@ -238,24 +238,43 @@ function Close-ResolveDevJob {
     [ResolveDev.ProcessManager]::CloseJob($Job)
 }
 
+function Invoke-ResolveDevTaskKill {
+    param([Parameter(Mandatory)][int]$ProcessId, [switch]$Force)
+    $arguments = @('/PID', [string]$ProcessId, '/T')
+    if ($Force) { $arguments += '/F' }
+    $output = @()
+    $exitCode = 1
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = @(& taskkill.exe @arguments 2>&1 | ForEach-Object { [string]$_ })
+        $exitCode = $LASTEXITCODE
+    } catch {
+        $output += $_.Exception.Message
+        if ($null -ne $LASTEXITCODE) { $exitCode = $LASTEXITCODE }
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    return [pscustomobject]@{ ExitCode = $exitCode; Output = @($output) }
+}
+
 function Stop-ResolveDevOwnedProcesses {
-    param([array]$Items, [IntPtr]$Job, [int]$GraceSeconds = 5)
+    param([array]$Items, [IntPtr]$Job, [int]$GraceSeconds = 5, [switch]$KeepJob)
     foreach ($item in @($Items | Where-Object { $_.owner -eq 'orchestrator' } | Sort-Object -Property { $_.order } -Descending)) {
         if (Test-ResolveDevProcess -ProcessId ([int]$item.pid) -StartedUtc $item.startedUtc) {
             Write-Host "Stopping $($item.name) (PID $($item.pid))..."
             # First ask Windows to close the owned process tree without /F.
-            $null = & taskkill.exe /PID ([int]$item.pid) /T 2>$null
+            $null = Invoke-ResolveDevTaskKill -ProcessId ([int]$item.pid)
             $deadline = [DateTime]::UtcNow.AddSeconds($GraceSeconds)
             while ([DateTime]::UtcNow -lt $deadline -and (Test-ResolveDevProcess -ProcessId ([int]$item.pid) -StartedUtc $item.startedUtc)) { Start-Sleep -Milliseconds 250 }
             if (Test-ResolveDevProcess -ProcessId ([int]$item.pid) -StartedUtc $item.startedUtc) {
                 # The job handle is the final safety net for any descendants.
-                $killOutput = @(& taskkill.exe /PID ([int]$item.pid) /T /F 2>&1)
-                $killExitCode = $LASTEXITCODE
-                if ($killExitCode -ne 0) {
-                    Write-Warning "Could not force-stop $($item.name) process tree (exit $killExitCode): $(@($killOutput | ForEach-Object { [string]$_ }) -join ' | ')"
+                $killResult = Invoke-ResolveDevTaskKill -ProcessId ([int]$item.pid) -Force
+                if ($killResult.ExitCode -ne 0) {
+                    Write-Warning "Could not force-stop $($item.name) process tree (exit $($killResult.ExitCode)): $(@($killResult.Output) -join ' | ')"
                 }
             }
         }
     }
-    if ($Job -ne [IntPtr]::Zero) { Close-ResolveDevJob -Job $Job }
+    if (-not $KeepJob -and $Job -ne [IntPtr]::Zero) { Close-ResolveDevJob -Job $Job }
 }

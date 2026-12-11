@@ -85,12 +85,18 @@ foreach ($service in $config.services) {
     $manifestPath = Join-Path $directory 'package.json'
     $envPath = Join-Path $directory '.env'
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
-        Write-Host "[ERROR] $($service.name): package.json missing." -ForegroundColor Red
-        $errors.Add("$($service.name) package manifest missing")
+        if ($service.optional) {
+            Write-Host "[WARN] Optional $($service.name): package.json missing; service will be skipped." -ForegroundColor Yellow
+        } else {
+            Write-Host "[ERROR] $($service.name): package.json missing." -ForegroundColor Red
+            $errors.Add("$($service.name) package manifest missing")
+        }
         continue
     }
     if ($service.id -ne 'frontend') {
-        if (-not (Test-Path -LiteralPath $envPath -PathType Leaf)) {
+        if ($service.optional) {
+            Write-Host "[INFO] $($service.name) is optional; missing environment settings will not block startup." -ForegroundColor Yellow
+        } elseif (-not (Test-Path -LiteralPath $envPath -PathType Leaf)) {
             Write-Host "[ERROR] $($service.name): .env is missing. Copy its .env.example and configure local values." -ForegroundColor Red
             $errors.Add("$($service.name) .env missing")
         } else {
@@ -121,8 +127,12 @@ foreach ($service in $config.services) {
     $package = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
     $scriptName = ($service.script -split '\s+')[0]
     if (-not ($package.scripts.PSObject.Properties.Name -contains $scriptName)) {
-        Write-Host "[ERROR] $($service.name): npm script '$scriptName' is absent." -ForegroundColor Red
-        $errors.Add("$($service.name) npm script missing")
+        if ($service.optional) {
+            Write-Host "[WARN] Optional $($service.name): npm script '$scriptName' is absent; service will be skipped." -ForegroundColor Yellow
+        } else {
+            Write-Host "[ERROR] $($service.name): npm script '$scriptName' is absent." -ForegroundColor Red
+            $errors.Add("$($service.name) npm script missing")
+        }
     }
 }
 
@@ -140,8 +150,12 @@ foreach ($service in $config.services) {
     if (-not $health.Ready) { Start-Sleep -Milliseconds 300; $health = Test-ResolveReadyEndpoint -Service $service }
     if ($health.Ready) { Write-Host ('[READY/REUSE] {0} ({1})' -f $service.name, $service.port) -ForegroundColor Green }
     elseif (Test-ResolveTcpPort '127.0.0.1' $service.port) {
-        Write-Host ('[ERROR] {0} port {1} is occupied but readiness failed; no process will be stopped.' -f $service.name, $service.port) -ForegroundColor Red
-        $errors.Add("$($service.name) port conflict")
+        if ($service.optional) {
+            Write-Host ('[WARN] Optional {0} port {1} is occupied but readiness failed; the occupant will be left untouched.' -f $service.name, $service.port) -ForegroundColor Yellow
+        } else {
+            Write-Host ('[ERROR] {0} port {1} is occupied but readiness failed; no process will be stopped.' -f $service.name, $service.port) -ForegroundColor Red
+            $errors.Add("$($service.name) port conflict")
+        }
     } else { Write-Host ('[START] {0} ({1})' -f $service.name, $service.port) -ForegroundColor Yellow }
 }
 

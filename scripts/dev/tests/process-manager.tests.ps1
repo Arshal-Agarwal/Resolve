@@ -10,6 +10,60 @@ $childPidFile = Join-Path $testDirectory 'job-child.pid'
 if (Test-Path -LiteralPath $childPidFile) { Remove-Item -LiteralPath $childPidFile -Force }
 
 Write-Host 'Process manager safety tests' -ForegroundColor Cyan
+$healthConfig = [pscustomobject]@{
+    infrastructure = @([pscustomobject]@{ id='redis'; name='Redis'; port=6379 })
+    services = @(
+        [pscustomobject]@{ id='case'; name='Case Management'; port=3003 },
+        [pscustomobject]@{ id='audit'; name='Audit'; port=3002; optional=$true }
+    )
+}
+$healthManifest = [pscustomobject]@{
+    startedUtc = '2026-01-01T00:00:00Z'
+    healthCheckedUtc = '2026-01-01T00:00:15Z'
+    items = @(
+        [pscustomobject]@{ id='redis'; state='ready'; detail='PONG' },
+        [pscustomobject]@{ id='case'; state='failed'; detail='Process exited unexpectedly' },
+        [pscustomobject]@{ id='audit'; state='degraded'; detail='HTTP 503' }
+    )
+}
+try {
+    $healthSnapshot = Get-ResolveDevHealthSnapshot -Manifest $healthManifest -Config $healthConfig
+    if ($healthSnapshot.complete -or $healthSnapshot.services[0].status -ne 'operational' -or
+        $healthSnapshot.services[1].status -ne 'failed' -or
+        $healthSnapshot.checkedAt -ne $healthManifest.healthCheckedUtc) {
+        throw 'The health endpoint snapshot did not report current component states.'
+    }
+    $healthManifest.items[1].state = 'ready'
+    $healthSnapshot = Get-ResolveDevHealthSnapshot -Manifest $healthManifest -Config $healthConfig
+    if (-not $healthSnapshot.complete -or $healthSnapshot.status -ne 'operational' -or
+        -not $healthSnapshot.services[2].optional) {
+        throw 'An unavailable optional service incorrectly degraded required application health.'
+    }
+    $healthManifest.items[1].state = 'failed'
+
+    $healthListener = Start-ResolveDevHealthListener -Port 0
+    try {
+        $healthPort = $healthListener.LocalEndpoint.Port
+        $healthClient = [Net.Sockets.TcpClient]::new()
+        $healthClient.Connect([Net.IPAddress]::Loopback, $healthPort)
+        $requestBytes = [Text.Encoding]::ASCII.GetBytes("GET /health/services HTTP/1.1`r`nHost: localhost`r`n`r`n")
+        $healthClient.GetStream().Write($requestBytes, 0, $requestBytes.Length)
+        $acceptedClient = $healthListener.AcceptTcpClient()
+        Send-ResolveDevHealthResponse -Client $acceptedClient -Manifest $healthManifest -Config $healthConfig
+        $responseReader = [IO.StreamReader]::new($healthClient.GetStream())
+        $responseText = $responseReader.ReadToEnd()
+        if ($responseText -notmatch 'HTTP/1\.1 200 OK' -or $responseText -notmatch '"status":"failed"') {
+            throw 'The health endpoint did not return the component health JSON.'
+        }
+        $healthClient.Dispose()
+    } finally {
+        $healthListener.Stop()
+    }
+    Write-Host '[PASS] Loopback health endpoint reports per-component status.' -ForegroundColor Green
+} catch {
+    $failures.Add($_.Exception.Message)
+}
+
 $job = New-ResolveDevJob
 try {
     $childCommand = 'powershell.exe -NoProfile -NonInteractive -Command "Set-Content -LiteralPath ''{0}'' -Value $PID; Start-Sleep -Seconds 60"' -f $childPidFile
@@ -66,6 +120,41 @@ try {
     if ($job -ne [IntPtr]::Zero) { Close-ResolveDevJob $job; $job = [IntPtr]::Zero }
 } finally {
     if ($unrelated -and (Test-ResolveDevProcess $unrelated.Id $null)) { Stop-Process -Id $unrelated.Id -Force -ErrorAction SilentlyContinue }
+}
+
+$job = New-ResolveDevJob
+try {
+    $first = Start-ResolveDevProcess -Job $job -Id 'process-manager-restart-first' -Command 'timeout /t 60 /nobreak >nul' -WorkingDirectory $config.root -LogsDirectory $testDirectory
+    Start-Sleep -Seconds 1
+    $firstItem = [pscustomobject]@{
+        id='restart-first'; name='first test service'; owner='orchestrator'
+        pid=$first.pid; startedUtc=$first.startedUtc; order=1
+    }
+    Stop-ResolveDevOwnedProcesses -Items @($firstItem) -Job $job -GraceSeconds 1 -KeepJob
+    if (Test-ResolveDevProcess $first.pid $first.startedUtc) { throw 'The selected process remained after a keep-job stop.' }
+
+    $second = Start-ResolveDevProcess -Job $job -Id 'process-manager-restart-second' -Command 'timeout /t 60 /nobreak >nul' -WorkingDirectory $config.root -LogsDirectory $testDirectory
+    if (-not [ResolveDev.ProcessManager]::IsInJob($second.pid, $job)) { throw 'The supervisor job was closed while restarting one process.' }
+    Write-Host '[PASS] A managed process can be stopped while retaining its supervisor job.' -ForegroundColor Green
+} catch {
+    $failures.Add($_.Exception.Message)
+} finally {
+    Close-ResolveDevJob $job
+    $job = [IntPtr]::Zero
+}
+
+try {
+    $missingPid = 2147483647
+    if (Get-Process -Id $missingPid -ErrorAction SilentlyContinue) {
+        throw "The test PID $missingPid unexpectedly exists."
+    }
+    $taskKillResult = Invoke-ResolveDevTaskKill -ProcessId $missingPid -Force
+    if ($taskKillResult.ExitCode -eq 0) {
+        throw 'taskkill unexpectedly succeeded for a missing process.'
+    }
+    Write-Host '[PASS] taskkill failures are captured without terminating cleanup.' -ForegroundColor Green
+} catch {
+    $failures.Add($_.Exception.Message)
 }
 
 if ($failures.Count) {

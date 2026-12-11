@@ -266,6 +266,17 @@ const eventCases: Array<{
       decision: "APPROVED",
     },
   },
+  {
+    type: "ApprovalChangesRequested",
+    resourceType: "APPROVAL",
+    resourceId: ids.approval,
+    metadata: {
+      approvalId: ids.approval,
+      caseId: ids.case,
+      recipientUserIds: [ids.actor],
+      feedbackText: "Please attach the updated report.",
+    },
+  },
 ];
 
 function createEvent(
@@ -332,7 +343,7 @@ describe("Resolve Kafka event contracts", () => {
   );
 
   it("declares exactly the documented topic subscriptions", () => {
-    expect(getAuditEventTypes()).toHaveLength(32);
+    expect(getAuditEventTypes()).toHaveLength(33);
     expect(Object.values(auditEventTopics)).toEqual([
       "resolve.organization.created",
       "resolve.organization.updated",
@@ -366,6 +377,7 @@ describe("Resolve Kafka event contracts", () => {
       "resolve.document.scanned",
       "resolve.approval.requested",
       "resolve.approval.completed",
+      "resolve.approval.changes_requested",
     ]);
   });
 

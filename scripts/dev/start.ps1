@@ -5,15 +5,23 @@ $ErrorActionPreference = 'Stop'
 
 $config = Get-ResolveDevConfig
 $paths = Get-ResolveDevPaths -Config $config
+$requiredComponentIds = @($config.infrastructure | ForEach-Object { $_.id }) +
+    @($config.services | Where-Object { -not $_.optional } | ForEach-Object { $_.id })
 $runId = [Guid]::NewGuid().ToString('N')
 $job = [IntPtr]::Zero
 $lockHandle = $null
+$healthListener = $null
 $runtimeProcesses = [Collections.Generic.List[object]]::new()
 $manifestItems = [Collections.Generic.List[object]]::new()
 $manifest = $null
 $exitCode = 0
 
 function Get-QuotedArgument([string]$Value) { return '"' + $Value.Replace('"', '""') + '"' }
+function Test-RequiredComponentsReady {
+    return @($manifestItems | Where-Object {
+        $_.id -in $requiredComponentIds -and $_.state -ne 'ready'
+    }).Count -eq 0
+}
 function Get-NativeCommand([string]$Executable, [string[]]$Arguments) {
     return (Get-QuotedArgument $Executable) + $(if ($Arguments.Count) { ' ' + (($Arguments | ForEach-Object { Get-QuotedArgument $_ }) -join ' ') } else { '' })
 }
@@ -47,10 +55,11 @@ function Add-ManifestItem($Id, $Name, $Kind, $Port, $HealthPath, $Probe, $Owner,
     Write-ResolveDevManifest $manifest $paths.Manifest
     return $item
 }
-function Wait-ForInfra($Component, $Item, $Runtime, $Config) {
+function Wait-ForInfra($Component, $Item, $Runtime, $Config, $HealthListener) {
     $until = [DateTime]::UtcNow.AddSeconds([int]$Component.timeoutSeconds)
     $lastProbeDetail = 'no probe result'
     while ([DateTime]::UtcNow -lt $until) {
+        if ($HealthListener) { Invoke-ResolveDevHealthRequests -Listener $HealthListener -Manifest $manifest -Config $Config }
         if ([ResolveDev.ProcessManager]::IsCancelRequested()) { throw 'Startup cancelled by Ctrl+C.' }
         $probe = Test-ResolveInfrastructureProbe -Component $Component -Config $Config
         $lastProbeDetail = $probe.Detail
@@ -58,6 +67,7 @@ function Wait-ForInfra($Component, $Item, $Runtime, $Config) {
             $listener = Get-ResolveDevOwnedListener $Item
             if ($listener) { $Item.servicePid = $listener.pid; $Item.serviceParentPid = $listener.parentPid; $Item.serviceProcessName = $listener.name }
             $Item.state = 'ready'; $Item.detail = $probe.Detail
+            $manifest.healthCheckedUtc = [DateTime]::UtcNow.ToString('o')
             Write-ResolveDevManifest $manifest $paths.Manifest
             return
         }
@@ -66,28 +76,33 @@ function Wait-ForInfra($Component, $Item, $Runtime, $Config) {
     }
     throw "$($Component.name) did not become ready within $($Component.timeoutSeconds)s ($lastProbeDetail). Logs: $($Item.stdoutLog) and $($Item.stderrLog)"
 }
-function Wait-ForService($Service, $Item, $Runtime) {
+function Wait-ForService($Service, $Item, $Runtime, $Config, $HealthListener) {
     $until = [DateTime]::UtcNow.AddSeconds([int]$Service.timeoutSeconds)
+    $lastProbeDetail = 'no probe result'
     while ([DateTime]::UtcNow -lt $until) {
+        if ($HealthListener) { Invoke-ResolveDevHealthRequests -Listener $HealthListener -Manifest $manifest -Config $Config }
         if ([ResolveDev.ProcessManager]::IsCancelRequested()) { throw 'Startup cancelled by Ctrl+C.' }
         $probe = Test-ResolveReadyEndpoint -Service $Service
+        $lastProbeDetail = $probe.Detail
         if ($probe.Ready) {
             $listener = Get-ResolveDevOwnedListener $Item
             if ($listener) { $Item.servicePid = $listener.pid; $Item.serviceParentPid = $listener.parentPid; $Item.serviceProcessName = $listener.name }
             $Item.state = 'ready'; $Item.detail = $probe.Detail
+            $manifest.healthCheckedUtc = [DateTime]::UtcNow.ToString('o')
             Write-ResolveDevManifest $manifest $paths.Manifest
             return
         }
         if ($Runtime.process.HasExited) { throw "$($Service.name) process exited before readiness. Logs: $($Item.stdoutLog) and $($Item.stderrLog)" }
         Start-Sleep -Seconds 2
     }
-    throw "$($Service.name) did not become ready within $($Service.timeoutSeconds)s. Logs: $($Item.stdoutLog) and $($Item.stderrLog)"
+    throw "$($Service.name) did not become ready within $($Service.timeoutSeconds)s ($lastProbeDetail). Logs: $($Item.stdoutLog) and $($Item.stderrLog)"
 }
 function Start-Component($Component, $Kind, $Order, $Command, $Environment, $WorkingDirectory, $Config) {
     $probe = if ($Kind -eq 'infrastructure') { Test-ResolveInfrastructureProbe -Component $Component -Config $Config } else { Test-ResolveReadyEndpoint -Service $Component }
     if ($probe.Ready) {
         $item = Add-ManifestItem $Component.id $Component.name $Kind $Component.port $Component.healthPath $Component.probe 'external' 0 $null '' $Order $null $null
         $item.state = 'ready'; $item.detail = "reused: $($probe.Detail)"
+        $manifest.healthCheckedUtc = [DateTime]::UtcNow.ToString('o')
         Write-ResolveDevManifest $manifest $paths.Manifest
         Write-Host ("[OK] {0,-22} {1} (reused healthy process)" -f $Component.name, $Component.port) -ForegroundColor Green
         return
@@ -104,10 +119,105 @@ function Start-Component($Component, $Kind, $Order, $Command, $Environment, $Wor
     $item.pid = $runtime.pid; $item.startedUtc = $runtime.startedUtc
     $runtimeProcesses.Add([pscustomobject]@{ item = $item; process = $runtime.process })
     Write-ResolveDevManifest $manifest $paths.Manifest
+    if ($Kind -eq 'service' -and $Component.optional) {
+        $item.detail = 'Optional service launched; readiness is monitored without blocking application startup.'
+        Write-ResolveDevManifest $manifest $paths.Manifest
+        Write-Host ("[START] Optional {0} launched; continuing without waiting for readiness." -f $Component.name) -ForegroundColor Yellow
+        return
+    }
     Write-Host ('[START] {0} - waiting for readiness...' -f $Component.name) -ForegroundColor Yellow
-    if ($Kind -eq 'infrastructure') { Wait-ForInfra $Component $item $runtime $Config }
-    else { Wait-ForService $Component $item $runtime }
+    if ($Kind -eq 'infrastructure') { Wait-ForInfra $Component $item $runtime $Config $healthListener }
+    else { Wait-ForService $Component $item $runtime $Config $healthListener }
     Write-Host ("[OK] {0,-22} {1}" -f $Component.name, $Component.port) -ForegroundColor Green
+}
+function Restart-ResolveDevManagedService($Service, $Item, $Config, $HealthListener) {
+    if ($Item.owner -ne 'orchestrator') {
+        throw "Service '$($Service.id)' is not owned by this orchestrator."
+    }
+
+    $managedRuntime = $runtimeProcesses | Where-Object { $_.item.id -eq $Service.id } | Select-Object -First 1
+    Stop-ResolveDevOwnedProcesses -Items @($Item) -Job $job -GraceSeconds 3 -KeepJob
+    if ($managedRuntime) {
+        $runtimeProcesses.Remove($managedRuntime) | Out-Null
+        $managedRuntime.process.Dispose()
+    }
+
+    $portDeadline = [DateTime]::UtcNow.AddSeconds(10)
+    while ([DateTime]::UtcNow -lt $portDeadline -and (Test-ResolveTcpPort '127.0.0.1' ([int]$Service.port) 250)) {
+        Start-Sleep -Milliseconds 250
+    }
+    if (Test-ResolveTcpPort '127.0.0.1' ([int]$Service.port) 250) {
+        throw "Port $($Service.port) is still occupied after stopping '$($Service.id)'; the remaining listener was left untouched."
+    }
+
+    $directory = Get-ResolveDevServicePath $Config $Service
+    $command = "call npm.cmd run $($Service.script)"
+    $Item.pid = 0
+    $Item.startedUtc = $null
+    $Item.servicePid = 0
+    $Item.serviceParentPid = 0
+    $Item.serviceProcessName = ''
+    $Item.state = 'starting'
+    $Item.detail = 'Restart requested'
+    $Item.command = $command
+    $manifest.state = 'degraded'
+    Write-ResolveDevManifest $manifest $paths.Manifest
+
+    $runtime = Start-ResolveDevProcess -Job $job -Id $Service.id -Command $command `
+        -WorkingDirectory $directory -LogsDirectory $paths.Logs -SensitiveValues $sensitiveValues
+    $Item.pid = $runtime.pid
+    $Item.startedUtc = $runtime.startedUtc
+    $runtimeProcesses.Add([pscustomobject]@{ item = $Item; process = $runtime.process })
+    Write-ResolveDevManifest $manifest $paths.Manifest
+    Wait-ForService $Service $Item $runtime $Config $HealthListener
+
+    $manifest.state = if (@($manifestItems | Where-Object state -ne 'ready').Count -eq 0) { 'ready' } else { 'degraded' }
+    $manifest.healthCheckedUtc = [DateTime]::UtcNow.ToString('o')
+    Write-ResolveDevManifest $manifest $paths.Manifest
+}
+function Process-ResolveDevServiceRestartRequest($Config, $HealthListener) {
+    if (-not (Test-Path -LiteralPath $paths.RestartRequest -PathType Leaf)) { return }
+    $request = $null
+    try {
+        $request = Get-Content -LiteralPath $paths.RestartRequest -Raw | ConvertFrom-Json
+    } catch {
+        Remove-Item -LiteralPath $paths.RestartRequest -Force -ErrorAction SilentlyContinue
+        Write-Warning "Ignoring invalid service restart request: $($_.Exception.Message)"
+        return
+    }
+
+    if ($request.runId -ne $runId) {
+        Remove-Item -LiteralPath $paths.RestartRequest -Force -ErrorAction SilentlyContinue
+        return
+    }
+    $service = $Config.services | Where-Object { $_.id -eq $request.serviceId } | Select-Object -First 1
+    $item = $manifestItems | Where-Object { $_.id -eq $request.serviceId } | Select-Object -First 1
+    $manifest.lastServiceRestart = [pscustomobject]@{
+        requestId = [string]$request.requestId
+        serviceId = [string]$request.serviceId
+        status = 'starting'
+        detail = ''
+    }
+    try {
+        if (-not $service -or -not $item) { throw "Unknown or unstarted service '$($request.serviceId)'." }
+        Restart-ResolveDevManagedService -Service $service -Item $item -Config $Config -HealthListener $HealthListener
+        $manifest.lastServiceRestart.status = 'ready'
+        $manifest.lastServiceRestart.detail = 'Service readiness check passed.'
+        Write-Host "[RESTARTED] $($service.name) is ready." -ForegroundColor Green
+    } catch {
+        if ($item) {
+            $item.state = 'failed'
+            $item.detail = $_.Exception.Message
+        }
+        $manifest.state = 'degraded'
+        $manifest.lastServiceRestart.status = 'failed'
+        $manifest.lastServiceRestart.detail = $_.Exception.Message
+        Write-Warning "Could not restart service '$($request.serviceId)': $($_.Exception.Message)"
+    } finally {
+        $manifest.healthCheckedUtc = [DateTime]::UtcNow.ToString('o')
+        Write-ResolveDevManifest $manifest $paths.Manifest
+        Remove-Item -LiteralPath $paths.RestartRequest -Force -ErrorAction SilentlyContinue
+    }
 }
 
 try {
@@ -130,9 +240,18 @@ try {
     $manifest = [pscustomobject]@{
         runId = $runId; state = 'starting'; startedUtc = [DateTime]::UtcNow.ToString('o')
         supervisor = [pscustomobject]@{ pid = $PID; startedUtc = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o') }
+        capabilities = @('health-monitor-v1', 'service-restart-v1')
+        healthCheckedUtc = $null
+        lastServiceRestart = $null
         frontendUrl = $config.frontendUrl; failure = $null; items = @()
     }
     Write-ResolveDevManifest $manifest $paths.Manifest
+    try {
+        $healthListener = Start-ResolveDevHealthListener -Port ([int]$config.healthMonitorPort)
+        Write-Host "Service health endpoint: http://127.0.0.1:$($config.healthMonitorPort)/health/services" -ForegroundColor Cyan
+    } catch {
+        Write-Warning "Could not start the local service health endpoint on port $($config.healthMonitorPort): $($_.Exception.Message)"
+    }
     if (Test-Path -LiteralPath $paths.StopRequest) { Remove-Item -LiteralPath $paths.StopRequest -Force }
     $sensitiveValues = Get-ResolveDevSensitiveValues $config
     Write-Host '====================================================' -ForegroundColor Cyan
@@ -178,10 +297,23 @@ try {
         $directory = Get-ResolveDevServicePath $config $service
         $script = $service.script
         $command = "call npm.cmd run $script"
-        Start-Component $service 'service' $serviceOrder $command @{} $directory $config
+        try {
+            Start-Component $service 'service' $serviceOrder $command @{} $directory $config
+        } catch {
+            if (-not $service.optional) { throw }
+            $item = $manifestItems | Where-Object id -eq $service.id | Select-Object -First 1
+            if (-not $item) {
+                $item = Add-ManifestItem $service.id $service.name 'service' $service.port `
+                    $service.healthPath $null 'optional' 0 $null $command $serviceOrder $null $null
+            }
+            $item.state = 'degraded'
+            $item.detail = $_.Exception.Message
+            Write-ResolveDevManifest $manifest $paths.Manifest
+            Write-Warning "Optional service '$($service.name)' could not start; continuing without it: $($_.Exception.Message)"
+        }
     }
 
-    $manifest.state = 'ready'
+    $manifest.state = if (Test-RequiredComponentsReady) { 'ready' } else { 'degraded' }
     Write-ResolveDevManifest $manifest $paths.Manifest
     Write-Host '====================================================' -ForegroundColor Green
     Write-Host '             RESOLVE IS RUNNING' -ForegroundColor Green
@@ -198,12 +330,15 @@ try {
             $request = Get-Content -LiteralPath $paths.StopRequest -Raw -ErrorAction SilentlyContinue
             if ($request -eq $runId) { break }
         }
+        Process-ResolveDevServiceRestartRequest -Config $config -HealthListener $healthListener
         foreach ($runtime in $runtimeProcesses) {
-            if ($runtime.process.HasExited) {
+            if ($runtime.process.HasExited -and $runtime.item.state -ne 'failed') {
                 $runtime.item.state = 'failed'
-                $manifest.state = 'failed'
+                $runtime.item.detail = "Process exited unexpectedly with code $($runtime.process.ExitCode); no automatic restart was attempted."
+                $manifest.state = 'degraded'
+                $manifest.healthCheckedUtc = [DateTime]::UtcNow.ToString('o')
                 Write-ResolveDevManifest $manifest $paths.Manifest
-                throw "$($runtime.item.name) exited unexpectedly with code $($runtime.process.ExitCode). See $($runtime.item.stderrLog)."
+                Write-Host ("[FAILED] {0} exited with code {1}. Other services remain running; logs: {2}" -f $runtime.item.name, $runtime.process.ExitCode, $runtime.item.stderrLog) -ForegroundColor Red
             }
         }
         if (([DateTime]::UtcNow - $lastHealthCheck).TotalSeconds -ge 15) {
@@ -215,17 +350,30 @@ try {
                     $service = $config.services | Where-Object id -eq $item.id | Select-Object -First 1
                     Test-ResolveReadyEndpoint $service
                 }
-                if (-not $probe.Ready -and $item.state -eq 'ready') {
+                if (-not $probe.Ready -and $item.state -in @('ready', 'starting')) {
                     $item.state = 'degraded'; $item.detail = $probe.Detail; $manifest.state = 'degraded'
-                    Write-Host ('[DEGRADED] {0}: {1}. No automatic restart will be attempted.' -f $item.name, $probe.Detail) -ForegroundColor Red
-                } elseif ($probe.Ready -and $item.state -eq 'degraded') {
+                    if ($item.id -eq 'audit') {
+                        Write-Host ('[OPTIONAL] Audit is unavailable: {0}. The application remains available.' -f $probe.Detail) -ForegroundColor Yellow
+                    } else {
+                        Write-Host ('[DEGRADED] {0}: {1}. No automatic restart will be attempted.' -f $item.name, $probe.Detail) -ForegroundColor Red
+                    }
+                } elseif ($probe.Ready -and $item.state -in @('degraded', 'starting')) {
                     $item.state = 'ready'; $item.detail = $probe.Detail
                 }
+                $manifest.healthCheckedUtc = [DateTime]::UtcNow.ToString('o')
+                Write-ResolveDevManifest $manifest $paths.Manifest
+                if ($healthListener) {
+                    Invoke-ResolveDevHealthRequests -Listener $healthListener -Manifest $manifest -Config $config
+                }
             }
+            if (Test-RequiredComponentsReady) { $manifest.state = 'ready' }
+            elseif ($manifest.state -ne 'stopping') { $manifest.state = 'degraded' }
+            $manifest.healthCheckedUtc = [DateTime]::UtcNow.ToString('o')
             Write-ResolveDevManifest $manifest $paths.Manifest
             $lastHealthCheck = [DateTime]::UtcNow
         }
-        Start-Sleep -Seconds 2
+        if ($healthListener) { Invoke-ResolveDevHealthRequests -Listener $healthListener -Manifest $manifest -Config $config }
+        Start-Sleep -Milliseconds 250
     }
 } catch {
     if ($job -ne [IntPtr]::Zero -and [ResolveDev.ProcessManager]::IsCancelRequested()) {
@@ -237,6 +385,7 @@ try {
         if ($manifest) { $manifest.state = 'failed'; $manifest.failure = $_.Exception.Message; try { Write-ResolveDevManifest $manifest $paths.Manifest } catch { } }
     }
 } finally {
+    if ($healthListener) { $healthListener.Stop() }
     if ($job -ne [IntPtr]::Zero) { [ResolveDev.ProcessManager]::UnregisterConsoleCancelHandler() }
     if ($job -ne [IntPtr]::Zero) {
         $manifest.state = 'stopping'

@@ -18,10 +18,16 @@ const createApprovalSchema = z.object({
 const listApprovalsSchema = z.object({
     page: z.coerce.number().int().min(0).max(1000000).default(0),
     size: z.coerce.number().int().min(1).max(100).default(20),
-    status: z.enum(["pending", "approved", "rejected", "expired"]).optional()
+    status: z.enum(["pending", "approved", "rejected", "expired", "changes_requested"]).optional()
 }).strict();
 const decisionSchema = z.object({
     decisionNote: z.string().trim().max(4000).optional().default("")
+}).strict();
+const requestChangesSchema = z.object({
+    decisionNote: z.string().trim().min(1).max(4000)
+}).strict();
+const approvalSubmissionSchema = z.object({
+    requestText: z.string().trim().min(1).max(4000)
 }).strict();
 
 function validationError(error) {
@@ -74,6 +80,8 @@ function validateIdempotencyKey(req, res, next) {
 module.exports = {
     validateCreateApproval: body(createApprovalSchema),
     validateDecision: body(decisionSchema),
+    validateRequestChanges: body(requestChangesSchema),
+    validateApprovalSubmission: body(approvalSubmissionSchema),
     validateListApprovals: listQuery,
     validateApprovalId,
     validateIdempotencyKey

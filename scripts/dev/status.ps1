@@ -33,7 +33,8 @@ foreach ($component in $config.infrastructure) {
     $processState = 'NOT RUNNING'
     if ($item -and $item.owner -eq 'orchestrator') { $processState = Get-ResolveDevManagedProcessLabel $item }
     elseif (($item -and $item.owner -eq 'external') -or (-not $item -and $health.Ready)) { $processState = 'EXTERNAL' }
-    $rows.Add([pscustomobject]@{ Name=$component.name; Process=$processState; Health=$(if($health.Ready){$health.Detail}else{'NOT READY'}); Port=$component.port })
+    $healthDetail = if ($item -and $item.state -eq 'failed') { $item.detail } else { $health.Detail }
+    $rows.Add([pscustomobject]@{ Name=$component.name; Process=$processState; Health=$healthDetail; Ready=[bool]$health.Ready; Optional=[bool]$component.optional; Port=$component.port })
 }
 foreach ($service in $config.services) {
     $item = $items | Where-Object id -eq $service.id | Select-Object -First 1
@@ -41,10 +42,11 @@ foreach ($service in $config.services) {
     $processState = 'NOT RUNNING'
     if ($item -and $item.owner -eq 'orchestrator') { $processState = Get-ResolveDevManagedProcessLabel $item }
     elseif (($item -and $item.owner -eq 'external') -or (-not $item -and $health.Ready)) { $processState = 'EXTERNAL' }
-    $rows.Add([pscustomobject]@{ Name=$service.name; Process=$processState; Health=$(if($health.Ready){$health.Detail}else{'NOT READY'}); Port=$service.port })
+    $healthDetail = if ($item -and $item.state -eq 'failed') { $item.detail } else { $health.Detail }
+    $rows.Add([pscustomobject]@{ Name=$service.name; Process=$processState; Health=$healthDetail; Ready=[bool]$health.Ready; Optional=[bool]$service.optional; Port=$service.port })
 }
-$rows | Format-Table -AutoSize
-if ($manifest -and $manifest.state -eq 'ready' -and (@($rows | Where-Object { $_.Health -eq 'NOT READY' }).Count -eq 0)) {
+$rows | Format-Table Name, Process, Health, Port -AutoSize
+if ($manifest -and $manifest.state -eq 'ready' -and (@($rows | Where-Object { -not $_.Ready -and -not $_.Optional }).Count -eq 0)) {
     Write-Host "Frontend: $($config.frontendUrl)" -ForegroundColor Green
     Write-Host 'S3 bucket connectivity is included in Document readiness; bucket creation is never performed by status or startup.'
 }

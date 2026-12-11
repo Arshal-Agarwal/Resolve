@@ -278,9 +278,24 @@ describe("AuthorizationService", () => {
     expect(service.canAccessCase(context("super"), cases[1]!)).toBe(true);
   });
 
-  it("limits approval access to its assigned approver", () => {
+  it("allows assigned case members to view approvals without granting decision access", () => {
     expect(service.canAccessApproval(context("approver"), approvals[0]!)).toBe(true);
+    expect(service.canAccessApproval(context("analyst"), approvals[0]!)).toBe(true);
     expect(service.canAccessApproval(context("employee"), approvals[0]!)).toBe(false);
+    expect(service.canDecideApproval(context("analyst"), approvals[0]!)).toBe(false);
+
+    const teamCase: CaseRecord = {
+      ...cases[0]!,
+      assignedUserId: "",
+      assignedUserIds: [],
+      assignedTeamId: "",
+      assignedTeamIds: ["team-sec"],
+    };
+    const teamService = new AuthorizationService({
+      ...snapshot,
+      cases: [teamCase, ...cases.slice(1)],
+    });
+    expect(teamService.canAccessApproval(context("analyst"), approvals[0]!)).toBe(true);
   });
 
   it("only lets the assigned user or role decide an approval", () => {

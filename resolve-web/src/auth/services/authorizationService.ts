@@ -249,7 +249,8 @@ export class AuthorizationService {
     ) {
       return true;
     }
-    return false;
+    const parentCase = this.snapshot.cases.find((caseRecord) => caseRecord.id === approval.caseId);
+    return parentCase ? this.canAccessCase(context, parentCase) : false;
   }
 
   canDecideApproval(context: AuthorizationContext, approval: ApprovalRequest): boolean {

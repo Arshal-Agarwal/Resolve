@@ -52,6 +52,8 @@ function mapApproval(row) {
         decisionNote: row.decision_note,
         decidedAt: row.decided_at,
         expiredAt: row.expired_at,
+        requestSubmissions: Array.isArray(row.request_submissions) ? row.request_submissions : [],
+        feedback: Array.isArray(row.feedback) ? row.feedback : [],
         createdAt: row.created_at,
         updatedAt: row.updated_at
     };
@@ -90,6 +92,10 @@ const approvalEventTypes = {
         topic: "resolve.approval.completed",
         decision: "REJECTED"
     },
+    changes_requested: {
+        eventType: "ApprovalChangesRequested",
+        topic: "resolve.approval.changes_requested"
+    },
     expired: {
         eventType: "ApprovalCompleted",
         topic: "resolve.approval.completed",
@@ -97,7 +103,13 @@ const approvalEventTypes = {
     }
 };
 
-async function enqueueApprovalEvent(db, approval, type, actorId, { requestId, traceId } = {}) {
+async function enqueueApprovalEvent(
+    db,
+    approval,
+    type,
+    actorId,
+    { requestId, traceId, recipientUserIds = [] } = {}
+) {
     const eventId = randomUUID();
     const timestamp = new Date().toISOString();
     const event = approvalEventTypes[type];
@@ -129,7 +141,13 @@ async function enqueueApprovalEvent(db, approval, type, actorId, { requestId, tr
                 expiredAt: approval.expired_at,
                 requesterUserId: approval.requested_by,
                 approverId: approval.approver_type === "user" ? approval.approver_id : null,
-                requiredRole: approval.approver_type === "role" ? approval.approver_id : null
+                requiredRole: approval.approver_type === "role" ? approval.approver_id : null,
+                ...(type === "changes_requested"
+                    ? {
+                        recipientUserIds,
+                        feedbackText: approval.decision_note
+                    }
+                    : {})
             })
         }
     };
@@ -186,11 +204,63 @@ async function enqueueTaskEvent(db, task, eventType, actorId, { requestId, trace
     );
 }
 
+async function createStageApprovals(db, {
+    tenantId, caseId, instanceId, workflowId, workflowVersion, actorId,
+    stage, approvalReasons = {}, approvalRoleIds = {}, requestId, traceId
+}) {
+    const now = new Date();
+    for (const node of [...stage.nodes].sort((a, b) => a.order - b.order)) {
+        if (node.kind !== "approval") {
+            continue;
+        }
+        const config = validateNodeConfig("approval", node.config);
+        if (!config.approver) {
+            throw new HttpError(409, "APPROVAL_APPROVER_REQUIRED", "Every approval node requires an assigned user or role");
+        }
+        const approverId = config.approver.type === "role"
+            ? approvalRoleIds[config.approver.id.toLowerCase()]
+            : config.approver.id;
+        if (!approverId) {
+            throw new HttpError(409, "APPROVAL_APPROVER_INVALID", "Approval approver could not be resolved");
+        }
+        const requestReason = approvalReasons[node.id.toLowerCase()] ||
+            `Workflow entered "${stage.name}"; approval required for "${node.title}".`;
+        const expiresAt = config.expiresInHours
+            ? new Date(now.getTime() + config.expiresInHours * 3600000)
+            : null;
+        const insertedApproval = await db.query(
+            `INSERT INTO runtime_approvals
+                (tenant_id, case_id, workflow_instance_id, workflow_id, workflow_version,
+                 stage_id, template_node_id, approval_snapshot, approver_type,
+                 approver_id, requested_by, request_reason, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13)
+             RETURNING *`,
+            [
+                tenantId, caseId, instanceId, workflowId, workflowVersion,
+                stage.id, node.id,
+                JSON.stringify({ id: node.id, kind: node.kind, title: node.title, config }),
+                config.approver.type,
+                approverId,
+                actorId,
+                requestReason,
+                expiresAt
+            ]
+        );
+        await enqueueApprovalEvent(
+            db,
+            insertedApproval.rows[0],
+            "requested",
+            actorId,
+            { requestId, traceId }
+        );
+    }
+}
+
 async function expirePendingApprovals(db, { tenantId, caseId, workflowInstanceId, approvalId }) {
     const values = [tenantId];
     const filters = [
         "tenant_id = $1",
-        "status = 'pending'",
+        "status IN ('pending', 'changes_requested')",
         "expires_at IS NOT NULL",
         "expires_at <= now()"
     ];
@@ -214,8 +284,16 @@ async function expirePendingApprovals(db, { tenantId, caseId, workflowInstanceId
     for (const row of expired.rows) {
         const result = await db.query(
             `UPDATE runtime_approvals
-                SET status = 'expired', expired_at = now(), updated_at = now()
-              WHERE tenant_id = $1 AND id = $2 AND status = 'pending'
+                SET status = 'expired',
+                    decided_by = NULL,
+                    decision_note = NULL,
+                    decided_at = NULL,
+                    decision_idempotency_key = NULL,
+                    decision_fingerprint = NULL,
+                    expired_at = now(),
+                    updated_at = now()
+              WHERE tenant_id = $1 AND id = $2
+                AND status IN ('pending', 'changes_requested')
               RETURNING *`,
             [tenantId, row.id]
         );
@@ -377,7 +455,9 @@ async function loadInstance(db, tenantId, instanceId, { lock = false } = {}) {
             )
         ]);
         const pendingApprovalIds = approvals.rows
-            .filter((approval) => approval.status === "pending")
+            .filter((approval) =>
+                approval.status === "pending" || approval.status === "changes_requested"
+            )
             .map((approval) => approval.id);
         const rejectedApprovalIds = approvals.rows
             .filter((approval) => approval.status === "rejected")
@@ -474,51 +554,22 @@ async function createWorkflowInstance({
         }
         const instanceId = instanceResult.rows[0].id;
         const now = new Date();
+        await createStageApprovals(db, {
+            tenantId,
+            caseId,
+            instanceId,
+            workflowId,
+            workflowVersion,
+            actorId,
+            stage: firstStage,
+            approvalReasons,
+            approvalRoleIds,
+            requestId,
+            traceId
+        });
         for (const stage of stages) {
             for (const node of [...stage.nodes].sort((a, b) => a.order - b.order)) {
                 if (node.kind === "approval") {
-                    const config = validateNodeConfig("approval", node.config);
-                    if (!config.approver) {
-                        throw new HttpError(409, "APPROVAL_APPROVER_REQUIRED", "Every approval node requires an assigned user or role");
-                    }
-                    const approverId = config.approver.type === "role"
-                        ? approvalRoleIds[config.approver.id.toLowerCase()]
-                        : config.approver.id;
-                    if (!approverId) {
-                        throw new HttpError(409, "APPROVAL_APPROVER_INVALID", "Approval approver could not be resolved");
-                    }
-                    const requestReason = approvalReasons[node.id.toLowerCase()] || "";
-                    if (config.reasonRequired && !requestReason) {
-                        throw new HttpError(400, "APPROVAL_REASON_REQUIRED", "A reason is required for every approval request");
-                    }
-                    const expiresAt = config.expiresInHours
-                        ? new Date(now.getTime() + config.expiresInHours * 3600000)
-                        : null;
-                    const insertedApproval = await db.query(
-                        `INSERT INTO runtime_approvals
-                            (tenant_id, case_id, workflow_instance_id, workflow_id, workflow_version,
-                             stage_id, template_node_id, approval_snapshot, approver_type,
-                             approver_id, requested_by, request_reason, expires_at)
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12, $13)
-                         RETURNING *`,
-                        [
-                            tenantId, caseId, instanceId, workflowId, workflowVersion,
-                            stage.id, node.id,
-                            JSON.stringify({ id: node.id, kind: node.kind, title: node.title, config }),
-                            config.approver.type,
-                            approverId,
-                            actorId,
-                            requestReason,
-                            expiresAt
-                        ]
-                    );
-                    await enqueueApprovalEvent(
-                        db,
-                        insertedApproval.rows[0],
-                        "requested",
-                        actorId,
-                        { requestId, traceId }
-                    );
                     continue;
                 }
                 if (node.kind !== "task") {
@@ -593,7 +644,10 @@ async function getApproval(tenantId, approvalId) {
     return withTransaction(async (db) => {
         await lockCaseTasks(db, tenantId, reference.case_id);
         await expirePendingApprovals(db, { tenantId, approvalId });
-        return mapApproval(await loadApproval(db, tenantId, reference.id));
+        const approval = await loadApproval(db, tenantId, reference.id);
+        approval.request_submissions = await listApprovalSubmissions(db, tenantId, approvalId);
+        approval.feedback = await listApprovalFeedback(db, tenantId, approvalId);
+        return mapApproval(approval);
     });
 }
 
@@ -621,10 +675,32 @@ async function listApprovals({ tenantId, caseId, page, size, status }) {
         );
         values.push(size, page * size);
         const result = await db.query(
-            `SELECT *
-               FROM runtime_approvals
+            `SELECT approval.*,
+                    COALESCE((
+                        SELECT json_agg(json_build_object(
+                            'id', submission.id,
+                            'requesterUserId', submission.requester_user_id,
+                            'requestText', submission.request_text,
+                            'createdAt', submission.created_at
+                        ) ORDER BY submission.created_at, submission.id)
+                          FROM runtime_approval_submissions submission
+                         WHERE submission.tenant_id = approval.tenant_id
+                           AND submission.approval_id = approval.id
+                    ), '[]'::json) AS request_submissions,
+                    COALESCE((
+                        SELECT json_agg(json_build_object(
+                            'id', feedback.id,
+                            'reviewerUserId', feedback.reviewer_user_id,
+                            'feedbackText', feedback.feedback_text,
+                            'createdAt', feedback.created_at
+                        ) ORDER BY feedback.created_at, feedback.id)
+                          FROM runtime_approval_feedback feedback
+                         WHERE feedback.tenant_id = approval.tenant_id
+                           AND feedback.approval_id = approval.id
+                    ), '[]'::json) AS feedback
+               FROM runtime_approvals approval
               WHERE ${where}
-              ORDER BY created_at DESC, id
+              ORDER BY approval.created_at DESC, approval.id
               LIMIT $${values.length - 1} OFFSET $${values.length}`,
             values
         );
@@ -638,11 +714,78 @@ async function listApprovals({ tenantId, caseId, page, size, status }) {
     });
 }
 
+async function listApprovalSubmissions(db, tenantId, approvalId) {
+    const result = await db.query(
+        `SELECT id,
+                requester_user_id AS "requesterUserId",
+                request_text AS "requestText",
+                created_at AS "createdAt"
+           FROM runtime_approval_submissions
+          WHERE tenant_id = $1 AND approval_id = $2
+          ORDER BY created_at, id`,
+        [tenantId, approvalId]
+    );
+    return result.rows;
+}
+
+async function listApprovalFeedback(db, tenantId, approvalId) {
+    const result = await db.query(
+        `SELECT id,
+                reviewer_user_id AS "reviewerUserId",
+                feedback_text AS "feedbackText",
+                created_at AS "createdAt"
+           FROM runtime_approval_feedback
+          WHERE tenant_id = $1 AND approval_id = $2
+          ORDER BY created_at, id`,
+        [tenantId, approvalId]
+    );
+    return result.rows;
+}
+
+async function createApprovalSubmission({ tenantId, approvalId, requesterUserId, requestText }) {
+    return withTransaction(async (db) => {
+        const reference = await loadApproval(db, tenantId, approvalId);
+        await lockCaseTasks(db, tenantId, reference.case_id);
+        await expirePendingApprovals(db, { tenantId, approvalId });
+        const approval = await loadApproval(db, tenantId, approvalId, { lock: true });
+        if (approval.status !== "pending" && approval.status !== "changes_requested") {
+            throw new HttpError(409, "APPROVAL_NOT_PENDING", "Requests can only be submitted to an open approval");
+        }
+        const result = await db.query(
+            `INSERT INTO runtime_approval_submissions
+                (tenant_id, approval_id, requester_user_id, request_text)
+             VALUES ($1, $2, $3, $4)
+             RETURNING id,
+                       requester_user_id AS "requesterUserId",
+                       request_text AS "requestText",
+                       created_at AS "createdAt"`,
+            [tenantId, approvalId, requesterUserId, requestText]
+        );
+        if (approval.status === "changes_requested") {
+            const reopened = await db.query(
+                `UPDATE runtime_approvals
+                    SET status = 'pending',
+                        decided_by = NULL,
+                        decision_note = NULL,
+                        decided_at = NULL,
+                        decision_idempotency_key = NULL,
+                        decision_fingerprint = NULL,
+                        updated_at = now()
+                  WHERE tenant_id = $1 AND id = $2
+                  RETURNING *`,
+                [tenantId, approvalId]
+            );
+            await enqueueApprovalEvent(db, reopened.rows[0], "requested", requesterUserId);
+        }
+        return result.rows[0];
+    });
+}
+
 async function countPendingApprovalsByCase(tenantId) {
     const result = await pool.query(
         `SELECT case_id, count(*)::int AS total
            FROM runtime_approvals
-          WHERE tenant_id = $1 AND status = 'pending'
+          WHERE tenant_id = $1 AND status IN ('pending', 'changes_requested')
             AND (expires_at IS NULL OR expires_at > now())
           GROUP BY case_id`,
         [tenantId]
@@ -782,9 +925,23 @@ async function decideApproval({
                 idempotencyKey, fingerprint
             ]
         );
-        await enqueueApprovalEvent(
-            db, updated.rows[0], decision, actorId, { requestId, traceId }
-        );
+        const eventOptions = { requestId, traceId };
+        if (decision === "changes_requested") {
+            const submissions = await listApprovalSubmissions(db, tenantId, approvalId);
+            eventOptions.recipientUserIds = [
+                ...new Set([
+                    approval.requested_by,
+                    ...submissions.map((submission) => submission.requesterUserId)
+                ])
+            ];
+            await db.query(
+                `INSERT INTO runtime_approval_feedback
+                    (tenant_id, approval_id, reviewer_user_id, feedback_text)
+                 VALUES ($1, $2, $3, $4)`,
+                [tenantId, approvalId, actorId, decisionNote]
+            );
+        }
+        await enqueueApprovalEvent(db, updated.rows[0], decision, actorId, eventOptions);
         return { response: mapApproval(updated.rows[0]) };
     });
     if (outcome.failure) {
@@ -796,7 +953,7 @@ async function decideApproval({
 
 async function advanceWorkflowStage({
     tenantId, caseId, workflowId, operationId, requestedBy,
-    expectedCaseVersion, convictionNote, idempotencyKey
+    expectedCaseVersion, convictionNote, idempotencyKey, approvalRoleIds = {}
 }) {
     const fingerprint = createHash("sha256").update(JSON.stringify({
         tenantId,
@@ -983,7 +1140,9 @@ async function advanceWorkflowStage({
             );
         }
         const pendingApprovalIds = approvals.rows
-            .filter((approval) => approval.status === "pending")
+            .filter((approval) =>
+                approval.status === "pending" || approval.status === "changes_requested"
+            )
             .map((approval) => approval.id);
         if (pendingApprovalIds.length) {
             return persistFailure(
@@ -1061,6 +1220,18 @@ async function advanceWorkflowStage({
              VALUES ($1, $2, 'resolve.workflow.stageadvanced', 'workflow_instance', $3, $4, $5::jsonb)`,
             [eventId, tenantId, instance.id, stageEvent.eventType, JSON.stringify(stageEvent)]
         );
+        if (nextStage) {
+            await createStageApprovals(db, {
+                tenantId,
+                caseId,
+                instanceId: instance.id,
+                workflowId,
+                workflowVersion: instance.workflow_version,
+                actorId: requestedBy,
+                stage: nextStage,
+                approvalRoleIds
+            });
+        }
         return { response };
     });
 
@@ -1156,7 +1327,9 @@ async function checkCaseLifecycleEligibility({
 
         const rejected = approvals.rows.some((approval) => approval.status === "rejected");
         const unresolved = approvals.rows.filter((approval) =>
-            approval.status === "pending" || approval.status === "expired"
+            approval.status === "pending" ||
+            approval.status === "changes_requested" ||
+            approval.status === "expired"
         );
         if (!rejected || unresolved.length) {
             throw new HttpError(
@@ -1555,6 +1728,7 @@ module.exports = {
     getApproval,
     getApprovalReference,
     listApprovals,
+    createApprovalSubmission,
     countPendingApprovalsByCase,
     decideApproval,
     advanceWorkflowStage,

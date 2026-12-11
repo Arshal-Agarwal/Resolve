@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib\process-manager.ps1')
 . (Join-Path $PSScriptRoot 'lib/common.ps1')
 $config = Get-ResolveDevConfig
 $paths = Get-ResolveDevPaths -Config $config
@@ -30,7 +31,10 @@ if ($managerAlive) {
     foreach ($item in @($manifest.items | Where-Object { $_.owner -eq 'orchestrator' })) {
         if (Test-ResolveDevProcess -ProcessId ([int]$item.pid) -StartedUtc $item.startedUtc) {
             Write-Host "Found an owned process that outlived its supervisor ($($item.name), PID $($item.pid)); stopping its verified process tree."
-            $null = & taskkill.exe /PID ([int]$item.pid) /T /F 2>$null
+            $killResult = Invoke-ResolveDevTaskKill -ProcessId ([int]$item.pid) -Force
+            if ($killResult.ExitCode -ne 0) {
+                Write-Warning "Could not force-stop $($item.name) process tree (exit $($killResult.ExitCode)): $(@($killResult.Output) -join ' | ')"
+            }
         }
     }
 }

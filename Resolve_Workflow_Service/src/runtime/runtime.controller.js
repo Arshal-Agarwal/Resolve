@@ -137,10 +137,6 @@ function createRuntimeController({
                         continue;
                     }
                     approvalNodeIds.add(node.id.toLowerCase());
-                    const config = node.config || {};
-                    if (config.reasonRequired !== false && !reasons.has(node.id.toLowerCase())) {
-                        throw new HttpError(400, "APPROVAL_REASON_REQUIRED", "A reason is required for every approval request");
-                    }
                 }
             }
             if (reasonEntries.some(([nodeId]) => !approvalNodeIds.has(nodeId))) {
@@ -405,12 +401,32 @@ function createRuntimeController({
             return res.status(200).json(approval);
         },
 
+        async submitApprovalRequest(req, res) {
+            requirePermission(req, "APPROVAL_REQUEST");
+            const reference = await repository.getApprovalReference(
+                req.organizationId,
+                req.params.approvalId
+            );
+            await authorizeCaseRecord(req, reference.caseId, "CASE_READ");
+            const submission = await repository.createApprovalSubmission({
+                tenantId: req.organizationId,
+                approvalId: req.params.approvalId,
+                requesterUserId: req.userId,
+                requestText: req.validatedBody.requestText
+            });
+            return res.status(201).json(submission);
+        },
+
         async approveApproval(req, res) {
             return decideApproval(req, res, "approved");
         },
 
         async rejectApproval(req, res) {
             return decideApproval(req, res, "rejected");
+        },
+
+        async requestApprovalChanges(req, res) {
+            return decideApproval(req, res, "changes_requested");
         }
     };
 }

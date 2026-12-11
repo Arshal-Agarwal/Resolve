@@ -59,7 +59,8 @@ const STATUS_TABS = ["all", "open", "in_review", "blocked", "resolved"] as const
 type StatusTab = (typeof STATUS_TABS)[number];
 
 function CasesPage() {
-  const { workflows, cases, users, createCase, updateCase, deleteCase, ready } = useResolve();
+  const { workflows, cases, users, teams, createCase, updateCase, deleteCase, ready } =
+    useResolve();
   const { currentUser, hasPermission, canAccessCase, canEditRecord, canPerformAction } =
     useAuthorization();
   const { upload } = useFileAttachments();
@@ -75,24 +76,37 @@ function CasesPage() {
     workflowId: "",
     priority: "medium",
     owner: "",
+    assignedTo: "",
   });
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
   const createKey = useRef(newIdempotencyKey());
   const activeWorkflows = workflows.filter((workflow) => workflow.status === "active");
-  const availableOwners = users
+  const canAssignCases = hasPermission("cases.assign");
+  const organizationUsers =
+    currentUser && !users.some((user) => user.id === currentUser.id)
+      ? [...users, currentUser]
+      : users;
+  const availableOwners = organizationUsers
     .filter(
       (user) =>
         user.status === "active" &&
         (!currentUser?.organizationId || user.organizationId === currentUser.organizationId),
     )
     .sort((left, right) => left.name.localeCompare(right.name));
-  const selectedWorkflow = activeWorkflows.find((workflow) => workflow.id === form.workflowId);
-  const approvalNodes =
-    selectedWorkflow?.stages.flatMap((stage) =>
-      stage.nodes.filter((node) => node.kind === "approval"),
-    ) ?? [];
-  const [approvalReasons, setApprovalReasons] = useState<Record<string, string>>({});
+  const availableTeams = teams
+    .filter(
+      (team) =>
+        team.status !== "disabled" &&
+        (!team.organizationId ||
+          !currentUser?.organizationId ||
+          team.organizationId.toLowerCase() === currentUser.organizationId.toLowerCase()),
+    )
+    .sort((left, right) => left.name.localeCompare(right.name));
+  const selectableOwners =
+    !editing && !canAssignCases
+      ? availableOwners.filter((user) => user.id === currentUser?.id)
+      : availableOwners;
 
   // Filters
   const [search, setSearch] = useState("");
@@ -126,10 +140,10 @@ function CasesPage() {
       summary: "",
       workflowId: activeWorkflows[0]?.id ?? "",
       priority: "medium",
-      owner: "",
+      owner: currentUser?.id ?? "",
+      assignedTo: "",
     });
     createKey.current = newIdempotencyKey();
-    setApprovalReasons({});
     setSelectedFiles([]);
     setOpen(true);
   };
@@ -141,9 +155,15 @@ function CasesPage() {
       summary: c.summary,
       workflowId: c.workflowId,
       priority: c.priority,
-      owner: users.find((user) => user.name === c.owner)?.id ?? "",
+      owner:
+        availableOwners.find((user) => user.id === c.ownerUserId || user.name === c.owner)?.id ??
+        "",
+      assignedTo: c.assignedUserIds?.[0]
+        ? `user:${c.assignedUserIds[0]}`
+        : c.assignedTeamIds?.[0]
+          ? `team:${c.assignedTeamIds[0]}`
+          : "",
     });
-    setApprovalReasons({});
     setSelectedFiles([]);
     setOpen(true);
   };
@@ -152,10 +172,6 @@ function CasesPage() {
     if (!form.title.trim() || !form.workflowId) return;
     if (editing ? !hasPermission("cases.edit") : !hasPermission("cases.create")) {
       window.alert("You do not have permission to manage cases.");
-      return;
-    }
-    if (!editing && approvalNodes.some((node) => !approvalReasons[node.id]?.trim())) {
-      window.alert("Enter a reason for each required workflow approval.");
       return;
     }
     setUploading(true);
@@ -183,13 +199,17 @@ function CasesPage() {
         summary: form.summary,
         workflowId: form.workflowId,
         priority: form.priority as CaseRecord["priority"],
-        owner: form.owner,
-        approvalReasons,
+        owner:
+          availableOwners.find((user) => user.id === form.owner)?.name ?? currentUser?.name ?? "",
+        ...(form.owner ? { ownerUserId: form.owner } : {}),
+        ...(form.assignedTo.startsWith("user:")
+          ? { assignedUserIds: [form.assignedTo.slice("user:".length)] }
+          : {}),
+        ...(form.assignedTo.startsWith("team:")
+          ? { assignedTeamIds: [form.assignedTo.slice("team:".length)] }
+          : {}),
         idempotencyKey: createKey.current,
         ...(currentUser?.organizationId ? { organizationId: currentUser.organizationId } : {}),
-        ...(currentUser?.id ? { createdBy: currentUser.id, assignedUserId: currentUser.id } : {}),
-        assignedRoleIds: [],
-        relatedUserIds: currentUser ? [currentUser.id] : [],
       });
       if (
         newCase.workflowProvisioningState === "PENDING" ||
@@ -407,18 +427,6 @@ function CasesPage() {
             ))}
           </Select>
         </Field>
-        {!editing &&
-          approvalNodes.map((node) => (
-            <Field key={node.id} label={`Reason for approval: ${node.title}`}>
-              <TextArea
-                value={approvalReasons[node.id] ?? ""}
-                onChange={(event) =>
-                  setApprovalReasons((current) => ({ ...current, [node.id]: event.target.value }))
-                }
-                placeholder="Explain why this approval is required"
-              />
-            </Field>
-          ))}
         <Field label="Priority">
           <Select
             value={form.priority}
@@ -430,15 +438,47 @@ function CasesPage() {
           </Select>
         </Field>
         <Field label="Owner">
-          <Select value={form.owner} onChange={(e) => setForm({ ...form, owner: e.target.value })}>
-            <option value="">Unassigned</option>
-            {availableOwners.map((user) => (
+          <Select
+            value={form.owner}
+            disabled={!editing}
+            onChange={(e) => setForm({ ...form, owner: e.target.value })}
+          >
+            {selectableOwners.map((user) => (
               <option key={user.id} value={user.id}>
-                {user.name} ({user.email})
+                {user.name}
+                {user.id === currentUser?.id ? " (creator)" : ` (${user.email})`}
               </option>
             ))}
           </Select>
         </Field>
+        {!editing && canAssignCases && (
+          <Field label="Assign to (optional)">
+            <Select
+              value={form.assignedTo}
+              onChange={(event) => setForm({ ...form, assignedTo: event.target.value })}
+              disabled={uploading}
+            >
+              <option value="">Not assigned</option>
+              <optgroup label="People">
+                {availableOwners.map((user) => (
+                  <option key={user.id} value={`user:${user.id}`}>
+                    {user.name} ({user.email})
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Teams">
+                {availableTeams.map((team) => (
+                  <option key={team.id} value={`team:${team.id}`}>
+                    {team.name}
+                  </option>
+                ))}
+              </optgroup>
+            </Select>
+            <p className="mt-1 text-xs text-muted">
+              Assign the case to one active person or team in this organization.
+            </p>
+          </Field>
+        )}
         <Field label="Supporting Documents & Attachments">
           <FileUpload files={selectedFiles} onChange={setSelectedFiles} disabled={uploading} />
         </Field>

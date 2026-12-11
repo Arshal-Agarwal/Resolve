@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiRequest } from "@/services/backendApi";
-import { persistWorkflowStages } from "@/lib/resolve-store";
+import { getWorkflowStageIndex, persistWorkflowStages, type Workflow } from "@/lib/resolve-store";
 
 vi.mock("@/services/backendApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/services/backendApi")>();
@@ -8,6 +8,37 @@ vi.mock("@/services/backendApi", async (importOriginal) => {
 });
 
 const apiRequestMock = vi.mocked(apiRequest);
+
+describe("getWorkflowStageIndex", () => {
+  it("uses the current stage ID and treats stage order as zero-based", () => {
+    const workflow: Workflow = {
+      id: "workflow-1",
+      name: "Review",
+      description: "",
+      status: "active",
+      stages: [
+        { id: "stage-1", name: "Intake", description: "", nodes: [] },
+        { id: "stage-2", name: "Approval", description: "", nodes: [] },
+      ],
+      createdAt: "",
+    };
+
+    expect(getWorkflowStageIndex(workflow, { id: "stage-2", order: 0 })).toBe(1);
+  });
+
+  it("falls back to the zero-based order when the pinned stage ID is not in the workflow", () => {
+    const workflow: Workflow = {
+      id: "workflow-1",
+      name: "Review",
+      description: "",
+      status: "active",
+      stages: [{ id: "new-stage-1", name: "Intake", description: "", nodes: [] }],
+      createdAt: "",
+    };
+
+    expect(getWorkflowStageIndex(workflow, { id: "pinned-stage-2", order: 1 })).toBe(1);
+  });
+});
 
 describe("persistWorkflowStages", () => {
   beforeEach(() => {
@@ -21,17 +52,34 @@ describe("persistWorkflowStages", () => {
     const nodeId = "temporary-node";
     const persistedNodeId = "33333333-3333-4333-8333-333333333333";
 
-    apiRequestMock.mockImplementation(async <T,>(_service, path, _token, options) => {
-      let response: unknown = {};
-      if (path.endsWith("/stages") && options?.method === "POST") {
-        response = { stages: [{ id: persistedStageId }] };
-      } else if (path.endsWith("/nodes") && options?.method === "POST") {
-        response = {
-          stages: [{ id: persistedStageId, nodes: [{ id: persistedNodeId }] }],
-        };
-      }
-      return response as T;
-    });
+    apiRequestMock.mockImplementation(
+      async <T>(
+        _service:
+          | "authentication"
+          | "organization"
+          | "rbac"
+          | "userTeam"
+          | "cases"
+          | "workflows"
+          | "documents"
+          | "audit"
+          | "notifications"
+          | "composition",
+        path: string,
+        _token: string,
+        options?: { method?: string; body?: unknown; headers?: HeadersInit; signal?: AbortSignal },
+      ) => {
+        let response: unknown = {};
+        if (path.endsWith("/stages") && options?.method === "POST") {
+          response = { stages: [{ id: persistedStageId }] };
+        } else if (path.endsWith("/nodes") && options?.method === "POST") {
+          response = {
+            stages: [{ id: persistedStageId, nodes: [{ id: persistedNodeId }] }],
+          };
+        }
+        return response as T;
+      },
+    );
 
     const nodeIds = await persistWorkflowStages(
       workflowId,

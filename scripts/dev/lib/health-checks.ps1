@@ -46,17 +46,65 @@ function Test-ResolveHttpProbe {
     }
 }
 
+function Get-ResolveHttpErrorBody($Response) {
+    if (-not $Response) { return '' }
+    try {
+        if ($Response -is [Net.Http.HttpResponseMessage]) {
+            return $Response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        }
+        $stream = $Response.GetResponseStream()
+        if (-not $stream) { return '' }
+        $reader = [IO.StreamReader]::new($stream)
+        try { return $reader.ReadToEnd() }
+        finally { $reader.Dispose() }
+    } catch { return '' }
+}
+
+function Format-ResolveReadinessDetail([int]$StatusCode, [string]$Content) {
+    $detail = "HTTP $StatusCode"
+    if (-not $Content) { return $detail }
+    try {
+        $body = $Content | ConvertFrom-Json -ErrorAction Stop
+        $parts = [Collections.Generic.List[string]]::new()
+        if ($body.status) { $parts.Add([string]$body.status) }
+        if ($body.checks) {
+            foreach ($check in $body.checks.PSObject.Properties) {
+                $parts.Add("$($check.Name)=$($check.Value)")
+            }
+        }
+        if ($parts.Count) { return "$detail ($($parts -join ', '))" }
+    } catch { }
+    return $detail
+}
+
 function Test-ResolveReadyEndpoint {
     param([Parameter(Mandatory)]$Service)
     $url = "http://127.0.0.1:$($Service.port)$($Service.healthPath)"
-    $probe = Test-ResolveHttpProbe -Url $url
-    if (-not $probe.Ready) { return $probe }
-    if ($Service.healthPath -eq '/') { return $probe }
     try {
-        $body = Invoke-RestMethod -Uri $url -TimeoutSec 4 -ErrorAction Stop
+        $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 4 -ErrorAction Stop
+        if ($Service.healthPath -eq '/') {
+            return [pscustomobject]@{ Ready = ($response.StatusCode -ge 200 -and $response.StatusCode -lt 300); Detail = "HTTP $($response.StatusCode)" }
+        }
+        try { $body = $response.Content | ConvertFrom-Json -ErrorAction Stop }
+        catch { return [pscustomobject]@{ Ready = $false; Detail = 'Readiness response was not valid JSON' } }
         if ($body.status -eq 'ready') { return [pscustomobject]@{ Ready = $true; Detail = 'ready' } }
-        return [pscustomobject]@{ Ready = $false; Detail = 'HTTP responded but readiness status is not ready' }
-    } catch { return [pscustomobject]@{ Ready = $false; Detail = 'Readiness response was not valid JSON' } }
+        return [pscustomobject]@{ Ready = $false; Detail = (Format-ResolveReadinessDetail 200 $response.Content) }
+    } catch {
+        $status = 0
+        $response = $_.Exception.Response
+        if ($response) {
+            try { $status = [int]$response.StatusCode } catch { }
+        }
+        if ($status) {
+            $content = Get-ResolveHttpErrorBody $response
+            if (-not $content -and $_.ErrorDetails) { $content = $_.ErrorDetails.Message }
+            return [pscustomobject]@{
+                Ready = $false
+                Detail = (Format-ResolveReadinessDetail $status $content)
+            }
+        }
+        return [pscustomobject]@{ Ready = $false; Detail = 'No HTTP response' }
+    }
 }
 
 function Write-ResolveKafkaInteger([byte[]]$Buffer, [int]$Offset, [int]$Value, [int]$Width) {

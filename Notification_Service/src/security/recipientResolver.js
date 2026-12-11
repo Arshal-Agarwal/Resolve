@@ -80,6 +80,9 @@ function createRecipientResolver(config, fetcher = fetch) {
             case "ApprovalCompleted":
                 if (metadata.requesterUserId) direct.push(metadata.requesterUserId);
                 break;
+            case "ApprovalChangesRequested":
+                direct.push(...(metadata.recipientUserIds || []));
+                break;
             default:
                 return [];
         }

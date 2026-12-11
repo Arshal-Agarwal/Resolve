@@ -58,3 +58,23 @@ test("approval decisions require an idempotency key", async () => {
     });
     assert.equal(withKey.idempotencyKey, "approval-decision-1");
 });
+
+test("approval request submissions require non-empty request text", async () => {
+    const req = await run(validation.validateApprovalSubmission, {
+        body: { requestText: "  Please review the attached evidence.  " }
+    });
+    assert.equal(req.validatedBody.requestText, "Please review the attached evidence.");
+    await assert.rejects(run(validation.validateApprovalSubmission, {
+        body: { requestText: "   " }
+    }), { code: "APPROVAL_VALIDATION_ERROR" });
+});
+
+test("requesting approval changes requires non-empty feedback", async () => {
+    const req = await run(validation.validateRequestChanges, {
+        body: { decisionNote: "  Please attach the updated report.  " }
+    });
+    assert.equal(req.validatedBody.decisionNote, "Please attach the updated report.");
+    await assert.rejects(run(validation.validateRequestChanges, {
+        body: { decisionNote: "   " }
+    }), { code: "APPROVAL_VALIDATION_ERROR" });
+});

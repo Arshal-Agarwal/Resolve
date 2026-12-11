@@ -19,12 +19,17 @@ npm run dev:check    # configuration, tools, ports, and readiness
 npm run dev:status   # process ownership and current readiness
 npm run dev:stop     # stop only processes started by this supervisor
 npm run dev:restart  # request stop, then start again
+npm run dev:restart:service -- document # restart one managed app service
 npm run dev:test:process # process-tree and log-redaction checks
 ```
+
+Use the service IDs shown by `/health/services` (for example `document`, `case`, or `workflow`) with `dev:restart:service`. The command safely stops and restarts only a service owned by the active supervisor and waits for its readiness probe. It does not restart infrastructure components or services marked external.
 
 `npm run dev` stays in the current PowerShell window as the supervisor. Press Ctrl+C or run `npm run dev:stop` to stop. Healthy processes that existed before the supervisor started are marked external and are never stopped by it. Logs and the process manifest are under the ignored `logs/dev/` directory, split by component; the supervisor redacts secret values read from service `.env` files and the SeaweedFS S3 config before writing captured output.
 
 The supervisor uses a Windows Job Object for owned child processes. On normal stop it first asks Windows to close each owned tree, waits briefly, and force-stops only remaining owned processes. If the supervisor exits unexpectedly, closing its job handle cleans up descendants. It does not repeatedly restart failed services.
+
+While `npm run dev` is running, the local supervisor exposes a loopback-only JSON health endpoint at **http://127.0.0.1:5174/health/services**. It reports every configured infrastructure component and service with its latest readiness state. A runtime service failure is reported there and in `dev:status`; other services and the supervisor remain running so the failure can be inspected. Startup readiness failures still stop startup.
 
 ## Configuration and data safety
 
@@ -38,7 +43,7 @@ The supervisor uses a Windows Job Object for owned child processes. On normal st
 
 1. MySQL, PostgreSQL, Redis, Kafka, SeaweedFS master/volume/filer/S3, ClamAV, Mailpit.
 2. Authentication, RBAC, Organization, User-Team.
-3. Case Management, Workflow, Document, Audit, Notification, API Composition.
+3. Case Management, Workflow, Document, Notification, API Composition. Audit starts in the background when available and is optional.
 4. Resolve Web.
 
 For Kafka, the broker API is probed. PostgreSQL uses `pg_isready`; Redis uses `PING`; MySQL must return a MySQL protocol handshake, then Organization readiness verifies its configured database access. SeaweedFS HTTP readiness is checked and Document readiness validates its configured S3 connection. Each backend must return `status=ready`; the frontend must return HTTP 200.
@@ -47,10 +52,12 @@ For Kafka, the broker API is probed. PostgreSQL uses `pg_isready`; Redis uses `P
 
 - **Missing executable/config:** run `npm run dev:check`; set the named path in the local config. Do not put passwords or tokens in that file.
 - **Port conflict:** `dev:status` shows service health. If a port responds but the expected readiness probe fails, inspect the owning process yourself; the orchestrator will not kill it.
+- **Runtime service failure:** open `http://127.0.0.1:5174/health/services` or run `npm run dev:status` for each service's status and last probe detail. The supervisor leaves remaining services running and does not automatically restart the failed process.
 - **Database connection failure:** check the service `.env` endpoint/credentials and verify the existing native database process. The orchestrator does not initialize a missing database directory.
 - **Kafka failure:** inspect `logs/dev/kafka/stderr.log` and `stdout.log`; verify Java 21, the configured broker properties, and existing KRaft `meta.properties`. It will not format Kafka storage.
 - **SeaweedFS/S3 failure:** inspect each `logs/dev/seaweed-*` directory. Confirm master/filer addresses, S3 config and the configured bucket. Bucket creation is a deliberate manual step.
-- **ClamAV failure:** inspect `logs/dev/clamav`; verify the daemon config and signature database, then check the scanner ping.
+- **ClamAV failure:** inspect `logs/dev/clamav`; verify the daemon config and signature database, then check the scanner ping. A memory-allocation error followed by “Malformed database” can indicate load-time memory pressure rather than a corrupt signature file; the orchestrator starts ClamAV before Kafka and SeaweedFS to reduce peak usage.
+- **Audit unavailable:** Audit is optional in local development. The application starts without it; audit history and dashboard recent-activity data are unavailable until the service is healthy.
 - **Service readiness timeout:** inspect that service's stdout/stderr logs. The startup stops and cleans up only processes it started; it does not restart a failing service indefinitely.
 
 ## Run one service independently

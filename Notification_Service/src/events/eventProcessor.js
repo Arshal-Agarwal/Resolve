@@ -52,6 +52,12 @@ const metadataSchemas = {
         caseId: uuid,
         decision: z.enum(["APPROVED", "REJECTED", "EXPIRED"]),
         requesterUserId: uuid.optional()
+    }).passthrough(),
+    ApprovalChangesRequested: z.object({
+        approvalId: uuid,
+        caseId: uuid,
+        recipientUserIds: z.array(uuid),
+        feedbackText: z.string().optional()
     }).passthrough()
 };
 const topicToType = {
@@ -60,7 +66,8 @@ const topicToType = {
     "resolve.case.resolved": "CaseResolved",
     "resolve.task.created": "TaskCreated",
     "resolve.approval.requested": "ApprovalRequested",
-    "resolve.approval.completed": "ApprovalCompleted"
+    "resolve.approval.completed": "ApprovalCompleted",
+    "resolve.approval.changes_requested": "ApprovalChangesRequested"
 };
 const expectedResourceType = {
     CaseAssigned: "CASE",
@@ -68,7 +75,8 @@ const expectedResourceType = {
     CaseResolved: "CASE",
     TaskCreated: "TASK",
     ApprovalRequested: "APPROVAL",
-    ApprovalCompleted: "APPROVAL"
+    ApprovalCompleted: "APPROVAL",
+    ApprovalChangesRequested: "APPROVAL"
 };
 const presentation = {
     CaseAssigned: ["case_assigned", "Case assigned to you", (metadata) => `Case ${metadata.caseId} was assigned to you.`],
@@ -76,7 +84,8 @@ const presentation = {
     CaseResolved: ["case_resolved", "Case resolved", (metadata) => `Case ${metadata.caseId} was resolved.`],
     TaskCreated: ["task_assigned", "Task assigned to you", (metadata) => `A task was assigned to you for case ${metadata.caseId}.`],
     ApprovalRequested: ["approval_requested", "Approval requested", (metadata) => `An approval was requested for case ${metadata.caseId}.`],
-    ApprovalCompleted: ["approval_completed", "Approval decision recorded", (metadata) => `An approval for case ${metadata.caseId} was ${metadata.decision.toLowerCase()}.`]
+    ApprovalCompleted: ["approval_completed", "Approval decision recorded", (metadata) => `An approval for case ${metadata.caseId} was ${metadata.decision.toLowerCase()}.`],
+    ApprovalChangesRequested: ["approval_changes_requested", "Changes requested for approval", (metadata) => `The approver requested changes for the approval on case ${metadata.caseId}.`]
 };
 
 class InvalidNotificationEventError extends Error {

@@ -22,6 +22,12 @@ function hasAssignmentChanges(body) {
     return Object.keys(body).some((field) => assignmentFields.has(field));
 }
 
+function hasRestrictedAssignmentChanges(body, actorId) {
+    const { ownerUserId, ...otherFields } = body;
+    return hasAssignmentChanges(otherFields) ||
+        Boolean(ownerUserId && ownerUserId.toLowerCase() !== actorId.toLowerCase());
+}
+
 function stableStringify(value) {
     if (Array.isArray(value)) {
         return `[${value.map(stableStringify).join(",")}]`;
@@ -89,7 +95,7 @@ function createCasesController({
 
     return {
         async createCase(req, res) {
-            if (hasAssignmentChanges(req.validatedBody)) {
+            if (hasRestrictedAssignmentChanges(req.validatedBody, req.userId)) {
                 requireAssignmentPermission(req);
             }
             const key = idempotencyKey(req);
@@ -104,7 +110,10 @@ function createCasesController({
             if (previous) {
                 return sendCase(res, previous.statusCode, previous.case);
             }
-            const caseData = await resolveAssignmentTargets(req.organizationId, req.validatedBody);
+            const caseData = await resolveAssignmentTargets(req.organizationId, {
+                ...req.validatedBody,
+                ownerUserId: req.validatedBody.ownerUserId || req.userId
+            });
             const result = await casesRepository.createCase({
                 tenantId: req.organizationId,
                 actorId: req.userId,

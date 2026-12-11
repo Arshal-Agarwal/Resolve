@@ -9,6 +9,7 @@
     "dev:status": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/status.ps1",
     "dev:stop": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/stop.ps1",
     "dev:restart": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/restart.ps1",
+    "dev:restart:service": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/restart-service.ps1",
     "dev:test:process": "powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts/dev/tests/process-manager.tests.ps1"
   }
 }

@@ -183,6 +183,12 @@ const metadataSchemas = {
     approverId: nullableUuid.optional(),
     requiredRole: uuid.optional(),
   }),
+  ApprovalChangesRequested: z.object({
+    approvalId: uuid,
+    caseId: uuid,
+    recipientUserIds: z.array(uuid),
+    feedbackText: z.string().optional(),
+  }),
   DocumentScanned: z.object({
     documentId: uuid,
     caseId: uuid.optional(),
@@ -230,6 +236,7 @@ export const auditEventTopics = {
   DocumentScanned: "resolve.document.scanned",
   ApprovalRequested: "resolve.approval.requested",
   ApprovalCompleted: "resolve.approval.completed",
+  ApprovalChangesRequested: "resolve.approval.changes_requested",
 } as const satisfies Record<AuditEventType, string>;
 
 export const auditKafkaTopics = Object.values(auditEventTopics);
@@ -267,6 +274,7 @@ const expectedResourceTypes: Record<AuditEventType, string> = {
   DocumentScanned: "DOCUMENT",
   ApprovalRequested: "APPROVAL",
   ApprovalCompleted: "APPROVAL",
+  ApprovalChangesRequested: "APPROVAL",
 };
 
 const envelopeSchema = z

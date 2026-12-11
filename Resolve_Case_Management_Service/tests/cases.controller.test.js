@@ -85,7 +85,12 @@ test("create sends canonical request fingerprint and returns case ETag", async (
         },
         service: {},
         authorizeRecord: async () => true,
-        getExpectedCaseVersion: () => 1
+        getExpectedCaseVersion: () => 1,
+        async resolveAssignmentTargets(tenantId, body) {
+            assert.equal(tenantId, req.organizationId);
+            assert.equal(body.ownerUserId, req.userId);
+            return body;
+        }
     });
     const req = request({ body: { title: "Case", priority: "HIGH" } });
     const res = response();
@@ -97,6 +102,57 @@ test("create sends canonical request fingerprint and returns case ETag", async (
     assert.match(received.requestFingerprint, /^[a-f0-9]{64}$/);
     assert.equal(res.statusCode, 201);
     assert.equal(res.headers.etag, '"1"');
+});
+
+test("case creator is the default owner without requiring assignment permission", async () => {
+    let received;
+    const controller = createCasesController({
+        casesRepository: {
+            async findIdempotentCreate() { return null; },
+            async createCase(input) {
+                received = input.caseData;
+                return { statusCode: 201, case: { id: "case-id", version: 1 } };
+            }
+        },
+        service: {},
+        authorizeRecord: async () => true,
+        getExpectedCaseVersion: () => 1,
+        async resolveAssignmentTargets(tenantId, body) {
+            assert.equal(tenantId, request().organizationId);
+            return body;
+        }
+    });
+
+    await controller.createCase(
+        request({ body: { title: "Creator-owned case" } }),
+        response()
+    );
+
+    assert.equal(received.ownerUserId, request().userId);
+});
+
+test("case assignment to another person or team still requires CASE_ASSIGN", async () => {
+    const controller = createCasesController({
+        casesRepository: {
+            async findIdempotentCreate() { return null; },
+            async createCase() {
+                throw new Error("Assignment must be rejected before persistence");
+            }
+        },
+        service: {},
+        authorizeRecord: async () => true,
+        getExpectedCaseVersion: () => 1
+    });
+
+    await assert.rejects(controller.createCase(
+        request({
+            body: {
+                title: "Assigned case",
+                assignedTeamIds: ["44444444-4444-4444-8444-444444444444"]
+            }
+        }),
+        response()
+    ), { status: 403, code: "AUTHZ_FORBIDDEN" });
 });
 
 test("idempotent create replay bypasses changed assignment-target state", async () => {

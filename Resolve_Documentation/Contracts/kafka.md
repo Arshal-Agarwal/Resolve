@@ -29,9 +29,10 @@ Topic creation (partition counts, DLQ config) is a one-time Task 1 job. Once a t
 | `resolve.task.created` | Workflow | Notification, Audit | Assignment alert (assignee in payload); trail |
 | `resolve.task.completed` | Workflow | Audit | Case Management checks completion synchronously, not via this event |
 | `resolve.document.uploaded` | Document | Audit, **OCR Worker**, **Metadata Processor**, Search Indexer | Trail; OCR text extraction (FR-DOC-08, C); metadata enrichment; search projection |
-| `resolve.document.scanned` *(new — see §4.10)* | Document Service scan relay | Audit | Persisted malware scan result and outcome |
+| `resolve.document.scanned` *(new — see §4.11)* | Document Service scan relay | Audit | Persisted malware scan result and outcome |
 | `resolve.approval.requested` | Workflow | Notification, Audit | "Approval needed" alert (FR-NOT-02); trail |
 | `resolve.approval.completed` | Workflow | Notification, Audit | Decision or expiration alert to requester; trail |
+| `resolve.approval.changes_requested` | Workflow | Notification, Audit | Feedback alert to request submitters; trail |
 | `resolve.user.created` | User & Team | Audit | Provisioning trail |
 | `resolve.user.updated` | User & Team | Audit | Profile-change trail |
 | `resolve.user.statuschanged` | User & Team | Audit | Activation/deactivation trail |
@@ -478,7 +479,17 @@ excludes the actor.
 
 ---
 
-### 4.10 `resolve.document.scanned` — `DocumentScanned` *(new)*
+### 4.10 `resolve.approval.changes_requested` — `ApprovalChangesRequested`
+**Producer:** Workflow. **Consumers:** Notification (request submitters), Audit.
+
+The approval remains open while the requester updates and resubmits. Feedback is
+persisted with the approval and included in the event for notification/audit.
+
+**Required metadata:** `approvalId`, `caseId`, `recipientUserIds`; optional `feedbackText`.
+
+---
+
+### 4.11 `resolve.document.scanned` — `DocumentScanned` *(new)*
 **Producer:** Document Service's scan relay. **Consumers:** Audit.
 
 The scan result and outbox row are committed in the same PostgreSQL transaction.
@@ -624,7 +635,7 @@ consumed by Audit; none creates a user notification.
     Document Service, OCR Worker as its own Could-have worker (FR-DOC-08), Search Indexer as its
     own Should-have worker (FR-SRCH-03).
 
-[x] DocumentScanned event → added (§4.10). Document Service publishes it once a scan
+[x] DocumentScanned event → added (§4.11). Document Service publishes it once a scan
     completes, so scan_status changes are observable as an event, not only a DB column.
 
 [x] Notification consumes resolve.approval.completed for requester decision alerts.

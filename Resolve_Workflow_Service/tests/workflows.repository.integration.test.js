@@ -327,36 +327,58 @@ test("workflow definitions and immutable runtime task instances persist independ
         runtimeRepository.advanceWorkflowStage(pendingApprovalAdvance),
         { code: "WORKFLOW_APPROVALS_PENDING" }
     );
-    const rejectionKey = randomUUID();
-    const rejection = await runtimeRepository.decideApproval({
+    const changesRequestKey = randomUUID();
+    const changesRequested = await runtimeRepository.decideApproval({
         tenantId,
         approvalId: approval.id,
         actorId: assignedUserId,
-        decision: "rejected",
+        decision: "changes_requested",
         decisionNote: "Please address the missing evidence",
-        idempotencyKey: rejectionKey
+        idempotencyKey: changesRequestKey
     });
-    assert.equal(rejection.status, "rejected");
-    assert.deepEqual(await runtimeRepository.checkCaseLifecycleEligibility({
-        tenantId,
-        caseId,
-        workflowId: runtimeWorkflow.id,
-        targetLifecycleState: "REJECTED"
-    }), { eligible: true });
+    assert.equal(changesRequested.status, "changes_requested");
+    const approvalWithFeedback = await runtimeRepository.getApproval(tenantId, approval.id);
+    assert.deepEqual(approvalWithFeedback.feedback.map((item) => item.feedbackText), [
+        "Please address the missing evidence"
+    ]);
     await assert.rejects(runtimeRepository.checkCaseLifecycleEligibility({
         tenantId,
         caseId,
         workflowId: runtimeWorkflow.id,
         targetLifecycleState: "APPROVED"
     }), { code: "WORKFLOW_APPROVALS_INCOMPLETE" });
-    assert.equal((await runtimeRepository.decideApproval({
+
+    const submission = await runtimeRepository.createApprovalSubmission({
+        tenantId,
+        approvalId: approval.id,
+        requesterUserId: actorId,
+        requestText: "Updated evidence is attached."
+    });
+    assert.equal(submission.requestText, "Updated evidence is attached.");
+    const reopenedApproval = await runtimeRepository.getApproval(tenantId, approval.id);
+    assert.equal(reopenedApproval.status, "pending");
+    assert.equal(reopenedApproval.requestSubmissions.length, 1);
+    assert.equal(reopenedApproval.feedback.length, 1);
+    const changesRequestedEvents = await pool.query(
+        `SELECT topic, payload->'metadata'->>'feedbackText' AS feedback_text
+           FROM workflow_event_outbox
+          WHERE aggregate_id = $1 AND event_type = 'ApprovalChangesRequested'`,
+        [approval.id]
+    );
+    assert.deepEqual(changesRequestedEvents.rows, [{
+        topic: "resolve.approval.changes_requested",
+        feedback_text: "Please address the missing evidence"
+    }]);
+
+    const approvedAfterResubmission = await runtimeRepository.decideApproval({
         tenantId,
         approvalId: approval.id,
         actorId: assignedUserId,
-        decision: "rejected",
-        decisionNote: "Please address the missing evidence",
-        idempotencyKey: rejectionKey
-    })).id, approval.id);
+        decision: "approved",
+        decisionNote: "Updated evidence verified",
+        idempotencyKey: randomUUID()
+    });
+    assert.equal(approvedAfterResubmission.status, "approved");
     await assert.rejects(runtimeRepository.decideApproval({
         tenantId,
         approvalId: approval.id,
@@ -365,19 +387,6 @@ test("workflow definitions and immutable runtime task instances persist independ
         decisionNote: "",
         idempotencyKey: randomUUID()
     }), { code: "APPROVAL_ALREADY_DECIDED" });
-    const rejectionEvents = await pool.query(
-        `SELECT count(*)::int AS total
-           FROM workflow_event_outbox
-          WHERE aggregate_id = $1 AND event_type = 'ApprovalCompleted'
-            AND payload->'metadata'->>'decision' = 'REJECTED'`,
-        [approval.id]
-    );
-    assert.equal(rejectionEvents.rows[0].total, 1);
-    const rejectedApprovalAdvance = advanceRequest(caseId);
-    await assert.rejects(
-        runtimeRepository.advanceWorkflowStage(rejectedApprovalAdvance),
-        { code: "WORKFLOW_APPROVALS_REJECTED" }
-    );
 
     await repository.updateNode({
         tenantId, workflowId: runtimeWorkflow.id, actorId
@@ -668,4 +677,83 @@ test("workflow definitions and immutable runtime task instances persist independ
     assert.equal((await runtimeRepository.deleteTask({
         tenantId, taskId: deletedTask.id
     })).status, "cancelled");
+
+    const deferredWorkflow = await repository.createWorkflow({
+        tenantId, actorId, name: "Deferred approvals", description: ""
+    });
+    const deferredFirstStageResult = await repository.addStage({
+        tenantId, workflowId: deferredWorkflow.id, actorId,
+        stage: { name: "Intake", description: "" }
+    });
+    const deferredFirstStage = deferredFirstStageResult.stages[0];
+    const deferredSecondStageResult = await repository.addStage({
+        tenantId, workflowId: deferredWorkflow.id, actorId,
+        stage: { name: "Review", description: "" }
+    });
+    const deferredSecondStage = deferredSecondStageResult.stages[1];
+    await repository.addNode({
+        tenantId, workflowId: deferredWorkflow.id, actorId
+    }, deferredFirstStage.id, {
+        kind: "approval",
+        title: "Intake approval",
+        parentId: null,
+        config: { approver: { type: "user", id: assignedUserId } }
+    });
+    await repository.addNode({
+        tenantId, workflowId: deferredWorkflow.id, actorId
+    }, deferredSecondStage.id, {
+        kind: "approval",
+        title: "Review approval",
+        parentId: null,
+        config: { approver: { type: "user", id: assignedUserId } }
+    });
+    await repository.activateWorkflow({
+        tenantId, workflowId: deferredWorkflow.id, actorId
+    });
+    const deferredCaseId = randomUUID();
+    const deferredInstance = await runtimeRepository.createWorkflowInstance({
+        tenantId,
+        caseId: deferredCaseId,
+        workflowId: deferredWorkflow.id,
+        workflowVersion: 1,
+        actorId,
+        idempotencyKey: "deferred-approval-instance"
+    });
+    let deferredApprovals = await runtimeRepository.listApprovals({
+        tenantId, caseId: deferredCaseId, page: 0, size: 20
+    });
+    assert.equal(deferredApprovals.totalElements, 1);
+    assert.equal(deferredApprovals.content[0].stageId, deferredFirstStage.id);
+    await runtimeRepository.decideApproval({
+        tenantId,
+        approvalId: deferredApprovals.content[0].id,
+        actorId: assignedUserId,
+        decision: "approved",
+        decisionNote: "",
+        idempotencyKey: randomUUID()
+    });
+    await runtimeRepository.advanceWorkflowStage({
+        tenantId,
+        caseId: deferredCaseId,
+        workflowId: deferredWorkflow.id,
+        operationId: randomUUID(),
+        requestedBy: actorId,
+        expectedCaseVersion: 1,
+        convictionNote: "Intake is complete",
+        idempotencyKey: randomUUID()
+    });
+    deferredApprovals = await runtimeRepository.listApprovals({
+        tenantId, caseId: deferredCaseId, page: 0, size: 20
+    });
+    assert.equal(deferredApprovals.totalElements, 2);
+    const reviewApproval = deferredApprovals.content.find(
+        (approval) => approval.stageId === deferredSecondStage.id
+    );
+    assert.equal(reviewApproval.status, "pending");
+    assert.match(reviewApproval.reason, /Workflow entered "Review"/);
+    assert.deepEqual(
+        (await runtimeRepository.getWorkflowInstance(tenantId, deferredInstance.id))
+            .stageGate.pendingApprovalIds,
+        [reviewApproval.id]
+    );
 });

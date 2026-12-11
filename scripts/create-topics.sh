@@ -61,6 +61,7 @@ MAIN_TOPICS="
   resolve.document.scanned
   resolve.approval.requested
   resolve.approval.completed
+  resolve.approval.changes_requested
 "
 
 for topic in $MAIN_TOPICS; do
@@ -118,6 +119,7 @@ DLQ_TOPICS="
   resolve.document.scanned.dlq
   resolve.approval.requested.dlq
   resolve.approval.completed.dlq
+  resolve.approval.changes_requested.dlq
 "
 
 for topic in $DLQ_TOPICS; do

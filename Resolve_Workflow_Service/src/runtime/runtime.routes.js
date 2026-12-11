@@ -52,6 +52,13 @@ router.get(
     asyncHandler(controller.getApproval)
 );
 router.post(
+    "/approvals/:approvalId/submissions",
+    authorize("APPROVAL_REQUEST"),
+    approvalValidation.validateApprovalId,
+    approvalValidation.validateApprovalSubmission,
+    asyncHandler(controller.submitApprovalRequest)
+);
+router.post(
     "/approvals/:approvalId/approve",
     authorize("APPROVAL_APPROVE"),
     approvalValidation.validateApprovalId,
@@ -66,6 +73,14 @@ router.post(
     approvalValidation.validateDecision,
     approvalValidation.validateIdempotencyKey,
     asyncHandler(controller.rejectApproval)
+);
+router.post(
+    "/approvals/:approvalId/request-changes",
+    authorize("APPROVAL_REJECT"),
+    approvalValidation.validateApprovalId,
+    approvalValidation.validateRequestChanges,
+    approvalValidation.validateIdempotencyKey,
+    asyncHandler(controller.requestApprovalChanges)
 );
 
 router.get("/tasks/search", authorize("TASK_READ"), validation.validateTaskSearchQuery, asyncHandler(controller.searchTasks));

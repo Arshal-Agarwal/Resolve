@@ -681,7 +681,7 @@ function DocumentsTab({ caseId }: { caseId: string }) {
 // ---------------------------------------------------------------------------
 
 function ApprovalsTab({ caseId }: { caseId: string }) {
-  const { approvals, documents, approveRequest, rejectRequest, attachmentRelationships } =
+  const { approvals, documents, approveRequest, requestApprovalChanges, attachmentRelationships } =
     useResolve();
   const { canDecideApproval, canPerformAction } = useAuthorization();
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -704,7 +704,7 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
     [approvals, caseId],
   );
 
-  const decide = async (a: ApprovalRequest, decision: "approved" | "rejected") => {
+  const decide = async (a: ApprovalRequest, decision: "approved" | "changes_requested") => {
     if (
       !canDecideApproval(a.id) ||
       !canPerformAction(decision === "approved" ? "approvals.approve" : "approvals.reject")
@@ -713,9 +713,13 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
       return;
     }
     const note = (notes[a.id] ?? "").trim();
+    if (decision === "changes_requested" && !note) {
+      window.alert("Add feedback describing the requested changes.");
+      return;
+    }
     try {
       if (decision === "approved") await approveRequest(a.id, note);
-      else await rejectRequest(a.id, note);
+      else await requestApprovalChanges(a.id, note);
       setNotes((n) => ({ ...n, [a.id]: "" }));
     } catch (error) {
       window.alert(error instanceof Error ? error.message : "Unable to decide approval.");
@@ -774,6 +778,24 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
                       />
                     </div>
                   </section>
+                  {(a.feedback?.length ?? 0) > 0 && (
+                    <section className="mt-3">
+                      <p className="mb-2 text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+                        Requested changes
+                      </p>
+                      <div className="space-y-2">
+                        {a.feedback?.map((item) => (
+                          <div
+                            key={item.id}
+                            className="rounded-lg border border-warn/30 bg-warn/5 px-3 py-2 text-sm"
+                          >
+                            <p>{item.feedbackText}</p>
+                            <p className="mt-1 text-[11px] text-muted">{timeAgo(item.createdAt)}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
 
                   {a.status === "pending" &&
                   canDecideApproval(a.id) &&
@@ -782,7 +804,7 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
                     <div className="mt-3 space-y-2">
                       <TextArea
                         value={notes[a.id] ?? ""}
-                        placeholder="Decision notes (optional)…"
+                        placeholder="Decision notes, or feedback describing requested changes…"
                         onChange={(e) => setNotes((n) => ({ ...n, [a.id]: e.target.value }))}
                       />
                       <div className="flex gap-2">
@@ -792,7 +814,13 @@ function ApprovalsTab({ caseId }: { caseId: string }) {
                           </PrimaryButton>
                         )}
                         {canDecideApproval(a.id) && canPerformAction("approvals.reject") && (
-                          <DangerButton onClick={() => decide(a, "rejected")}>Reject</DangerButton>
+                          <GhostButton
+                            className="text-primary"
+                            disabled={!notes[a.id]?.trim()}
+                            onClick={() => decide(a, "changes_requested")}
+                          >
+                            Request changes
+                          </GhostButton>
                         )}
                       </div>
                     </div>

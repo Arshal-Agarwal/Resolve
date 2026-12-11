@@ -7,7 +7,8 @@ const subscriptions = [
     "resolve.case.resolved",
     "resolve.task.created",
     "resolve.approval.requested",
-    "resolve.approval.completed"
+    "resolve.approval.completed",
+    "resolve.approval.changes_requested"
 ];
 
 function sleep(ms) {
