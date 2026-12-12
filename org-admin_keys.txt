@@ -1,0 +1,5 @@
+Organization	Slug	Email
+CSE Department	cse-department	orgadmin-cse@example.com
+HR Department	hr	orgadmin-hr@example.com
+Insurance	insurance	orgadmin-insurance@example.com
+Shared password: ResolveDemo!K1L-a2h_oau-mXPCv02o7li1

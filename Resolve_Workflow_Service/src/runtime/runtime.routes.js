@@ -53,7 +53,6 @@ router.get(
 );
 router.post(
     "/approvals/:approvalId/submissions",
-    authorize("APPROVAL_REQUEST"),
     approvalValidation.validateApprovalId,
     approvalValidation.validateApprovalSubmission,
     asyncHandler(controller.submitApprovalRequest)

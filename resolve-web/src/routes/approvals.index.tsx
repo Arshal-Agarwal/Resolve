@@ -18,6 +18,7 @@ import { FilePreview } from "@/components/files/FilePreview";
 import { toStoredFileMetadata, type StoredFileMetadata } from "@/types/file.types";
 import { useAuthorization } from "@/auth/context/AuthContext";
 import { useFileAttachments } from "@/hooks/useFileAttachments";
+import { getRequestableApprovalCases } from "@/features/approvals/access";
 
 export const Route = createFileRoute("/approvals/")({ component: ApprovalsPage });
 
@@ -27,15 +28,18 @@ function ApprovalsPage() {
     cases,
     documents,
     users,
+    approvalApprovers,
     roles,
     createApproval,
     submitApprovalRequest,
     approveRequest,
     requestApprovalChanges,
     attachmentRelationships,
+    loadErrors,
+    reload,
     ready,
   } = useResolve();
-  const { canAccessApproval, canDecideApproval, canPerformAction, hasPermission } =
+  const { canAccessApproval, canAccessCase, canDecideApproval, canPerformAction, hasPermission } =
     useAuthorization();
   const { upload } = useFileAttachments();
   const [createOpen, setCreateOpen] = useState(false);
@@ -55,6 +59,9 @@ function ApprovalsPage() {
   const [status, setStatus] = useState("all");
   const [caseId, setCaseId] = useState("all");
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [decisionErrors, setDecisionErrors] = useState<Record<string, string>>({});
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<Record<string, StoredFileMetadata>>({});
   const [previewFile, setPreviewFile] = useState<StoredFileMetadata | null>(null);
 
@@ -87,14 +94,21 @@ function ApprovalsPage() {
         ? !canPerformAction("approvals.approve")
         : !canPerformAction("approvals.reject"))
     ) {
-      window.alert("You do not have permission to decide this approval.");
+      setDecisionErrors((current) => ({
+        ...current,
+        [approval.id]: "You do not have permission to decide this approval.",
+      }));
       return;
     }
     const note = notes[approval.id]?.trim() ?? "";
     if (decision === "changes_requested" && !note) {
-      window.alert("Add feedback describing the requested changes.");
+      setDecisionErrors((current) => ({
+        ...current,
+        [approval.id]: "Add feedback describing the requested changes.",
+      }));
       return;
     }
+    setDecisionErrors((current) => ({ ...current, [approval.id]: "" }));
     void (
       decision === "approved"
         ? approveRequest(approval.id, note)
@@ -102,13 +116,17 @@ function ApprovalsPage() {
     )
       .then(() => setNotes((current) => ({ ...current, [approval.id]: "" })))
       .catch((error: unknown) =>
-        window.alert(error instanceof Error ? error.message : "Unable to decide approval."),
+        setDecisionErrors((current) => ({
+          ...current,
+          [approval.id]: error instanceof Error ? error.message : "Unable to decide approval.",
+        })),
       );
   };
 
   const submitRequest = async () => {
     if (!submissionApproval || !submissionText.trim() || submissionFiles.length === 0) return;
     setSubmitting(true);
+    setSubmissionError(null);
     try {
       for (const file of submissionFiles) {
         await upload(file, "approval", submissionApproval.id);
@@ -118,7 +136,7 @@ function ApprovalsPage() {
       setSubmissionText("");
       setSubmissionFiles([]);
     } catch (error) {
-      window.alert(
+      setSubmissionError(
         error instanceof Error ? error.message : "Unable to submit the approval request.",
       );
     } finally {
@@ -126,23 +144,28 @@ function ApprovalsPage() {
     }
   };
 
-  const requestableCases = cases.filter(
-    (item) =>
-      item.workflowInstanceId && item.currentStageId && canPerformAction("approvals.request"),
+  const requestableCases = getRequestableApprovalCases(
+    cases,
+    canAccessCase,
+    canPerformAction("approvals.request"),
   );
-  const eligibleApprovers =
-    requestForm.approverType === "user" ? users.filter((user) => user.status === "active") : roles;
-  const canReadApproverDirectory = hasPermission(
-    requestForm.approverType === "user" ? "users.view" : "roles.view",
+  const approverDirectoryError = loadErrors.some((error) =>
+    error.startsWith("Approval approvers:"),
   );
+  const eligibleApprovers = requestForm.approverType === "user" ? approvalApprovers : roles;
+  const canReadApproverDirectory =
+    requestForm.approverType === "user"
+      ? canPerformAction("approvals.request")
+      : hasPermission("roles.view");
   const requestApproval = async () => {
+    setRequestError(null);
     const caseRecord = requestableCases.find((item) => item.id === requestForm.caseId);
     if (!caseRecord?.workflowInstanceId || !caseRecord.currentStageId || !requestForm.approverId) {
-      window.alert("Select a case with an active workflow stage and an approver.");
+      setRequestError("Select an accessible case with an active workflow stage and an approver.");
       return;
     }
     if (!requestForm.reason.trim()) {
-      window.alert("Enter the reason for this approval.");
+      setRequestError("Enter the reason for this approval.");
       return;
     }
     setCreating(true);
@@ -166,7 +189,7 @@ function ApprovalsPage() {
         expiresAt: "",
       });
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Unable to request approval.");
+      setRequestError(error instanceof Error ? error.message : "Unable to request approval.");
     } finally {
       setCreating(false);
     }
@@ -182,6 +205,7 @@ function ApprovalsPage() {
           <PrimaryButton
             onClick={() => {
               const firstCase = requestableCases[0];
+              setRequestError(null);
               setRequestForm((form) => ({
                 ...form,
                 caseId: firstCase?.id ?? "",
@@ -321,6 +345,14 @@ function ApprovalsPage() {
                 )}
                 {approval.status === "pending" || approval.status === "changes_requested" ? (
                   <div className="mt-3 space-y-2">
+                    {decisionErrors[approval.id] && (
+                      <p
+                        role="alert"
+                        className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-sm"
+                      >
+                        {decisionErrors[approval.id]}
+                      </p>
+                    )}
                     {approval.status === "pending" && canDecideApproval(approval.id) ? (
                       <>
                         <TextArea
@@ -357,14 +389,13 @@ function ApprovalsPage() {
                       </p>
                     ) : (
                       !canDecideApproval(approval.id) &&
-                      canPerformAction("approvals.request") &&
-                      canPerformAction("documents.upload") &&
                       caseRecord && (
                         <PrimaryButton
                           onClick={() => {
                             setSubmissionApproval(approval);
                             setSubmissionText("");
                             setSubmissionFiles([]);
+                            setSubmissionError(null);
                           }}
                         >
                           {approval.status === "changes_requested"
@@ -409,6 +440,11 @@ function ApprovalsPage() {
           }
         }}
       >
+        {submissionError && (
+          <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-sm">
+            {submissionError}
+          </p>
+        )}
         <p className="mb-3 text-sm text-muted">
           {submissionApproval?.status === "changes_requested"
             ? `Address the requested changes from ${submissionApproval.approver || "the approver"} and attach updated supporting files.`
@@ -434,6 +470,7 @@ function ApprovalsPage() {
               setSubmissionApproval(null);
               setSubmissionText("");
               setSubmissionFiles([]);
+              setSubmissionError(null);
             }}
             disabled={submitting}
             className="px-3 py-2 text-sm text-muted"
@@ -448,14 +485,28 @@ function ApprovalsPage() {
           </PrimaryButton>
         </div>
       </Modal>
-      <Modal open={createOpen} title="Request approval" onClose={() => setCreateOpen(false)}>
+      <Modal
+        open={createOpen}
+        title="Request approval"
+        onClose={() => {
+          if (!creating) {
+            setCreateOpen(false);
+            setRequestError(null);
+          }
+        }}
+      >
+        {requestError && (
+          <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 p-3 text-sm">
+            {requestError}
+          </p>
+        )}
         {requestableCases.length === 0 && (
           <p
             role="status"
             className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-sm"
           >
-            No cases have an active workflow stage. Start a case workflow before requesting
-            approval.
+            No accessible cases have an active workflow stage. Start a case workflow or check your
+            case access before requesting approval.
           </p>
         )}
         <Field label="Case and current stage">
@@ -509,13 +560,30 @@ function ApprovalsPage() {
                 ))}
           </Select>
         </Field>
-        {eligibleApprovers.length === 0 && (
+        {eligibleApprovers.length === 0 && !approverDirectoryError && (
           <p role="status" className="mb-3 text-xs text-muted">
             {canReadApproverDirectory
               ? `No ${requestForm.approverType === "user" ? "active users" : "roles"} are available.`
               : `Your role cannot read the ${requestForm.approverType === "user" ? "user" : "role"} directory. Ask an organization administrator to grant access.`}
           </p>
         )}
+        {requestForm.approverType === "user" &&
+          approverDirectoryError &&
+          canReadApproverDirectory && (
+            <div
+              role="alert"
+              className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger/30 bg-danger/5 p-3 text-sm"
+            >
+              <span>Approver list could not be loaded. Retry the directory request.</span>
+              <button
+                type="button"
+                onClick={() => void reload()}
+                className="rounded-md border border-border px-3 py-1.5 text-xs font-medium hover:bg-foreground/5"
+              >
+                Retry
+              </button>
+            </div>
+          )}
         <Field label="Reason">
           <TextArea
             value={requestForm.reason}

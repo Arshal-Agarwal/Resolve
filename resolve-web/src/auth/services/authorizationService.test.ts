@@ -456,6 +456,17 @@ describe("AuthorizationService", () => {
     expect(service.hasPermission(authenticatedContext, "approvals.request")).toBe(true);
   });
 
+  it("maps platform organization list and cross-organization management permissions", () => {
+    const platformContext: AuthorizationContext = {
+      ...context("super"),
+      roleIds: ["role-platform-admin"],
+      permissionCodes: new Set(["ORG_LIST", "ORG_READ_ALL", "ORG_UPDATE_ALL", "ORG_SUSPEND"]),
+    };
+
+    expect(service.hasPermission(platformContext, "organizations.view")).toBe(true);
+    expect(service.hasPermission(platformContext, "organizations.edit")).toBe(true);
+  });
+
   it("allows creator access when edit permission is also held", () => {
     expect(service.canAccessCase(context("analyst"), cases[2]!)).toBe(true);
   });

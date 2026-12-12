@@ -260,6 +260,7 @@ interface StoreShape {
   documents: DocumentRecord[];
   attachmentRelationships: AttachmentRelationship[];
   users: User[];
+  approvalApprovers: Array<{ id: string; name: string }>;
   teams: Team[];
   approvals: ApprovalRequest[];
   tasks: TaskRecord[];
@@ -740,6 +741,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     documents: [],
     attachmentRelationships: [],
     users: [],
+    approvalApprovers: [],
     teams: [],
     approvals: [],
     tasks: [],
@@ -753,10 +755,12 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
   const [loadErrors, setLoadErrors] = useState<string[]>([]);
   const clearLoadErrors = useCallback(() => setLoadErrors([]), []);
   const approvalIdempotencyKeys = useRef(new Map<string, string>());
+  const readyContext = useRef<{ userId: string; organizationId: string } | null>(null);
 
   const reload = useCallback(async () => {
     if (!accessToken || authStatus !== "authenticated" || !authenticatedUser) {
       setReady(false);
+      readyContext.current = null;
       setState((current) => ({
         ...current,
         organizations: [],
@@ -767,6 +771,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         documents: [],
         attachmentRelationships: [],
         users: [],
+        approvalApprovers: [],
         teams: [],
         approvals: [],
         tasks: [],
@@ -778,7 +783,12 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    setReady(false);
+    if (
+      readyContext.current?.userId !== authenticatedUser.id ||
+      readyContext.current?.organizationId !== authenticatedUser.organizationId
+    ) {
+      setReady(false);
+    }
     setLoadErrors([]);
     const errors: string[] = [];
     const fresh: StoreShape = {
@@ -791,6 +801,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       documents: [],
       attachmentRelationships: [],
       users: [],
+      approvalApprovers: [],
       teams: [],
       approvals: [],
       tasks: [],
@@ -815,6 +826,7 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
       workflowPage,
       assignedTaskPage,
       userPage,
+      approvalApproverPage,
       teamPage,
       roleResponse,
       permissionResponse,
@@ -836,6 +848,11 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         : Promise.resolve(null),
       authenticatedUser.permissions.includes("USER_READ")
         ? read("Users", () => getAllPages<BackendEntity>("userTeam", "/api/v1/users", accessToken))
+        : Promise.resolve(null),
+      authenticatedUser.permissions.includes("APPROVAL_REQUEST")
+        ? read("Approval approvers", () =>
+            getAllPages<BackendEntity>("userTeam", "/api/v1/users/approval-approvers", accessToken),
+          )
         : Promise.resolve(null),
       authenticatedUser.permissions.includes("TEAM_READ")
         ? read("Teams", () => getAllPages<BackendEntity>("userTeam", "/api/v1/teams", accessToken))
@@ -883,6 +900,11 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
         role: "Unassigned" as User["role"],
         status: item.status === "ACTIVE" ? ("active" as const) : ("disabled" as const),
         teamId: typeof item.teamId === "string" ? item.teamId : null,
+      })) ?? [];
+    fresh.approvalApprovers =
+      approvalApproverPage?.content.map((item) => ({
+        id: String(item.id),
+        name: String(item.name || ""),
       })) ?? [];
     const teams: Team[] =
       teamPage?.content.map((item) => ({
@@ -1214,6 +1236,10 @@ export function ResolveProvider({ children }: { children: ReactNode }) {
     setState(fresh);
     setLoadErrors(errors);
     setReady(true);
+    readyContext.current = {
+      userId: authenticatedUser.id,
+      organizationId: authenticatedUser.organizationId,
+    };
   }, [accessToken, authStatus, authenticatedUser]);
 
   useEffect(() => {

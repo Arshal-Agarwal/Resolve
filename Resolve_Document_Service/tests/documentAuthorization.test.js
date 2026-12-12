@@ -297,6 +297,100 @@ describe("Document Service record authorization", () => {
         assert.deepEqual(decision, { allowed: true });
     });
 
+    it("allows assigned case members to attach approval documents without approval or upload permissions", async () => {
+        const approvalId = "77777777-7777-4777-8777-777777777777";
+        const permissionChecks = [];
+        let resourceLookup;
+        const service = createDocumentAuthorizationService({
+            checkPermission: async ({ permission }) => {
+                permissionChecks.push(permission);
+                return false;
+            },
+            getDocumentResource: async (input) => {
+                resourceLookup = input;
+                return {
+                    resourceType: "approval",
+                    resourceId: approvalId,
+                    organizationId: tenantId,
+                    caseId,
+                    caseAssignee: true,
+                    approvalSubmittable: true
+                };
+            },
+            getCaseAuthorizationContext: async () => caseContext(),
+            getCurrentTeamIds: async () => [],
+            checkRecordAccess: async () => false
+        });
+
+        const decision = await service.authorizeResource({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: {}
+        }, "DOCUMENT_UPLOAD", "approval", approvalId);
+
+        assert.deepEqual(decision, { allowed: true });
+        assert.deepEqual(resourceLookup, {
+            resourceType: "approval",
+            resourceId: approvalId,
+            tenantId,
+            userId,
+            accessToken: "verified-token"
+        });
+        assert.deepEqual(permissionChecks, []);
+    });
+
+    it("denies approval document uploads when the actor is not assigned to the case", async () => {
+        const service = createDocumentAuthorizationService({
+            checkPermission: async ({ permission }) => permission === "APPROVAL_READ",
+            getDocumentResource: async () => ({
+                resourceType: "approval",
+                resourceId: "77777777-7777-4777-8777-777777777777",
+                organizationId: tenantId,
+                caseId,
+                caseAssignee: false,
+                approvalSubmittable: true
+            }),
+            getCaseAuthorizationContext: async () => caseContext(),
+            getCurrentTeamIds: async () => [],
+            checkRecordAccess: async () => false
+        });
+
+        const decision = await service.authorizeResource({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: {}
+        }, "DOCUMENT_UPLOAD", "approval", "77777777-7777-4777-8777-777777777777");
+
+        assert.equal(decision.status, 403);
+        assert.equal(decision.code, "APPROVAL_CASE_ASSIGNMENT_REQUIRED");
+    });
+
+    it("does not allow approval documents to be uploaded after the approval closes", async () => {
+        const service = createDocumentAuthorizationService({
+            checkPermission: async () => false,
+            getDocumentResource: async () => ({
+                resourceType: "approval",
+                resourceId: "77777777-7777-4777-8777-777777777777",
+                organizationId: tenantId,
+                caseId,
+                caseAssignee: true,
+                approvalSubmittable: false
+            }),
+            getCaseAuthorizationContext: async () => caseContext(),
+            getCurrentTeamIds: async () => [],
+            checkRecordAccess: async () => false
+        });
+
+        const decision = await service.authorizeResource({
+            user: { userId, tenantId },
+            accessToken: "verified-token",
+            params: {}
+        }, "DOCUMENT_UPLOAD", "approval", "77777777-7777-4777-8777-777777777777");
+
+        assert.equal(decision.status, 409);
+        assert.equal(decision.code, "APPROVAL_NOT_PENDING");
+    });
+
     it("allows a directly assigned task user to read and download task files without parent-case visibility", async () => {
         let parentCaseLookedUp = false;
         const service = createDocumentAuthorizationService({

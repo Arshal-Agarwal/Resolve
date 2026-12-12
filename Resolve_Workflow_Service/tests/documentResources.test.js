@@ -145,6 +145,102 @@ test("workflow template task lookups include the caller's organization administr
     assert.equal(res.body.organizationAdmin, true);
 });
 
+test("approval document lookups report whether the actor is assigned to the case", async () => {
+    let assignmentCheck;
+    const controller = createDocumentResourcesController({
+        resources: {
+            async getDocumentResource(input) {
+                return {
+                    resourceType: input.resourceType,
+                    resourceId: input.resourceId,
+                    organizationId: input.tenantId,
+                    caseId
+                };
+            }
+        },
+        async checkCaseAssignee(input) {
+            assignmentCheck = input;
+            return true;
+        }
+    });
+    const userId = "55555555-5555-4555-8555-555555555555";
+    const accessToken = "verified-user-token";
+    const res = response();
+    await controller.get({
+        params: { resourceType: "approval", resourceId },
+        query: { organizationId: tenantId, userId },
+        get(name) {
+            return name.toLowerCase() === "x-actor-access-token" ? accessToken : undefined;
+        }
+    }, res);
+
+    assert.deepEqual(assignmentCheck, {
+        organizationId: tenantId,
+        userId,
+        caseId,
+        accessToken
+    });
+    assert.equal(res.body.caseAssignee, true);
+});
+
+test("approval document lookups require actor authentication before checking assignment", async () => {
+    const controller = createDocumentResourcesController({
+        resources: {
+            async getDocumentResource(input) {
+                return {
+                    resourceType: input.resourceType,
+                    resourceId: input.resourceId,
+                    organizationId: input.tenantId,
+                    caseId
+                };
+            }
+        },
+        async checkCaseAssignee() {
+            throw new Error("Assignment lookup must not run without actor authentication");
+        }
+    });
+
+    await assert.rejects(controller.get({
+        params: { resourceType: "approval", resourceId },
+        query: {
+            organizationId: tenantId,
+            userId: "55555555-5555-4555-8555-555555555555"
+        },
+        get: () => undefined
+    }, response()), {
+        status: 401,
+        code: "AUTH_MISSING_TOKEN"
+    });
+});
+
+test("approval document resources are submittable only while their approval is open", async () => {
+    const originalQuery = pool.query;
+    pool.query = async (sql, params) => {
+        assert.match(sql, /SELECT id, tenant_id, case_id, status/);
+        assert.deepEqual(params, [tenantId, resourceId]);
+        return {
+            rowCount: 1,
+            rows: [{
+                id: resourceId,
+                tenant_id: tenantId,
+                case_id: caseId,
+                status: "changes_requested"
+            }]
+        };
+    };
+
+    try {
+        const resource = await getDocumentResource({
+            tenantId,
+            resourceType: "approval",
+            resourceId
+        });
+        assert.equal(resource.approvalSubmittable, true);
+    } finally {
+        pool.query = originalQuery;
+    }
+});
+
 test("document resource lookup resolves workflow definition nodes within their tenant", async () => {
     const originalQuery = pool.query;
     const queries = [];

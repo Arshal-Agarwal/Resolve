@@ -63,11 +63,16 @@ function createDocumentAuthorizationService({
         const workflowAttachmentMutation =
             (resourceType === "workflow" || resourceType === "workflow_task") &&
             (permission === "DOCUMENT_UPLOAD" || permission === "DOCUMENT_DELETE");
+        const approvalAttachmentMutation =
+            resourceType === "approval" && permission === "DOCUMENT_UPLOAD";
         const resource = await getDocumentResource({
             resourceType,
             resourceId,
             tenantId,
-            ...(workflowAttachmentMutation ? { userId: req.user.userId } : {})
+            ...(workflowAttachmentMutation || approvalAttachmentMutation
+                ? { userId: req.user.userId }
+                : {}),
+            ...(approvalAttachmentMutation ? { accessToken: req.accessToken } : {})
         });
         if (!resource || resource.organizationId.toLowerCase() !== tenantId.toLowerCase() ||
             resource.resourceId.toLowerCase() !== resourceId.toLowerCase()) {
@@ -78,7 +83,7 @@ function createDocumentAuthorizationService({
             resourceType === "workflow_task" && resource.caseId === null;
         const isWorkflowDefinition = resourceType === "workflow" || workflowTemplateTask;
         const parentPermission = workflowTemplateTask ? "WORKFLOW_READ" : requiredParentPermission;
-        const parentAllowed = await checkPermission({
+        const parentAllowed = approvalAttachmentMutation || await checkPermission({
             userId: req.user.userId,
             tenantId,
             permission: parentPermission,
@@ -94,6 +99,22 @@ function createDocumentAuthorizationService({
                 "ORG_ADMIN_REQUIRED",
                 "Only organization administrators may modify workflow attachments"
             );
+        }
+        if (approvalAttachmentMutation) {
+            if (!resource.caseAssignee) {
+                return denied(
+                    403,
+                    "APPROVAL_CASE_ASSIGNMENT_REQUIRED",
+                    "Only users assigned to this case may attach approval documents"
+                );
+            }
+            return resource.approvalSubmittable
+                ? { allowed: true }
+                : denied(
+                    409,
+                    "APPROVAL_NOT_PENDING",
+                    "Documents can only be attached to an open approval"
+                );
         }
         if ((permission === "DOCUMENT_READ" || permission === "DOCUMENT_DOWNLOAD") &&
             resource.assigneeUserId && resource.assigneeUserId.toLowerCase() === req.user.userId.toLowerCase()) {
@@ -119,7 +140,11 @@ function createDocumentAuthorizationService({
     }
 
     async function authorizeResource(req, permission, resourceType, resourceId) {
-        const documentPermission = await authorizeDocumentPermission(req, permission);
+        const approvalAttachmentMutation =
+            resourceType === "approval" && permission === "DOCUMENT_UPLOAD";
+        const documentPermission = approvalAttachmentMutation
+            ? { allowed: true }
+            : await authorizeDocumentPermission(req, permission);
         if (!documentPermission.allowed) return documentPermission;
         return evaluateResource(req, permission, resourceType, resourceId);
     }

@@ -10,12 +10,19 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AdminRouteImport } from './routes/admin'
+import { Route as AdminDemoRouteImport } from './routes/admin-demo'
 import { Route as AppRouteImport } from './routes/app'
 import { Route as ForgotPasswordRouteImport } from './routes/forgot-password'
+import { Route as HealthRouteImport } from './routes/health'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OrganizationRouteImport } from './routes/organization'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SetPasswordRouteImport } from './routes/set-password'
+import { Route as SocRouteImport } from './routes/soc'
+import { Route as AdminActivityRouteImport } from './routes/admin.activity'
+import { Route as AdminOrganizationsRouteImport } from './routes/admin.organizations'
+import { Route as AdminUsersRouteImport } from './routes/admin.users'
 import { Route as ApprovalsIndexRouteImport } from './routes/approvals.index'
 import { Route as AuditIndexRouteImport } from './routes/audit.index'
 import { Route as CasesIndexRouteImport } from './routes/cases.index'
@@ -27,11 +34,22 @@ import { Route as TeamsIndexRouteImport } from './routes/teams.index'
 import { Route as UsersIndexRouteImport } from './routes/users.index'
 import { Route as WorkflowsIndexRouteImport } from './routes/workflows.index'
 import { Route as WorkflowsIdRouteImport } from './routes/workflows.$id'
+import { Route as AdminOrganizationsIdRouteImport } from './routes/admin.organizations.$id'
 import { Route as RbacRolesIndexRouteImport } from './routes/rbac.roles.index'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminRoute = AdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminDemoRoute = AdminDemoRouteImport.update({
+  id: '/admin-demo',
+  path: '/admin-demo',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppRoute = AppRouteImport.update({
@@ -42,6 +60,11 @@ const AppRoute = AppRouteImport.update({
 const ForgotPasswordRoute = ForgotPasswordRouteImport.update({
   id: '/forgot-password',
   path: '/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HealthRoute = HealthRouteImport.update({
+  id: '/health',
+  path: '/health',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -63,6 +86,26 @@ const SetPasswordRoute = SetPasswordRouteImport.update({
   id: '/set-password',
   path: '/set-password',
   getParentRoute: () => rootRouteImport,
+} as any)
+const SocRoute = SocRouteImport.update({
+  id: '/soc',
+  path: '/soc',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminActivityRoute = AdminActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminOrganizationsRoute = AdminOrganizationsRouteImport.update({
+  id: '/organizations',
+  path: '/organizations',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminUsersRoute = AdminUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AdminRoute,
 } as any)
 const ApprovalsIndexRoute = ApprovalsIndexRouteImport.update({
   id: '/approvals/',
@@ -119,6 +162,11 @@ const WorkflowsIdRoute = WorkflowsIdRouteImport.update({
   path: '/workflows/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminOrganizationsIdRoute = AdminOrganizationsIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => AdminOrganizationsRoute,
+} as any)
 const RbacRolesIndexRoute = RbacRolesIndexRouteImport.update({
   id: '/rbac/roles/',
   path: '/rbac/roles/',
@@ -127,12 +175,19 @@ const RbacRolesIndexRoute = RbacRolesIndexRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
+  '/admin-demo': typeof AdminDemoRoute
   '/app': typeof AppRoute
   '/forgot-password': typeof ForgotPasswordRoute
+  '/health': typeof HealthRoute
   '/login': typeof LoginRoute
   '/organization': typeof OrganizationRoute
   '/reset-password': typeof ResetPasswordRoute
   '/set-password': typeof SetPasswordRoute
+  '/soc': typeof SocRoute
+  '/admin/activity': typeof AdminActivityRoute
+  '/admin/organizations': typeof AdminOrganizationsRouteWithChildren
+  '/admin/users': typeof AdminUsersRoute
   '/cases/$id': typeof CasesIdRoute
   '/demo/crud': typeof DemoCrudRoute
   '/workflows/$id': typeof WorkflowsIdRoute
@@ -144,16 +199,24 @@ export interface FileRoutesByFullPath {
   '/teams/': typeof TeamsIndexRoute
   '/users/': typeof UsersIndexRoute
   '/workflows/': typeof WorkflowsIndexRoute
+  '/admin/organizations/$id': typeof AdminOrganizationsIdRoute
   '/rbac/roles/': typeof RbacRolesIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
+  '/admin-demo': typeof AdminDemoRoute
   '/app': typeof AppRoute
   '/forgot-password': typeof ForgotPasswordRoute
+  '/health': typeof HealthRoute
   '/login': typeof LoginRoute
   '/organization': typeof OrganizationRoute
   '/reset-password': typeof ResetPasswordRoute
   '/set-password': typeof SetPasswordRoute
+  '/soc': typeof SocRoute
+  '/admin/activity': typeof AdminActivityRoute
+  '/admin/organizations': typeof AdminOrganizationsRouteWithChildren
+  '/admin/users': typeof AdminUsersRoute
   '/cases/$id': typeof CasesIdRoute
   '/demo/crud': typeof DemoCrudRoute
   '/workflows/$id': typeof WorkflowsIdRoute
@@ -165,17 +228,25 @@ export interface FileRoutesByTo {
   '/teams': typeof TeamsIndexRoute
   '/users': typeof UsersIndexRoute
   '/workflows': typeof WorkflowsIndexRoute
+  '/admin/organizations/$id': typeof AdminOrganizationsIdRoute
   '/rbac/roles': typeof RbacRolesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/admin': typeof AdminRouteWithChildren
+  '/admin-demo': typeof AdminDemoRoute
   '/app': typeof AppRoute
   '/forgot-password': typeof ForgotPasswordRoute
+  '/health': typeof HealthRoute
   '/login': typeof LoginRoute
   '/organization': typeof OrganizationRoute
   '/reset-password': typeof ResetPasswordRoute
   '/set-password': typeof SetPasswordRoute
+  '/soc': typeof SocRoute
+  '/admin/activity': typeof AdminActivityRoute
+  '/admin/organizations': typeof AdminOrganizationsRouteWithChildren
+  '/admin/users': typeof AdminUsersRoute
   '/cases/$id': typeof CasesIdRoute
   '/demo/crud': typeof DemoCrudRoute
   '/workflows/$id': typeof WorkflowsIdRoute
@@ -187,18 +258,26 @@ export interface FileRoutesById {
   '/teams/': typeof TeamsIndexRoute
   '/users/': typeof UsersIndexRoute
   '/workflows/': typeof WorkflowsIndexRoute
+  '/admin/organizations/$id': typeof AdminOrganizationsIdRoute
   '/rbac/roles/': typeof RbacRolesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/admin'
+    | '/admin-demo'
     | '/app'
     | '/forgot-password'
+    | '/health'
     | '/login'
     | '/organization'
     | '/reset-password'
     | '/set-password'
+    | '/soc'
+    | '/admin/activity'
+    | '/admin/organizations'
+    | '/admin/users'
     | '/cases/$id'
     | '/demo/crud'
     | '/workflows/$id'
@@ -210,16 +289,24 @@ export interface FileRouteTypes {
     | '/teams/'
     | '/users/'
     | '/workflows/'
+    | '/admin/organizations/$id'
     | '/rbac/roles/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/admin'
+    | '/admin-demo'
     | '/app'
     | '/forgot-password'
+    | '/health'
     | '/login'
     | '/organization'
     | '/reset-password'
     | '/set-password'
+    | '/soc'
+    | '/admin/activity'
+    | '/admin/organizations'
+    | '/admin/users'
     | '/cases/$id'
     | '/demo/crud'
     | '/workflows/$id'
@@ -231,16 +318,24 @@ export interface FileRouteTypes {
     | '/teams'
     | '/users'
     | '/workflows'
+    | '/admin/organizations/$id'
     | '/rbac/roles'
   id:
     | '__root__'
     | '/'
+    | '/admin'
+    | '/admin-demo'
     | '/app'
     | '/forgot-password'
+    | '/health'
     | '/login'
     | '/organization'
     | '/reset-password'
     | '/set-password'
+    | '/soc'
+    | '/admin/activity'
+    | '/admin/organizations'
+    | '/admin/users'
     | '/cases/$id'
     | '/demo/crud'
     | '/workflows/$id'
@@ -252,17 +347,22 @@ export interface FileRouteTypes {
     | '/teams/'
     | '/users/'
     | '/workflows/'
+    | '/admin/organizations/$id'
     | '/rbac/roles/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AdminRoute: typeof AdminRouteWithChildren
+  AdminDemoRoute: typeof AdminDemoRoute
   AppRoute: typeof AppRoute
   ForgotPasswordRoute: typeof ForgotPasswordRoute
+  HealthRoute: typeof HealthRoute
   LoginRoute: typeof LoginRoute
   OrganizationRoute: typeof OrganizationRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SetPasswordRoute: typeof SetPasswordRoute
+  SocRoute: typeof SocRoute
   CasesIdRoute: typeof CasesIdRoute
   DemoCrudRoute: typeof DemoCrudRoute
   WorkflowsIdRoute: typeof WorkflowsIdRoute
@@ -286,6 +386,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin': {
+      id: '/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin-demo': {
+      id: '/admin-demo'
+      path: '/admin-demo'
+      fullPath: '/admin-demo'
+      preLoaderRoute: typeof AdminDemoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/app': {
       id: '/app'
       path: '/app'
@@ -298,6 +412,13 @@ declare module '@tanstack/react-router' {
       path: '/forgot-password'
       fullPath: '/forgot-password'
       preLoaderRoute: typeof ForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/health': {
+      id: '/health'
+      path: '/health'
+      fullPath: '/health'
+      preLoaderRoute: typeof HealthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -327,6 +448,34 @@ declare module '@tanstack/react-router' {
       fullPath: '/set-password'
       preLoaderRoute: typeof SetPasswordRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/soc': {
+      id: '/soc'
+      path: '/soc'
+      fullPath: '/soc'
+      preLoaderRoute: typeof SocRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/activity': {
+      id: '/admin/activity'
+      path: '/activity'
+      fullPath: '/admin/activity'
+      preLoaderRoute: typeof AdminActivityRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/organizations': {
+      id: '/admin/organizations'
+      path: '/organizations'
+      fullPath: '/admin/organizations'
+      preLoaderRoute: typeof AdminOrganizationsRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/users': {
+      id: '/admin/users'
+      path: '/users'
+      fullPath: '/admin/users'
+      preLoaderRoute: typeof AdminUsersRouteImport
+      parentRoute: typeof AdminRoute
     }
     '/approvals/': {
       id: '/approvals/'
@@ -405,6 +554,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkflowsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/organizations/$id': {
+      id: '/admin/organizations/$id'
+      path: '/$id'
+      fullPath: '/admin/organizations/$id'
+      preLoaderRoute: typeof AdminOrganizationsIdRouteImport
+      parentRoute: typeof AdminOrganizationsRoute
+    }
     '/rbac/roles/': {
       id: '/rbac/roles/'
       path: '/rbac/roles'
@@ -415,14 +571,43 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AdminOrganizationsRouteChildren {
+  AdminOrganizationsIdRoute: typeof AdminOrganizationsIdRoute
+}
+
+const AdminOrganizationsRouteChildren: AdminOrganizationsRouteChildren = {
+  AdminOrganizationsIdRoute: AdminOrganizationsIdRoute,
+}
+
+const AdminOrganizationsRouteWithChildren =
+  AdminOrganizationsRoute._addFileChildren(AdminOrganizationsRouteChildren)
+
+interface AdminRouteChildren {
+  AdminActivityRoute: typeof AdminActivityRoute
+  AdminOrganizationsRoute: typeof AdminOrganizationsRouteWithChildren
+  AdminUsersRoute: typeof AdminUsersRoute
+}
+
+const AdminRouteChildren: AdminRouteChildren = {
+  AdminActivityRoute: AdminActivityRoute,
+  AdminOrganizationsRoute: AdminOrganizationsRouteWithChildren,
+  AdminUsersRoute: AdminUsersRoute,
+}
+
+const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AdminRoute: AdminRouteWithChildren,
+  AdminDemoRoute: AdminDemoRoute,
   AppRoute: AppRoute,
   ForgotPasswordRoute: ForgotPasswordRoute,
+  HealthRoute: HealthRoute,
   LoginRoute: LoginRoute,
   OrganizationRoute: OrganizationRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SetPasswordRoute: SetPasswordRoute,
+  SocRoute: SocRoute,
   CasesIdRoute: CasesIdRoute,
   DemoCrudRoute: DemoCrudRoute,
   WorkflowsIdRoute: WorkflowsIdRoute,

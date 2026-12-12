@@ -208,14 +208,18 @@ test("approval requests persist the requester and canonical role assignment", as
     assert.equal(res.statusCode, 201);
 });
 
-test("assigned case members can submit request details for a pending approval", async () => {
+test("assigned case members can submit approval details without approval-request permission", async () => {
     const approvalId = "66666666-6666-4666-8666-666666666666";
     let submission;
     const controller = createRuntimeController({
-        authorizeCaseRecord: async (_req, requestedCaseId, permission) => {
-            assert.equal(requestedCaseId, caseId);
-            assert.equal(permission, "CASE_READ");
-            return { id: caseId };
+        isCaseAssignee: async (input) => {
+            assert.deepEqual(input, {
+                organizationId: "44444444-4444-4444-8444-444444444444",
+                userId: "55555555-5555-4555-8555-555555555555",
+                caseId,
+                accessToken: "verified-token"
+            });
+            return true;
         },
         repository: {
             async getApprovalReference() {
@@ -231,7 +235,8 @@ test("assigned case members can submit request details for a pending approval", 
         params: { approvalId },
         organizationId: "44444444-4444-4444-8444-444444444444",
         userId: "55555555-5555-4555-8555-555555555555",
-        permissions: ["APPROVAL_REQUEST", "CASE_READ"],
+        permissions: [],
+        accessToken: "verified-token",
         validatedBody: { requestText: "Please review the attached evidence." }
     };
     const res = response();
@@ -243,6 +248,33 @@ test("assigned case members can submit request details for a pending approval", 
         requestText: req.validatedBody.requestText
     });
     assert.equal(res.statusCode, 201);
+});
+
+test("unassigned users cannot submit approval details", async () => {
+    let submissionCreated = false;
+    const controller = createRuntimeController({
+        isCaseAssignee: async () => false,
+        repository: {
+            async getApprovalReference() {
+                return { caseId };
+            },
+            async createApprovalSubmission() {
+                submissionCreated = true;
+            }
+        }
+    });
+    const req = {
+        params: { approvalId: "66666666-6666-4666-8666-666666666666" },
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        userId: "55555555-5555-4555-8555-555555555555",
+        permissions: [],
+        validatedBody: { requestText: "Please review the attached evidence." }
+    };
+    await assert.rejects(controller.submitApprovalRequest(req, response()), {
+        status: 403,
+        code: "APPROVAL_CASE_ASSIGNMENT_REQUIRED"
+    });
+    assert.equal(submissionCreated, false);
 });
 
 test("only the assigned approver can request changes with feedback", async () => {

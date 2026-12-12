@@ -49,7 +49,7 @@ const config = {
 
   rateLimit: {
     loginMaxAttempts: Number(process.env.LOGIN_RATE_LIMIT_MAX_ATTEMPTS || 10),
-    loginWindowSeconds: Number(process.env.LOGIN_RATE_LIMIT_WINDOW_SECONDS || 900),
+    loginWindowSeconds: Number(process.env.LOGIN_RATE_LIMIT_WINDOW_SECONDS || 60),
     // Added per Schema §13 item 7 ("rate limiting is mandatory for login AND
     // reset endpoints") - password-reset/request previously had no limit at all.
     passwordResetMaxAttempts: Number(process.env.PASSWORD_RESET_RATE_LIMIT_MAX_ATTEMPTS || 5),

@@ -36,6 +36,8 @@ function RolesPage() {
   const [description, setDescription] = useState("");
   const [permissionIds, setPermissionIds] = useState<string[]>([]);
   const [assignedUserId, setAssignedUserId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const selected = roles.find((role) => role.id === selectedId) ?? roles[0];
   const openCreate = () => {
@@ -43,6 +45,7 @@ function RolesPage() {
     setName("");
     setDescription("");
     setPermissionIds([]);
+    setSaveError(null);
     setCreateOpen(true);
   };
   const openEdit = (role: RoleRecord) => {
@@ -50,22 +53,29 @@ function RolesPage() {
     setName(role.name);
     setDescription(role.description);
     setPermissionIds(role.permissionIds);
+    setSaveError(null);
     setCreateOpen(true);
   };
-  const save = () => {
-    if (!name.trim()) return;
-    if (editing)
-      void updateRole(editing.id, {
-        name: name.trim(),
-        description: description.trim(),
-        permissionIds,
-      })
-        .then(() => setCreateOpen(false))
-        .catch(() => undefined);
-    else
-      void createRole({ name: name.trim(), description: description.trim(), permissionIds })
-        .then(() => setCreateOpen(false))
-        .catch(() => undefined);
+  const save = async () => {
+    if (!name.trim() || saving) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      if (editing) {
+        await updateRole(editing.id, {
+          name: name.trim(),
+          description: description.trim(),
+          permissionIds,
+        });
+      } else {
+        await createRole({ name: name.trim(), description: description.trim(), permissionIds });
+      }
+      setCreateOpen(false);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Unable to save role.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (!ready) return null;
@@ -216,12 +226,21 @@ function RolesPage() {
         <Field label="Role name">
           <TextInput
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              setSaveError(null);
+            }}
             placeholder="SENIOR_INVESTIGATOR"
           />
         </Field>
         <Field label="Description">
-          <TextArea value={description} onChange={(event) => setDescription(event.target.value)} />
+          <TextArea
+            value={description}
+            onChange={(event) => {
+              setDescription(event.target.value);
+              setSaveError(null);
+            }}
+          />
         </Field>
         <div>
           <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.15em] text-muted">
@@ -252,12 +271,21 @@ function RolesPage() {
             ))}
           </div>
         </div>
+        {saveError && (
+          <p role="alert" className="text-sm text-danger">
+            {saveError}
+          </p>
+        )}
         <div className="flex justify-end gap-2">
-          <button onClick={() => setCreateOpen(false)} className="px-3 py-2 text-sm text-muted">
+          <button
+            onClick={() => setCreateOpen(false)}
+            disabled={saving}
+            className="px-3 py-2 text-sm text-muted"
+          >
             Cancel
           </button>
-          <PrimaryButton disabled={!name.trim()} onClick={save}>
-            {editing ? "Save changes" : "Create role"}
+          <PrimaryButton disabled={!name.trim() || saving} onClick={() => void save()}>
+            {saving ? "Saving..." : editing ? "Save changes" : "Create role"}
           </PrimaryButton>
         </div>
       </Modal>

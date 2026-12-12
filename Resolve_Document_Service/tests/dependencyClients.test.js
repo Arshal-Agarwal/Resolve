@@ -148,6 +148,40 @@ describe("Document Service dependency clients", () => {
         }
     });
 
+    it("forwards actor authentication when checking approval attachment access", async () => {
+        const originalFetch = global.fetch;
+        const accessToken = "caller-token";
+        let request;
+        global.fetch = async (url, options) => {
+            request = { url, options };
+            return new Response(JSON.stringify({
+                resourceType: "approval",
+                resourceId: caseId,
+                organizationId: tenantId,
+                caseId,
+                caseAssignee: true
+            }), { status: 200 });
+        };
+        try {
+            const result = await getDocumentResource({
+                resourceType: "approval",
+                resourceId: caseId,
+                tenantId,
+                userId,
+                accessToken
+            });
+            assert.equal(result.caseAssignee, true);
+            assert.match(request.url, new RegExp(`userId=${userId}`));
+            assert.equal(request.options.headers["x-actor-access-token"], accessToken);
+            assert.equal(
+                request.options.headers["x-internal-service-token"],
+                process.env.INTERNAL_SERVICE_TOKEN
+            );
+        } finally {
+            global.fetch = originalFetch;
+        }
+    });
+
     it("validates the Case snapshot and forwards both internal and caller credentials", async () => {
         const originalFetch = global.fetch;
         let request;

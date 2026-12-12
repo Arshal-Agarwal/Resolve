@@ -10,6 +10,8 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -40,29 +42,50 @@ interface NotificationPage {
   unreadCount: number;
 }
 
-function NavItem({ to, label, icon }: { to: string; label: string; icon: ReactNode }) {
+function NavItem({
+  to,
+  label,
+  icon,
+  collapsed = false,
+}: {
+  to: string;
+  label: string;
+  icon: ReactNode;
+  collapsed?: boolean;
+}) {
   return (
     <Link
       to={to}
       activeOptions={{ exact: to === "/app" }}
-      className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-foreground/70 hover:bg-foreground/5 transition-colors"
+      title={label}
+      aria-label={label}
+      className={`flex items-center ${collapsed ? "justify-center px-2.5" : "gap-2.5 px-2.5"} py-2 rounded-lg text-sm font-medium text-foreground/70 hover:bg-foreground/5 transition-colors`}
       activeProps={{
-        className:
-          "flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium bg-primary/10 text-primary ring-1 ring-primary/20",
+        className: `flex items-center ${collapsed ? "justify-center px-2.5" : "gap-2.5 px-2.5"} py-2 rounded-lg text-sm font-medium bg-primary/10 text-primary ring-1 ring-primary/20`,
       }}
     >
       <span className="size-4 grid place-items-center text-muted [&>*]:size-4">{icon}</span>
-      {label}
+      <span className={collapsed ? "sr-only" : ""}>{label}</span>
     </Link>
   );
 }
 
-function NavGroup({ label, children }: { label: string; children: ReactNode }) {
+function NavGroup({
+  label,
+  children,
+  collapsed = false,
+}: {
+  label: string;
+  children: ReactNode;
+  collapsed?: boolean;
+}) {
   return (
     <div className="space-y-0.5">
-      <p className="px-2 pb-1 pt-3 text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
-        {label}
-      </p>
+      {!collapsed && (
+        <p className="px-2 pb-1 pt-3 text-[10px] font-mono uppercase tracking-[0.15em] text-muted">
+          {label}
+        </p>
+      )}
       {children}
     </div>
   );
@@ -274,19 +297,39 @@ function PrototypeToast() {
   const toastId = toast?.id;
 
   useEffect(() => {
-    if (!toastId) return;
+    if (!toastId || toast?.tone === "danger") return;
     const timeout = window.setTimeout(() => clearToast(toastId), 4200);
     return () => window.clearTimeout(timeout);
-  }, [toastId, clearToast]);
+  }, [toastId, toast?.tone, clearToast]);
 
   if (!toast) return null;
 
+  if (toast.tone === "danger") {
+    return (
+      <div
+        role="alert"
+        aria-live="assertive"
+        className="mx-auto my-4 w-full max-w-3xl rounded-xl border border-danger/30 bg-danger/5 p-4"
+      >
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold">{toast.title}</p>
+            {toast.description && <p className="mt-1 text-xs text-muted">{toast.description}</p>}
+          </div>
+          <button
+            onClick={() => clearToast(toast.id)}
+            className="text-muted hover:text-foreground"
+            aria-label="Dismiss error message"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const tone =
-    toast.tone === "danger"
-      ? "border-danger/30 bg-danger/10"
-      : toast.tone === "info"
-        ? "border-primary/30 bg-primary/10"
-        : "border-success/30 bg-success/10";
+    toast.tone === "info" ? "border-primary/30 bg-primary/10" : "border-success/30 bg-success/10";
 
   return (
     <div
@@ -315,11 +358,13 @@ export function Shell({
   actions,
   children,
   drawer,
+  collapsibleSidebar = false,
 }: {
   breadcrumb: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   drawer?: ReactNode;
+  collapsibleSidebar?: boolean;
 }) {
   const {
     workflows,
@@ -333,7 +378,7 @@ export function Shell({
     reload,
     notify,
   } = useResolve();
-  const { currentUser, hasPermission, canAccessCase } = useAuthorization();
+  const { currentUser, hasPermission, hasRole, canAccessCase } = useAuthorization();
   const { logout, switchOrganization, accessToken, status: authStatus } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
@@ -345,6 +390,7 @@ export function Shell({
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [tenantSwitching, setTenantSwitching] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const selectedOrganization =
     organizations.find((organization) => organization.id === selectedOrganizationId) ??
@@ -408,15 +454,19 @@ export function Shell({
     setSearchError(null);
   };
 
-  const Sidebar = ({ mobile = false }: { mobile?: boolean }) => (
+  const renderSidebar = (mobile = false) => (
     <aside
-      className={`${mobile ? "flex" : "hidden md:flex"} rise h-screen w-64 shrink-0 flex-col border-r border-border bg-surface backdrop-blur-xl ${mobile ? "fixed inset-y-0 left-0 z-50 shadow-2xl" : "sticky top-0"}`}
+      className={`${mobile ? "flex w-64" : `hidden md:flex ${collapsibleSidebar && sidebarCollapsed ? "w-16" : "w-64"}`} rise h-screen shrink-0 flex-col border-r border-border bg-surface backdrop-blur-xl transition-[width] duration-200 ${mobile ? "fixed inset-y-0 left-0 z-50 shadow-2xl" : "sticky top-0"}`}
     >
-      <div className="flex items-center gap-2.5 px-5 py-5">
+      <div
+        className={`flex items-center ${!mobile && collapsibleSidebar && sidebarCollapsed ? "justify-center px-2" : "gap-2.5 px-5"} py-5`}
+      >
         <div className="grid size-8 place-items-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
           R
         </div>
-        <div className="min-w-0">
+        <div
+          className={`min-w-0 ${!mobile && collapsibleSidebar && sidebarCollapsed ? "hidden" : ""}`}
+        >
           <p className="text-sm font-semibold leading-none tracking-tight">Resolve</p>
           <p className="mt-1 font-mono text-[10px] text-muted">CASE OPS</p>
         </div>
@@ -432,59 +482,144 @@ export function Shell({
       </div>
 
       <nav className="mt-1 flex-1 overflow-y-auto px-3 pb-4">
-        <NavGroup label="Overview">
+        <NavGroup label="Overview" collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}>
           {hasPermission("dashboard.view") && (
-            <NavItem to="/app" label="Dashboard" icon={<LayoutDashboard />} />
+            <NavItem
+              to="/app"
+              label="Dashboard"
+              icon={<LayoutDashboard />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
+          )}
+          {hasRole("role-platform-admin") && hasPermission("dashboard.view") && (
+            <NavItem
+              to="/admin"
+              label="Platform administration"
+              icon={<Building2 />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
           )}
         </NavGroup>
-        <NavGroup label="Operations">
-          {hasPermission("cases.view") && <NavItem to="/cases" label="Cases" icon={<Activity />} />}
+        <NavGroup label="Operations" collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}>
+          {hasPermission("cases.view") && (
+            <NavItem
+              to="/cases"
+              label="Cases"
+              icon={<Activity />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
+          )}
           {hasPermission("case_tasks.view") && (
-            <NavItem to="/tasks" label="Tasks" icon={<Workflow />} />
+            <NavItem
+              to="/tasks"
+              label="Tasks"
+              icon={<Workflow />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
           )}
           {hasPermission("approvals.view") && (
-            <NavItem to="/approvals" label="Approvals" icon={<ShieldCheck />} />
+            <NavItem
+              to="/approvals"
+              label="Approvals"
+              icon={<ShieldCheck />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
           )}
           {hasPermission("documents.view") && (
-            <NavItem to="/documents" label="Documents" icon={<Activity />} />
+            <NavItem
+              to="/documents"
+              label="Documents"
+              icon={<Activity />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
           )}
           {hasPermission("workflows.view") && (
-            <NavItem to="/workflows" label="Workflows" icon={<Workflow />} />
+            <NavItem
+              to="/workflows"
+              label="Workflows"
+              icon={<Workflow />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
           )}
         </NavGroup>
-        <NavGroup label="Access & Identity">
+        <NavGroup
+          label="Access & Identity"
+          collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+        >
           {hasPermission("organizations.view") && (
-            <NavItem to="/organization" label="Organization" icon={<Building2 />} />
+            <NavItem
+              to="/organization"
+              label="Organization"
+              icon={<Building2 />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
           )}
-          {hasPermission("users.view") && <NavItem to="/users" label="Users" icon={<Users />} />}
-          {hasPermission("users.view") && <NavItem to="/teams" label="Teams" icon={<Users />} />}
+          {hasPermission("users.view") && (
+            <NavItem
+              to="/users"
+              label="Users"
+              icon={<Users />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
+          )}
+          {hasPermission("users.view") && (
+            <NavItem
+              to="/teams"
+              label="Teams"
+              icon={<Users />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
+          )}
         </NavGroup>
-        <NavGroup label="Security & Compliance">
+        <NavGroup
+          label="Security & Compliance"
+          collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+        >
           {hasPermission("roles.view") && (
-            <NavItem to="/rbac/roles" label="Roles & Permissions" icon={<ShieldCheck />} />
+            <NavItem
+              to="/rbac/roles"
+              label="Roles & Permissions"
+              icon={<ShieldCheck />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
           )}
           {hasPermission("audit.view") && (
-            <NavItem to="/audit" label="Audit Log" icon={<ScrollText />} />
+            <NavItem
+              to="/audit"
+              label="Audit Log"
+              icon={<ScrollText />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
           )}
         </NavGroup>
         {hasPermission("security.view") && (
-          <NavGroup label="Demonstration">
-            <NavItem to="/demo/crud" label="SQLite CRUD Demo" icon={<Database />} />
+          <NavGroup
+            label="Demonstration"
+            collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+          >
+            <NavItem
+              to="/demo/crud"
+              label="SQLite CRUD Demo"
+              icon={<Database />}
+              collapsed={!mobile && collapsibleSidebar && sidebarCollapsed}
+            />
           </NavGroup>
         )}
       </nav>
 
-      <div className="p-3">
-        <div className="rounded-xl border border-border bg-surface-solid p-3 backdrop-blur-xl">
-          <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-muted">
-            Active workflows
-          </p>
-          <p className="mt-1 text-2xl font-bold tracking-tight">
-            {workflows.filter((workflow) => workflow.status === "active").length}
-          </p>
-          <p className="mt-0.5 text-[11px] text-muted">{pending} awaiting attention</p>
+      {!(!mobile && collapsibleSidebar && sidebarCollapsed) && (
+        <div className="p-3">
+          <div className="rounded-xl border border-border bg-surface-solid p-3 backdrop-blur-xl">
+            <p className="font-mono text-[10px] uppercase tracking-[0.15em] text-muted">
+              Active workflows
+            </p>
+            <p className="mt-1 text-2xl font-bold tracking-tight">
+              {workflows.filter((workflow) => workflow.status === "active").length}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted">{pending} awaiting attention</p>
+          </div>
         </div>
-      </div>
+      )}
     </aside>
   );
 
@@ -505,12 +640,12 @@ export function Shell({
       )}
 
       <div className="flex min-h-screen">
-        <Sidebar />
-        {mobileOpen && <Sidebar mobile />}
+        {renderSidebar()}
+        {mobileOpen && renderSidebar(true)}
 
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-30 border-b border-border bg-surface backdrop-blur-xl">
-            <div className="flex items-center gap-2 px-3 py-3 sm:px-6">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-6">
               <button
                 onClick={() => setMobileOpen(true)}
                 className="grid size-8 place-items-center rounded-lg text-muted hover:bg-foreground/5 hover:text-foreground md:hidden"
@@ -518,6 +653,22 @@ export function Shell({
               >
                 <Menu className="size-4" />
               </button>
+
+              {collapsibleSidebar && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarCollapsed((value) => !value)}
+                  className="hidden size-8 place-items-center rounded-lg text-muted hover:bg-foreground/5 hover:text-foreground md:grid"
+                  aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+                  aria-expanded={!sidebarCollapsed}
+                >
+                  {sidebarCollapsed ? (
+                    <PanelLeftOpen className="size-4" />
+                  ) : (
+                    <PanelLeftClose className="size-4" />
+                  )}
+                </button>
+              )}
 
               <div className="hidden min-w-0 items-center gap-2 text-sm sm:flex">{breadcrumb}</div>
 

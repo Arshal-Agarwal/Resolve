@@ -8,7 +8,9 @@ const resourceSchema = z.object({
     organizationId: z.string().uuid(),
     caseId: z.string().uuid().nullable(),
     assigneeUserId: z.string().uuid().nullable().optional(),
-    organizationAdmin: z.boolean().optional()
+    organizationAdmin: z.boolean().optional(),
+    caseAssignee: z.boolean().optional(),
+    approvalSubmittable: z.boolean().optional()
 }).strict().superRefine((resource, context) => {
     if (resource.resourceType === "workflow" && resource.caseId !== null) {
         context.addIssue({ code: "custom", path: ["caseId"], message: "workflow definitions do not have a parent case" });
@@ -20,15 +22,19 @@ const resourceSchema = z.object({
     }
 });
 
-async function getDocumentResource({ resourceType, resourceId, tenantId, userId }) {
+async function getDocumentResource({ resourceType, resourceId, tenantId, userId, accessToken }) {
     let response;
     try {
         const query = new URLSearchParams({ organizationId: tenantId });
         if (userId) query.set("userId", userId);
+        const headers = { "x-internal-service-token": env.internalServiceToken };
+        if (resourceType === "approval" && userId && accessToken) {
+            headers["x-actor-access-token"] = accessToken;
+        }
         response = await fetch(
             `${env.workflowServiceUrl}/internal/v1/document-resources/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}?${query}`,
             {
-                headers: { "x-internal-service-token": env.internalServiceToken },
+                headers,
                 signal: AbortSignal.timeout(env.workflowServiceTimeoutMs)
             }
         );

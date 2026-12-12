@@ -427,6 +427,32 @@ paths:
                 $ref: "#/components/schemas/approval"
         "404":
           description: Approval not found or inaccessible
+  /api/v1/approvals/{approvalId}/submissions:
+    parameters:
+      - in: path
+        name: approvalId
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      summary: Submit details for an existing approval
+      description: Requires the authenticated user to be assigned directly, through a team, or through a role to the approval's case. APPROVAL_REQUEST is not required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/approvalSubmission"
+      responses:
+        "201":
+          description: Approval submission recorded
+        "400":
+          description: Invalid submission details
+        "403":
+          description: User is not assigned to the approval's case
+        "404":
+          description: Approval or parent case not found in the organization
   /api/v1/approvals/{approvalId}/approve:
     post:
       summary: Approve an assigned pending request
@@ -913,6 +939,15 @@ components:
       properties:
         decisionNote:
           type: string
+          maxLength: 4000
+    approvalSubmission:
+      type: object
+      additionalProperties: false
+      required: [requestText]
+      properties:
+        requestText:
+          type: string
+          minLength: 1
           maxLength: 4000
     approval:
       type: object

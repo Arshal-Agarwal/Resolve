@@ -59,7 +59,7 @@ async function getDocumentResource({ tenantId, resourceType, resourceId }) {
 
     if (resourceType === "approval") {
         result = await pool.query(
-            `SELECT id, tenant_id, case_id
+            `SELECT id, tenant_id, case_id, status
                FROM runtime_approvals
               WHERE tenant_id = $1 AND id = $2`,
             [tenantId, resourceId]
@@ -69,7 +69,8 @@ async function getDocumentResource({ tenantId, resourceType, resourceId }) {
             resourceType,
             resourceId: result.rows[0].id,
             organizationId: result.rows[0].tenant_id,
-            caseId: result.rows[0].case_id
+            caseId: result.rows[0].case_id,
+            approvalSubmittable: ["pending", "changes_requested"].includes(result.rows[0].status)
         };
     }
 

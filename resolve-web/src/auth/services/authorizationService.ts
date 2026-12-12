@@ -19,9 +19,9 @@ export interface AuthorizationContext {
 
 const backendPermissionCodes: Record<Permission, string[]> = {
   "dashboard.view": ["DASHBOARD_READ"],
-  "organizations.view": ["ORG_READ"],
+  "organizations.view": ["ORG_READ", "ORG_READ_ALL", "ORG_LIST"],
   "organizations.create": ["ORG_CREATE"],
-  "organizations.edit": ["ORG_UPDATE"],
+  "organizations.edit": ["ORG_UPDATE", "ORG_UPDATE_ALL", "ORG_SUSPEND"],
   "organizations.delete": ["ORG_ARCHIVE"],
   "users.view": ["USER_READ"],
   "users.create": ["USER_CREATE"],

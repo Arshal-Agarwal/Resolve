@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AuthContext } from "@/lib/auth-context";
 import type { AuthenticatedUser, AuthContextValue, AuthStatus } from "@/lib/auth-context";
+import { isLocalDashboardPreview } from "@/features/platform-admin/localDemo";
 
 // Keep the refresh cookie on the same site as the frontend. Localhost and
 // 127.0.0.1 are different cookie sites, even though they reach the same
@@ -106,6 +107,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [establishSession]);
 
   useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      isLocalDashboardPreview(
+        window.location.pathname,
+        window.location.hostname,
+        import.meta.env.DEV,
+      )
+    ) {
+      setStatus("unauthenticated");
+      return;
+    }
     void refreshSession();
   }, [refreshSession]);
 

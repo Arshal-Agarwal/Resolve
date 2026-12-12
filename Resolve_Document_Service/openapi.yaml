@@ -90,7 +90,7 @@ paths:
         "400":
           description: File or association validation failed
         "403":
-          description: Caller lacks upload or parent-resource access
+          description: Caller lacks upload or parent-resource access. Approval attachments are allowed to users assigned directly, through a team, or through a role to the parent case.
         "404":
           description: Association target is missing, cross-tenant or not visible
         "409":

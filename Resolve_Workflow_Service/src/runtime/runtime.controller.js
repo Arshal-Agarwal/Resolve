@@ -3,6 +3,7 @@ const workflowsRepository = require("../workflows/workflows.repository");
 const { authorizeCase } = require("../security/caseClient");
 const { resolveAssignmentTargets } = require("../security/assignmentTargetClient");
 const { resolveRoleReferences, isUserAssignedToRole } = require("../security/roleClient");
+const { isCaseAssignee: checkCaseAssignee } = require("../security/caseAssignment");
 const { HttpError } = require("../errors/HttpError");
 
 function requirePermission(req, permission) {
@@ -59,7 +60,8 @@ function createRuntimeController({
     authorizeCaseRecord = authorizeCase,
     validateAssignmentTargets = resolveAssignmentTargets,
     resolveRoles = resolveRoleReferences,
-    checkRoleMembership = isUserAssignedToRole
+    checkRoleMembership = isUserAssignedToRole,
+    isCaseAssignee = checkCaseAssignee
 } = {}) {
     async function loadAuthorizedApproval(req, approvalId) {
         const reference = await repository.getApprovalReference(req.organizationId, approvalId);
@@ -402,12 +404,19 @@ function createRuntimeController({
         },
 
         async submitApprovalRequest(req, res) {
-            requirePermission(req, "APPROVAL_REQUEST");
             const reference = await repository.getApprovalReference(
                 req.organizationId,
                 req.params.approvalId
             );
-            await authorizeCaseRecord(req, reference.caseId, "CASE_READ");
+            const assigned = await isCaseAssignee({
+                organizationId: req.organizationId,
+                userId: req.userId,
+                caseId: reference.caseId,
+                accessToken: req.accessToken
+            });
+            if (!assigned) {
+                throw new HttpError(403, "APPROVAL_CASE_ASSIGNMENT_REQUIRED", "Only users assigned to this case may submit approval details");
+            }
             const submission = await repository.createApprovalSubmission({
                 tenantId: req.organizationId,
                 approvalId: req.params.approvalId,

@@ -17,6 +17,7 @@ import { AuthProvider } from "../lib/auth";
 import { AuthorizationProvider } from "../auth/context/AuthContext";
 import { safeInternalRedirect, useAuth } from "../lib/auth-context";
 import { useResolve } from "../lib/resolve-store";
+import { isLocalDashboardPreview } from "../features/platform-admin/localDemo";
 
 function NotFoundComponent() {
   return (
@@ -166,6 +167,13 @@ function AuthGate() {
     "/reset-password",
     "/set-password",
   ].includes(pathname);
+  const isLocalDemoRoute =
+    import.meta.env.DEV &&
+    isLocalDashboardPreview(
+      pathname,
+      typeof window === "undefined" ? "localhost" : window.location.hostname,
+      import.meta.env.DEV,
+    );
   const redirect = safeInternalRedirect(`${pathname}${search}`);
   const loginRedirect = new URLSearchParams(search).get("redirect") ?? undefined;
 
@@ -176,20 +184,20 @@ function AuthGate() {
   }, [loadErrors, clearLoadErrors]);
 
   useEffect(() => {
-    if (status === "unauthenticated" && !isPublicRoute) {
+    if (status === "unauthenticated" && !isPublicRoute && !isLocalDemoRoute) {
       window.location.replace(`/login?redirect=${encodeURIComponent(redirect)}`);
       return;
     }
     if (status === "authenticated" && pathname === "/login") {
       window.location.replace(safeInternalRedirect(loginRedirect));
     }
-  }, [status, isPublicRoute, pathname, redirect, loginRedirect]);
+  }, [status, isPublicRoute, isLocalDemoRoute, pathname, redirect, loginRedirect]);
 
-  if (!isPublicRoute && status !== "authenticated") return null;
+  if (!isPublicRoute && !isLocalDemoRoute && status !== "authenticated") return null;
   if (pathname === "/login" && status === "checking") return null;
   if (pathname === "/login" && status === "authenticated") return null;
 
-  if (status === "unavailable") {
+  if (status === "unavailable" && !isLocalDemoRoute) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-4">
         <p role="alert" className="text-sm text-danger">
